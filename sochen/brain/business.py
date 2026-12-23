@@ -61,7 +61,10 @@ class Offer:
 
 @dataclass
 class Step:
-    """צעד בפתרון תקלה. ``ask`` הוא שאלת בירור, ``do`` הוא פעולה של הלקוח ואחריה ``check``. נאמרים מילה במילה."""
+    """צעד בפתרון תקלה. ``ask`` הוא שאלת בירור, ``do`` הוא פעולה של הלקוח ואחריה ``check``. נאמרים מילה במילה.
+
+    פעולה ארוכה נכתבת בכמה שורות. כל שורה נאמרת לבד, והסוכן מחכה שהלקוח יסיים אותה לפני הבאה.
+    """
     ask: str = ""
     do: str = ""
     check: str = ""
@@ -70,8 +73,15 @@ class Step:
     next: str = ""          # לאן ממשיכים אם זה לא עזר. ריק = הצעד הבא ברשימה
 
     @property
-    def text(self) -> str:
-        return self.ask or f"{self.do} {self.check}".strip()
+    def parts(self) -> list[str]:
+        """מה שנאמר בצעד, חלק אחר חלק. השאלה "זה עזר?" מצטרפת לחלק האחרון."""
+        lines = [ln.strip() for ln in (self.ask or self.do).splitlines() if ln.strip()]
+        return [*lines[:-1], f"{lines[-1]} {self.check}".strip()]
+
+    @property
+    def action(self) -> str:
+        """הפעולה כולה במשפט אחד, לתיעוד."""
+        return " ".join(self.do.split())
 
 
 @dataclass

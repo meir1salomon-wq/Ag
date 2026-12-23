@@ -80,3 +80,20 @@ def test_backchannel_and_noise():
     assert not is_backchannel("כן אבל כמה זה עולה") and not is_backchannel("לא")
     assert is_noise("תודה שצפיתם!") and is_noise("...") and is_noise("כתוביות על ידי")
     assert not is_noise("תודה רבה") and not is_noise("כמה זה עולה")
+
+
+@pytest.mark.parametrize("text,days,never", [
+    ("מה לגבי סוף השבוע", {4, 5}, set()), ("בימי שני וחמישי", {0, 3}, set()), ("כל יום חוץ מרביעי", set(), {2}),
+    ("רק לא ביום שני", set(), {0}), ("אני לא יכולה בראשון", set(), {6}), ("באמצע השבוע", {0, 1, 2}, set()),
+])
+def test_several_possible_days(text, days, never):
+    w = find_when(text, NOW)
+    assert (set(w.days), set(w.never)) == (days, never) and w
+
+
+def test_loose_ways_to_name_an_hour():
+    assert find_when("אחרי העבודה, משהו כמו שש", NOW).hour == 18
+    assert find_when("לקראת חמש", NOW).hour == 17
+    assert find_when("אחרי העבודה", NOW).part == (17, 21)
+    assert set(find_when("שני או חמישי בערב", NOW, bare=True).days) == {0, 3}
+    assert find_when("אני פנויה רק בימי שלישי", NOW).day.weekday() == 1

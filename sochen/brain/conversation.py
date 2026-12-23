@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
 import logging
 import re
@@ -19,6 +21,7 @@ from ..hebrew.register import colloquial
 from ..hebrew.sentences import SentenceStream
 from ..hebrew.speech import clean, resolve_gender_slashes, to_speech
 from ..hebrew.turns import is_backchannel
+from . import sense
 from .business import Business
 from .director import Director
 from .guard import Guard
@@ -52,7 +55,16 @@ class Say:
     source: str = "llm"        # scripted | llm
 
 
+class _Changed(Exception):
+    """המודל הבין מה הלקוח עשה, והבמאי בחר מהלך אחר."""
+
+    def __init__(self, plan: Plan):
+        self.plan = plan
+
+
 class Conversation:
+    think_within: float | None = None      # כמה שניות מותר לחכות למודל כשיש מה לומר גם בלעדיו. None = בלי הגבלה
+
     def __init__(self, business: Business, llm: LLM, store: Any, *, direction: str = "inbound", mode: str = "auto",
                  phone: str | None = None, channel: str = "web", now=datetime.now, call_id: str | None = None,
                  seed: int | None = None, name: str = "", reason: str = ""):
@@ -125,6 +137,7 @@ class Conversation:
     def _record(self, text: str, source: str, **meta: Any) -> None:
         self.history.append({"role": "assistant", "content": text})
         self.director.last_reply = text
+        self.state.asks_in_row = self.state.asks_in_row + 1 if text.rstrip().endswith("?") else 0
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": source, **meta})
 
     async def warm(self) -> None:
@@ -141,22 +154,34 @@ class Conversation:
         self.history.append({"role": "user", "content": text})
         self.store.add_turn(self.id, self._at(), "customer", text)
         plan = self.director.plan("מספר הכרטיס שלי הוא" if masked else text)
-        self.last_plan = plan
-        self.ended, self.transfer = plan.end, plan.transfer
         self._pending = []
         if self._owe_notice and not plan.end:
             self._owe_notice = False
             self._pending.append(self.director.line("notice_late"))
             yield self.say(self._pending[0], "scripted")
 
-        if plan.scripted:
-            self._pending.append(plan.scripted)
-            self._record(" ".join(self._pending), "scripted", stage=self.state.stage, mode=self.state.mode)
-            yield self.say(plan.scripted, "scripted")
-            return
-        async for sentence in self._generate(plan, text):
-            self._pending.append(sentence)
-            yield self.say(sentence, "llm")
+        for _ in range(2):                       # פעם שנייה רק אם המודל הבין אחרת מהכללים
+            self.last_plan = plan
+            self.ended, self.transfer = plan.end, plan.transfer
+            if plan.lead:
+                self._pending.append(plan.lead)
+                yield self.say(plan.lead, "scripted")
+            if plan.scripted:
+                if plan.sense and (better := await self._second_look()):
+                    plan = better
+                    continue
+                self._pending.append(plan.scripted)
+                self._record(" ".join(self._pending), "scripted", stage=self.state.stage, mode=self.state.mode)
+                yield self.say(plan.scripted, "scripted")
+                return
+            try:
+                async with contextlib.aclosing(self._generate(plan, text)) as sentences:
+                    async for sentence in sentences:
+                        self._pending.append(sentence)
+                        yield self.say(sentence, "llm")
+                break
+            except _Changed as change:
+                plan = change.plan
         asked = any(s.rstrip().endswith("?") for s in self._pending)
         if plan.price and not _has_number(self._pending):
             self._pending.append(plan.price)
@@ -168,6 +193,42 @@ class Conversation:
         self._observe(full, text)
         self._record(full, "llm", stage=self.state.stage, mode=self.state.mode, timing=self.llm.last)
 
+    async def _second_look(self) -> Plan | None:
+        """הכללים לא הבינו. לפני ששואלים שוב את אותה שאלה, בודקים אם המודל הבין."""
+        head = ""
+        try:
+            async with asyncio.timeout(self.think_within):
+                note = f"{sense.ask(self.state.mode)} לכתוב רק אותה, בלי תשובה."
+                async with contextlib.aclosing(self.llm.stream(self._messages(note), max_tokens=10, temperature=0.0)) as pieces:
+                    async for piece in pieces:
+                        head += piece
+                        if not sense.pending(head):
+                            break
+        except (LLMError, TimeoutError) as e:
+            log.info("אין הבנה מהמודל: %r", e)
+        word, _ = sense.split(head)
+        return self.director.understood(word) if word else None
+
+    async def _untag(self, pieces: AsyncIterator[str], plan: Plan) -> AsyncIterator[str]:
+        """מפריד מהתשובה את המילה שבסוגריים. אם היא אומרת לבמאי משהו חדש, התשובה מתחלפת."""
+        head, open_ = "", True
+        async for piece in pieces:
+            if not open_:
+                yield piece
+                continue
+            head += piece
+            if sense.pending(head):
+                continue
+            open_ = False
+            word, head = sense.split(head)
+            if word and plan.sense:
+                plan.sense = False
+                if new := self.director.understood(word):
+                    raise _Changed(new)
+            yield head
+        if open_ and head:
+            yield sense.split(head)[1]
+
     async def _generate(self, plan: Plan, customer: str) -> AsyncIterator[str]:
         note, said, corrected = plan.note, 0, False
         recent = [m["content"] for m in self.history if m["role"] == "assistant"][-3:]
@@ -175,35 +236,45 @@ class Conversation:
             violation = None
             stream = SentenceStream()
             words = 0
+            asked_for = f"{note}\n{sense.ask(self.state.mode)}" if plan.sense else note
+            raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
+            sentences = self._sentences(self._untag(raw, plan), stream)
             try:
-                gen = self.llm.stream(self._messages(note), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
-                try:
-                    async for sentence in self._sentences(gen, stream):
-                        sentence = self.polish(sentence)
-                        if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent):
-                            continue
-                        if plan.suffix and "?" in sentence:      # השאלה של הקוד באה מיד אחרי
-                            return
-                        violation = self.guard.check(sentence, self.state, self._customer_said(), self.now(), plan.facts)
-                        if violation:
-                            self.violations.append({"kind": violation.kind, "text": sentence, "turn": self.state.turn})
-                            log.info("נחסם משפט (%s): %s", violation.kind, sentence)
-                            break
-                        if plan.price and sentence.endswith("?") and not _has_number([*self._pending, sentence]):
-                            yield plan.price                     # התחמק מהמחיר: אומרים אותו לפני השאלה
-                        said += 1
-                        words += len(sentence.split())
-                        yield sentence
-                        # שאלה אחת בלבד: אחרי סימן שאלה מפסיקים ומקשיבים
-                        if sentence.endswith("?") or words >= 45 or plan.suffix and sentence[-1] in ".!":
-                            return
-                finally:
-                    await gen.aclose()
+                while True:
+                    # כשיש משפט מוכן שמחכה לתורו, לא נותנים למודל איטי לעכב אותו
+                    limit = self.think_within if plan.suffix and not said else None
+                    try:
+                        sentence = self.polish(await asyncio.wait_for(anext(sentences), limit))
+                    except StopAsyncIteration:
+                        break
+                    if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent):
+                        continue
+                    if plan.suffix and "?" in sentence:      # השאלה של הקוד באה מיד אחרי
+                        return
+                    violation = self.guard.check(sentence, self.state, self._customer_said(), self.now(), plan.facts)
+                    if violation:
+                        self.violations.append({"kind": violation.kind, "text": sentence, "turn": self.state.turn})
+                        log.info("נחסם משפט (%s): %s", violation.kind, sentence)
+                        break
+                    if plan.price and sentence.endswith("?") and not _has_number([*self._pending, sentence]):
+                        yield plan.price                     # התחמק מהמחיר: אומרים אותו לפני השאלה
+                    said += 1
+                    words += len(sentence.split())
+                    yield sentence
+                    # שאלה אחת בלבד: אחרי סימן שאלה מפסיקים ומקשיבים
+                    if sentence.endswith("?") or words >= 45 or plan.suffix and sentence[-1] in ".!":
+                        return
+            except TimeoutError:
+                log.info("המודל התעכב, ממשיכים בלעדיו")
+                return
             except LLMError as e:
                 log.error("מודל השפה נכשל: %s", e)
                 if not said:
                     yield self.director.line("fallback_trouble")
                 return
+            finally:
+                await sentences.aclose()
+                await raw.aclose()
             if not violation:
                 if said or plan.suffix:
                     return

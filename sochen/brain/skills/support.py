@@ -9,6 +9,8 @@ from ..knowledge import tokens
 from ..plan import Plan
 
 _LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי)|איפה|איזה|איך")
+_NOT_YET = rx(r"עוד לא|עדיין לא (?:סיימתי|הגעתי|עשיתי|מצאתי)|אני (?:הולכת?|בדרך|מגיעה?|עושה|מחפשת?|קמה?)|עוד (?:רגע|שנייה|דקה)")
+_DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החלפתי|ספרתי|מנותק|מחובר|כבוי|דולק|נדלק|עלה|למעלה)(?![א-ת])")
 _AGAIN = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע)|שוב|מהבוקר|מאתמול|כבר (?:יומיים|שבוע|ימים|שעות|שעה)")
 
 
@@ -33,44 +35,54 @@ class Support:
             fresh = self._find_problem(text) if "problem" in sig else None
             if not fresh or fresh.id == s.problem:
                 return self._chat(text, sig)
-            s.problem, s.step, s.visited = None, -1, []
+            s.problem, s.step, s.part, s.visited = None, -1, 0, []
         problem = self._problem()
         if not problem:
             return self._identify(text, sig)
 
         step = problem.steps[s.step]
-        verdict = signals.fixed(text)
+        part = step.parts[min(s.part, len(step.parts) - 1)]
+        last = s.part >= len(step.parts) - 1
+        verdict = False if "not_fixed" in sig else True if "fixed" in sig else signals.fixed(text)
+        works = verdict is True
         if verdict is None:
             verdict = signals.yes_no(text)
-        for match, target in step.answers:
-            if any(self._means(text, m, verdict) for m in match):
-                return self._go(problem, target)
-        if step.do and verdict is not None:
-            return self._go(problem, "solved" if verdict else step.next)
-        lost = "question" in sig or bool(_LOST.search(text))
-        if step.ask and not lost:
-            return self._go(problem, step.next)
+        lost = bool(sig & {"question", "lost"}) or bool(_LOST.search(text))
+        if not last and not works:
+            if _NOT_YET.search(text):
+                return Plan(scripted=self.line("hold"))
+            if verdict is not False and not lost:              # עשה את מה שביקשנו. ממשיכים לדבר הבא
+                s.part += 1
+                return Plan(scripted=f"{self.line('support_part')} {self.fill(step.parts[s.part])}", sense=not verdict and not _DID.search(text))
+        elif not lost or works:
+            for match, target in step.answers:
+                if any(self._means(text, m, verdict) for m in match):
+                    return self._go(problem, target)
+            if step.do and verdict is not None:
+                return self._go(problem, "solved" if verdict else step.next)
+            if step.ask:
+                return self._go(problem, step.next)
         s.tries["step"] = s.tries.get("step", 0) + 1
         if s.tries["step"] > 2:
             return self._go(problem, step.next)
         n = self._stage_note("help", "support")
-        n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(step.text)}\"")
+        n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(part)}\"")
         n.words = 22
         p = self._llm(n, text, sig)
-        p.ask = self.fill(step.check or step.ask)
+        p.ask = self.fill(step.check or step.ask) if last else ""
         return p
 
     def _identify(self, text: str, sig: set[str]) -> Plan:
         s = self.s
         problem = self._find_problem(text)
         if problem and problem.steps:
-            s.problem, s.stage, s.unclear, s.step, s.visited = problem.id, "steps", 0, 0, [0]
+            s.problem, s.stage, s.unclear, s.step, s.part, s.visited = problem.id, "steps", 0, 0, 0, [0]
             n = self._stage_note("empathy", "support")
             n.words = 12
             if sig & {"mood:angry", "mood:sad"} or _AGAIN.search(text):
                 n.do.append("להכיר בזה שזה מתסכל.")
             p = self._llm(n, text, set())
-            p.suffix = self.fill(problem.steps[0].text)
+            p.suffix = self.fill(problem.steps[0].parts[0])
             return p
         if answer := self._known_answer(text, sig):
             return Plan(scripted=f"{answer} {self.line('anything_else')}")
@@ -98,16 +110,16 @@ class Support:
         i = problem.index(target) if target and target != "escalate" else s.step + 1
         if target == "escalate" or i is None or i >= len(problem.steps) or i in s.visited:
             return self._escalate(problem)
-        s.step = i
+        s.step, s.part = i, 0
         s.visited.append(i)
-        return Plan(scripted=f"{self.line('support_next')} {self.fill(problem.steps[i].text)}")
+        return Plan(scripted=f"{self.line('support_next')} {self.fill(problem.steps[i].parts[0])}")
 
     def _escalate(self, problem: Problem | None) -> Plan:
         s = self.s
         s.stage, s.outcome = "escalate", "ticket"
         if not s.did("ticket"):
             self.act("ticket", problem=problem.id if problem else None)
-            tried = [problem.steps[i].do for i in s.visited if problem.steps[i].do] if problem else []
+            tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []
             said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
             self.store.open_ticket(self.b.id, "support", problem.name if problem else "פנייה לתמיכה",
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)

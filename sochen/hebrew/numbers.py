@@ -127,12 +127,14 @@ def decimal(whole: int, frac: str, gender: str = MASC) -> str:
 
 
 def money(shekels: int, agorot: int = 0) -> str:
+    """כמו שאומרים בקופה: "שלושה שקלים" אבל "שישים שקל", "חמישים ושניים וחצי שקל", "תשעים ותשע תשעים"."""
     if shekels == 0 and agorot:
         return f"{counted(agorot, FEM)} אגורות" if agorot != 1 else "אגורה אחת"
-    if shekels == 1:
-        text = "שקל אחד"
-    else:
-        text = f"{counted(shekels, MASC)} שקלים"
+    if agorot == 50:
+        return "שקל וחצי" if shekels == 1 else f"{cardinal(shekels, MASC)} וחצי שקל"
+    if agorot >= 10 and shekels >= 10:
+        return f"{cardinal(shekels, FEM)} {cardinal(agorot, FEM)}"
+    text = "שקל אחד" if shekels == 1 else f"{counted(shekels, MASC)} {'שקלים' if shekels <= 10 else 'שקל'}"
     if agorot == 1:
         text += " ואגורה אחת"
     elif agorot:

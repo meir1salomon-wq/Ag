@@ -27,6 +27,8 @@ class Sales:
             return self._discount()
         if s.stage == "wrap":
             return self._chat(text, sig)
+        if self._about_time(text, sig):
+            return self._close(text, sig)
         if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch"):
             s.tries["pitch"] = 1
             lead = self.line("outbound_go") if self.direction == "outbound" and s.turn == 1 else ""
@@ -40,11 +42,9 @@ class Sales:
                 s.refusals += 1
                 return self._refused() if s.refusals > 1 else Plan(scripted=self.line("soft_no"))
         if answer := self._known_answer(text, sig):
-            return Plan(scripted=f"{answer} {self._next_question(text)}".strip())
+            return self._answered(answer, text)
         if s.stage == "close":
-            p = self._llm(self._stage_note("close", extra="הצעד הבא: " + self._next_step()), text, sig)
-            p.ask = self._advance()
-            return p
+            return self._toward(text, sig)
         if s.stage == "discover" and (q := self._discovery(text)):
             n = self._stage_note("discover")
             if "question" in sig:
@@ -57,6 +57,30 @@ class Sales:
             p.ask = q
             return p
         return self._recommend(text, sig)
+
+    def _about_time(self, text: str, sig: set[str]) -> bool:
+        """הלקוח מדבר על מועד. בשיחה שמטרתה פגישה זה כבר צעד קדימה, ולא נושא לשיחה."""
+        s = self.s
+        if self.b.goal != "book" or s.booked:
+            return False
+        return "when" in sig or s.stage in ("match", "close") and len(text.split()) <= 12 and bool(find_when(text, self.now()))
+
+    def _answered(self, answer: str, text: str) -> Plan:
+        """אחרי תשובה לא חייבים לשאול. מי ששואל בסוף כל משפט נשמע כמו טופס, אז לפעמים פשוט משאירים מקום."""
+        if self.s.asks_in_row >= 2:
+            return Plan(scripted=answer, open=True)
+        return Plan(scripted=f"{answer} {self._next_question(text)}".strip())
+
+    def _toward(self, text: str, sig: set[str]) -> Plan:
+        """שיחה חופשית אחרי ההמלצה: עונים, ומציעים את הצעד הבא רק כשלא הצענו אותו ממש עכשיו."""
+        rest = self.s.asks_in_row >= 2
+        n = self._stage_note("answer" if rest else "close", extra="" if rest else "הצעד הבא: " + self._next_step())
+        p = self._llm(n, text, sig)
+        if rest:
+            p.open = True
+        else:
+            p.ask = self._advance()
+        return p
 
     # ---- שאלות בירור
 
@@ -119,9 +143,7 @@ class Sales:
         s.pitched += 1
         product = self._fit()
         if s.pitched > 1 or not product:
-            p = self._llm(self._stage_note("close", extra="הצעד הבא: " + self._next_step()), text, sig)
-            p.ask = self._advance()
-            return p
+            return self._toward(text, sig)
         price = f"{product.price:g} ₪ {product.per}".strip() if product.price else "ללא עלות"
         parts = [*[x for x in self._needs(" . ".join(self.said)) if x not in s.used_needs][:1],
                  self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price),

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from ...hebrew.patterns import rx
+from .. import sense
 from ..business import Offer
 from ..plan import Plan
 
@@ -21,6 +22,7 @@ _INSISTS = rx(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?
                       r"לא (?:רוצה|מעוניינת?) (?:לשמוע|הצעות|להישאר|כלום)|החלטתי|סופית?|בלי (?:הצעות|שכנועים|משחקים)|תבטלי? (?:ו)?די")
 _OUT = rx(r"(?<![א-ת])(?:ת|ל|נ|א)בטלי?ו?(?![א-ת])|(?<![א-ת])ביטול|להתנתק|לעזוב")
 _STAY = rx(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכה?|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
+_SENSED = {"obj:price": "price", "obj:competitor": "competitor", "obj:time": "not_using"}      # מה שהמודל הבין, בשפה של השימור
 _REASON_NAMES = {"price": "המחיר", "not_using": "לא משתמשים בשירות", "moving": "מעבר דירה או מרחק", "unhappy": "חוסר שביעות רצון",
                  "competitor": "הצעה של מישהו אחר", "pause": "הפסקה זמנית"}
 
@@ -32,7 +34,7 @@ class Retention:
             return self._chat(text, sig)
         if s.stage == "process" or _INSISTS.search(text) or "firm_no" in sig:
             return self._cancel()
-        reason = next((k for k, pattern in _REASONS.items() if pattern.search(text)), None)
+        reason = next((k for k, pattern in _REASONS.items() if pattern.search(text)), None) or next((r for k, r in _SENSED.items() if k in sig), None)
         short = len(text.split()) <= 12 and "question" not in sig and not sig & {"mood:angry", "mood:sad"}
 
         if s.stage == "reason":
@@ -49,7 +51,7 @@ class Retention:
 
         out = "cancel" in sig or bool(_OUT.search(text)) and not _STAY.search(text)
         wants_out = out or "no" in sig
-        if _STAY.search(text) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
+        if (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
             return self._keep()
         if "question" in sig and not wants_out:
             if answer := self._known_answer(text, sig):
@@ -62,7 +64,11 @@ class Retention:
         if reason and reason != s.cancel_reason and len(s.offers_used) < 2 and not out:
             s.cancel_reason = reason
             return self._offer(text, sig, short)
-        return self._cancel() if out else self._decide(text, sig)
+        if out:
+            return self._cancel()
+        plan = self._decide(text, sig)
+        plan.sense = not sense.clear(sig)
+        return plan
 
     def _offer(self, text: str, sig: set[str], short: bool) -> Plan:
         """הבנה, הצעה אחת, ושאלה. ההצעה נאמרת בדיוק כמו שהעסק אישר אותה."""

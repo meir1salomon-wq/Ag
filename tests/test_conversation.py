@@ -347,3 +347,68 @@ def test_how_a_call_without_a_result_is_filed(studio, lines, outcome):
     for x in lines:
         c.say(x)
     assert c.finish()["outcome"] == outcome
+
+
+# ---- הבנה של ניסוחים שהכללים לא מכירים
+
+def recommended(studio, *replies):
+    """שיחה שהגיעה להמלצה, ועכשיו תור הלקוח להגיב."""
+    c = studio("גב תפוס זה באמת לא נעים.", "אז הגב תפוס, וזאת הפעם הראשונה.", *replies)
+    c.talk("היי, הגב שלי הרוס מהישיבה מול המחשב", "לא, אף פעם לא התאמנתי")
+    return c
+
+
+@pytest.mark.parametrize("text,word,expect", [
+    ("תכניסי אותי לזה", "קדימה", "יש לי מקום"),
+    ("אני אריץ את זה עם השותף שלי", "להתייעץ", "?"),
+    ("חברה שלי הולכת למקום ברמת גן והיא מתה עליהם", "ספק", "?"),
+    ("תני לי מישהו שמבין", "נציג", "נציג אנושי"),
+])
+def test_the_model_understands_what_the_rules_miss(studio, text, word, expect):
+    c = recommended(studio, f"[{word}] תשובה שלא תיאמר.")
+    reply = c.say(text)
+    assert expect in reply and "תשובה שלא תיאמר" not in reply and "[" not in reply
+
+
+def test_the_tag_is_never_spoken_and_changes_nothing_when_there_is_nothing_new(studio):
+    c = recommended(studio, "[סיפור] וואו, עשר שעות ביום זה המון.")
+    assert c.say("אני יושבת עשר שעות ביום מול מחשב").startswith("וואו, עשר שעות")
+    c = recommended(studio, "[משהו מוזר] וואו, עשר שעות ביום זה המון.")
+    assert c.say("אני יושבת עשר שעות ביום מול מחשב").startswith("וואו, עשר שעות")
+
+
+def test_an_unclear_answer_is_understood_before_the_question_is_repeated(studio):
+    c = recommended(studio, "[להתייעץ]")
+    assert "יש לי מקום" in c.say("יאללה בואי נקבע")
+    reply = c.say("אני אבדוק מול הבית קודם")
+    assert "יש לי מקום" not in reply and c.s.objections == {"consult": 1}
+
+
+def test_details_given_without_being_asked_are_used(studio):
+    c = studio()
+    c.say("יאללה בואי נקבע")
+    reply = c.say("נועם אברמוב, 0523344556")
+    assert "נועם" in reply and "או" in reply and c.s.waiting == "slot"
+    c.say("הראשון")
+    assert (c.s.name, c.s.phone) == ("נועם אברמוב", "0523344556") and c.s.booked
+
+
+def test_a_time_is_an_offer_to_book(studio):
+    c = recommended(studio)
+    assert "שמרתי" in c.say("מחר בשמונה בבוקר אם יש") and not c.c.ended
+    c = recommended(studio)
+    slots = c.say("רק לא מחר, אולי ביום ראשון בערב")
+    assert "ביום ראשון" in slots and c.s.waiting == "slot"
+
+
+def test_availability_mentioned_early_is_remembered(studio):
+    c = studio("הבנתי אותך.", "אז רוצה להתחזק.")
+    c.say("היי, רציתי לשמוע על פילאטיס, אבל אני יכולה רק בערבים")
+    assert "בערב" in c.say("יאללה בואי נקבע")
+
+
+def test_yes_but_is_not_yes():
+    from sochen.brain.signals import detect
+    assert "yes" not in detect("כן, אבל זה רחוק לי") and "yes" in detect("כן, מתאים לי מאוד")
+    assert "obj:price" not in detect("בעיקר בשביל הנפש האמת")
+    assert "bye" in detect("טוב נדבר כבר") and "yes" not in detect("אוקיי, אבל כמה זה עולה בסוף")

@@ -7,7 +7,7 @@ import re
 from ...hebrew.numbers import spell_digits
 from ...hebrew.parse import When, find_phone, find_when
 from ...hebrew.patterns import rx
-from .. import signals
+from .. import sense, signals
 from ..calendar import Slot, confirm_phrase, pair, phrase, when_due, when_phrase
 from ..plan import Note, Plan
 
@@ -51,7 +51,17 @@ class Details:
             s.waiting = "callback"
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and _CHANGE.search(text) and (when := find_when(text, self.now(), bare=True)):
             return self._rebook(when)
+        if sig & {"bye", "leaving"} and "question" not in sig and not sig & {"cancel", "problem"}:
+            return self._leave()
         return getattr(self, f"_collect_{s.waiting}")(text, sig)
+
+    def _leave(self) -> Plan:
+        """הלקוח נפרד באמצע מסירת הפרטים. מה שכבר נמסר נחשב, ולא מעכבים אותו."""
+        s = self.s
+        if s.waiting != "phone_ok":
+            return self._goodbye()
+        s.phone_confirmed, s.waiting, s.stage = True, None, "wrap"
+        return Plan(scripted=f"{self._done()} {self.line('goodbye')}", end=True)
 
     def _collect_name(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
@@ -68,7 +78,7 @@ class Details:
         if s.tries.get("name", 0) >= 2:
             return self._after_details(skip_name=True)
         s.tries["name"] += 1
-        return Plan(scripted=self._question("name") if s.did("cancel") else self.line("ask_name_again"))
+        return Plan(scripted=self._question("name") if s.did("cancel") else self.line("ask_name_again"), sense=not sense.clear(sig))
 
     def _collect_phone(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
@@ -82,7 +92,8 @@ class Details:
             s.waiting = None
             return None
         s.tries["phone"] = s.tries.get("phone", 0) + 1
-        return Plan(scripted=self.line("ask_phone_missing" if re.search(r"\d", text) else "ask_phone_again"))
+        missing = bool(re.search(r"\d", text))
+        return Plan(scripted=self.line("ask_phone_missing" if missing else "ask_phone_again"), sense=not missing and not sense.clear(sig))
 
     def _collect_phone_ok(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
@@ -194,8 +205,9 @@ class Details:
         """מצרף מה שנאמר עכשיו למה שהלקוח כבר ביקש: "רק בערב" ואחר כך "ראשון" הם יום ראשון בערב."""
         p = self.s.pref = self.s.pref or When()
         if when:
-            if when.day or when.week_offset:
-                p.day, p.week_offset = when.day, when.week_offset
+            if when.day or when.week_offset or when.days:
+                p.day, p.week_offset, p.days = when.day, when.week_offset, when.days
+            p.never |= when.never
             if when.hour is not None:
                 p.hour, p.minute, p.part = when.hour, when.minute, when.part
             elif when.part:
@@ -204,7 +216,10 @@ class Details:
 
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
         s, now, cal = self.s, self.now(), self.calendar()
-        fresh = find_when(text, now, bare=s.waiting == "slot")
+        fresh = find_when(text, now, bare=s.waiting == "slot" or "when" in sig)
+        if "when" in sig and not fresh and not s.slots and not signals.is_question(text):
+            s.waiting = "slot"                                  # "אחרי שבעלי חוזר": לא מנחשים מתי זה, שואלים
+            return Plan(scripted=self.line("slot_free"))
         when = self._prefer(fresh)
         if when.day and when.hour is not None and (exact := [x for x in cal.free(now) if when.matches(x.start)]):
             return self._book(exact[0])                         # הלקוח כבר נקב במועד מדויק
@@ -227,6 +242,8 @@ class Details:
 
     def _collect_slot(self, text: str, sig: set[str]) -> Plan | None:
         s, now = self.s, self.now()
+        if "phone" in self._given and s.slots:                  # מסר פרטים לפני שבחר שעה
+            return Plan(scripted=f"{self._noted()} {self._options('slot_which')}")
         when = find_when(text, now, bare=True)
         chosen: Slot | None = None
         if when:
@@ -252,6 +269,8 @@ class Details:
         if any(k.startswith("obj:") for k in sig):
             s.waiting = None
             return None
+        if "when" in sig:
+            return Plan(scripted=self.line("slot_free"))
         if "yes" in sig and len(s.slots) > 1:
             return Plan(scripted=self._options("slot_which"))
         if "no" in sig or _NO_SLOT.search(text):
@@ -264,9 +283,9 @@ class Details:
             p.suffix = self.line("slot_free")
             return p
         s.tries["slot"] = s.tries.get("slot", 0) + 1
-        if s.tries["slot"] > 3:
+        if s.tries["slot"] > 4:
             return self._ask("callback", "אפשר גם לתאם אחר כך.")
-        return Plan(scripted=self._options("slot_which") if s.slots else self.line("slot_free"))
+        return Plan(scripted=self._options("slot_which") if s.slots else self.line("slot_free"), sense=not sense.clear(sig))
 
     def _book(self, slot: Slot) -> Plan:
         s, cal = self.s, self.calendar()

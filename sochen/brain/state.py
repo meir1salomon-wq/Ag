@@ -28,6 +28,7 @@ class State:
     pitched: int = 0
     closes: int = 0
 
+    asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
     waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number
     tries: dict[str, int] = field(default_factory=dict)
     slots: list[Slot] = field(default_factory=list)
@@ -38,6 +39,7 @@ class State:
 
     problem: str | None = None
     step: int = -1
+    part: int = 0                     # באיזו שורה של הצעד אנחנו. דבר אחד בכל פעם
     visited: list[int] = field(default_factory=list)               # צעדים שכבר ניסינו
     unclear: int = 0
     cancel_reason: str | None = None

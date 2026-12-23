@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..hebrew.numbers import FEM
+from . import sense
 from .business import Business, fill
 
 _RULES = """איך מדברים:
@@ -50,4 +51,4 @@ def system_prompt(b: Business) -> str:
     if b.knowledge and len(b.knowledge) < 3500:
         info += ["", b.knowledge.strip()]
     price = f"{b.cheapest.price:g}" if b.cheapest and b.cheapest.price else "100"
-    return "\n".join([who, "", fill(_RULES, g), "", *info, "", fill(_EXAMPLES, g, price=price)])
+    return "\n".join([who, "", fill(_RULES, g), "", *info, "", fill(_EXAMPLES, g, price=price), "", sense.section(b.modes)])

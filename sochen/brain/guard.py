@@ -56,7 +56,7 @@ class Guard:
     def __init__(self, business: Business):
         self.b = business
         text = " ".join([*business.facts(), business.about, business.cancel_policy, business.outbound_reason, business.emergencies,
-                         *business.arguments.values(), business.pitch, *business.discovery, *(s for p in business.problems for s in (*(st.text for st in p.steps), p.solved, p.escalate))])
+                         *business.arguments.values(), business.pitch, *business.discovery, *(s for p in business.problems for s in (*(x for st in p.steps for x in st.parts), p.solved, p.escalate))])
         self.base = text
         self.numbers = set(number_words(text)) | {float(u) for p in business.products if (u := p.unit_price())}
         self.latin = {w.lower() for w in re.findall(r"[A-Za-z]+", text + " " + business.name)}

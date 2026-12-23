@@ -133,7 +133,10 @@ _DAYS = {"ראשון": 6, "שני": 0, "שלישי": 1, "רביעי": 2, "חמי
 _HOURS = {"אחת": 1, "שתיים": 2, "שתים": 2, "שלוש": 3, "ארבע": 4, "חמש": 5, "שש": 6, "שבע": 7, "שמונה": 8,
           "תשע": 9, "עשר": 10, "אחת עשרה": 11, "אחתעשרה": 11, "שתים עשרה": 12, "שתיים עשרה": 12}
 _PARTS = [(r"לפנות בוקר", (4, 7)), (r"בוקר", (7, 12)), (r"צהריי?ם מאוחרים|אחרי? ה?צהריי?ם|אחה\"צ", (15, 18)),
-          (r"צהריי?ם", (12, 15)), (r"לפנות ערב", (16, 19)), (r"ערב", (18, 21)), (r"לילה", (20, 23))]
+          (r"צהריי?ם", (12, 15)), (r"לפנות ערב|אחרי ה?עבודה", (17, 21)), (r"ערב", (18, 21)), (r"לילה", (20, 23))]
+_DAY = "ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת"
+_NEAR = {"מחרתיים": 2, "מחר": 1, "היום": 0}
+_GROUPS = [(r"סו[פף] ?(?:ה)?שבוע|סופ\"?ש", (4, 5)), (r"אמצע (?:ה)?שבוע", (0, 1, 2)), (r"תחילת (?:ה)?שבוע", (6, 0))]
 
 
 @dataclass
@@ -144,12 +147,16 @@ class When:
     minute: int = 0
     part: tuple[int, int] | None = None      # טווח שעות של חלק היום
     week_offset: int | None = None
+    days: frozenset[int] = frozenset()       # כמה ימים אפשריים: "בסוף השבוע", "שני או חמישי"
+    never: frozenset[int] = frozenset()      # ימים שלא באים בחשבון: "כל יום חוץ מרביעי"
 
     def __bool__(self) -> bool:
-        return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset))
+        return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset)) or bool(self.days or self.never)
 
     def matches(self, dt: datetime) -> bool:
         if self.day and dt.date() != self.day:
+            return False
+        if not self.day and self.days and dt.weekday() not in self.days or dt.weekday() in self.never:
             return False
         if self.hour is not None:
             return dt.hour == self.hour and (not self.minute or dt.minute == self.minute)
@@ -162,6 +169,14 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
     """``bare`` כשהסוכן זה עתה שאל על מועד, ואז גם "ראשון" לבד הוא יום. "הראשון" הוא האפשרות הראשונה, לא יום."""
     w = When()
     today = now.date()
+    no = r"(?<!למה )(?:חוץ מ|מלבד |רק לא |לא (?:יכולה? |פנויה? |נוח לי |מסתדר לי |טוב לי )?)(?:[בל]-?)?"
+    never: set[int] = set()
+
+    def refuse(m: re.Match) -> str:
+        never.update(_DAYS[d] if d in _DAYS else (today + timedelta(days=_NEAR[d])).weekday() for d in m.groups() if d)
+        return " "
+    text = re.sub(rf"{no}(?:יום |ימי )?({_DAY}|{'|'.join(_NEAR)})(?: (?:ו|או )(?:ב?יום )?({_DAY}))?(?![א-ת])", refuse, text)
+    w.never = frozenset(never)
     if re.search(r"(?<![א-ת])(?:ל|ב)?מחרתיים", text):
         w.day = today + timedelta(days=2)
     elif re.search(r"(?<![א-ת])(?:ל|ב)?מחר(?![א-ת])", text):
@@ -171,7 +186,13 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
     next_week = bool(re.search(r"שבוע הבא|בשבוע הבא", text))
     if next_week:
         w.week_offset = 1
-    m = re.search(r"יום\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|(?<![א-ת])ב?(שבת)(?! שלום)(?![א-ת])", text)
+    for pat, days in _GROUPS:
+        if re.search(pat, text):
+            w.days = frozenset(days)
+    if m := re.search(rf"{'(?<![א-ת])(?:ב?יום |ב)?' if bare else '(?:יום|ימי|ימים|ב)'}\s?({_DAY}),? (?:ו|או )(?:ב?יום |ב)?({_DAY})(?![א-ת])", text):
+        w.days = frozenset(_DAYS[d] for d in m.groups())
+        text = text[:m.start()] + " " + text[m.end():]
+    m = re.search(r"(?:יום|ימי)\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|(?<![א-ת])ב?(שבת)(?! שלום)(?![א-ת])", text)
     if not m and bare:
         m = re.search(r"(?<![א-ת])ב?(ראשון|שני|שלישי|רביעי|חמישי|שישי)()(?![א-ת])", text)
     if m and not w.day:
@@ -200,12 +221,12 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
     if m:
         hour, minute = int(m.group(1)), int(m.group(2))
     else:
-        m = re.search(r"(?:בשעה|לשעה|השעה|בסביבות|ב-?|ל-?)\s*(\d{1,2})(?![\d./:]|\s*(?:שקל|₪|אחוז|%|תשלומ|ימים|דק))", text)
+        m = re.search(r"(?:בשעה|לשעה|השעה|בסביבות|סביב|לקראת|משהו כמו|בערך ב|ב-?|ל-?)\s*(\d{1,2})(?![\d./:]|\s*(?:שקל|₪|אחוז|%|תשלומ|ימים|דק))", text)
         if m and 1 <= int(m.group(1)) <= 23:
             hour, minute = int(m.group(1)), 0
         else:
             names = "|".join(sorted(_HOURS, key=len, reverse=True))
-            m = re.search(rf"(?:בשעה |לשעה |השעה |בסביבות |(?<![א-ת])[בל])({names})(?![א-ת])(?!\s+(?:שקל|מאות|אלפים|דקות|שעות|ימים|פעמים|תשלומ))", text)
+            m = re.search(rf"(?:בשעה |לשעה |השעה |בסביבות |סביב |לקראת |משהו כמו |בערך ב?|(?<![א-ת])[בל])({names})(?![א-ת])(?!\s+(?:שקל|מאות|אלפים|דקות|שעות|ימים|פעמים|תשלומ))", text)
             if not m and bare and len(text.split()) <= 5:          # "שבע" או "7", כתשובה ל"באיזו שעה?"
                 m = re.search(rf"(?<![א-ת])({names})(?![א-ת])", text) or re.search(r"(?<!\d)(\d{1,2})(?![\d./:])", text)
             if m and (m.group(1) in _HOURS or 1 <= int(m.group(1)) <= 23):

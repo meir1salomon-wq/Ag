@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import re
 from datetime import datetime
@@ -14,8 +15,9 @@ from typing import Any
 from ..hebrew import gender as gender_mod
 from ..hebrew.names import name_gender
 from ..hebrew.numbers import FEM, MASC
-from ..hebrew.parse import find_email, find_name, find_phone
-from . import signals
+from ..hebrew.parse import find_email, find_name, find_phone, find_when
+from ..hebrew.patterns import rx
+from . import sense, signals
 from .business import Business, fill
 from .calendar import Calendar, hours_answer, is_open, phrase
 from .knowledge import Knowledge, stem, tokens
@@ -28,6 +30,7 @@ from .skills.support import Support
 from .state import State
 
 _START = {"sales": "discover", "retention": "reason", "support": "identify"}
+_AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
 class Director(Details, Sales, Retention, Support):
@@ -43,6 +46,8 @@ class Director(Details, Sales, Retention, Support):
         self.reason = ""                                    # למה מתקשרים ללקוח הזה, אם זה לא הסיבה הקבועה של העסק
         self.said: list[str] = []
         self._used: dict[str, int] = {}
+        self._given: set[str] = set()                       # פרטים שהלקוח מסר בתור הזה
+        self._turn: tuple[str, set[str], State, dict] | None = None      # נקודת החזרה, אם המודל הבין אחרת
 
     # ------------------------------------------------------------ עזרים
 
@@ -129,10 +134,15 @@ class Director(Details, Sales, Retention, Support):
         self.focus(text)
         sig = signals.detect(text)
         self._learn(text, sig)
+        self._turn = text, sig, copy.deepcopy(s), dict(self._used)
+        return self._next_move(text, sig)
+
+    def _next_move(self, text: str, sig: set[str]) -> Plan:
+        s = self.s
         plan = self._must(text, sig)
         if not plan and s.waiting:
             plan = self._collect(text, sig)
-        plan = plan or self._parting(text, sig) or self._feelings(text, sig)
+        plan = plan or self._parting(text, sig) or self._feelings(text, sig) or self._volunteered(text, sig)
         if not plan:
             self._route(sig, text)
             handler = {"sales": self._sales, "retention": self._retention, "support": self._support}.get(s.mode, self._chat)
@@ -140,17 +150,43 @@ class Director(Details, Sales, Retention, Support):
         plan.filler = self._filler(sig)
         return plan
 
+    def understood(self, word: str) -> Plan | None:
+        """המודל אמר מה הלקוח עשה. אם הכללים פספסו את זה, חוזרים לנקודה שלפני ההחלטה ומחליטים מחדש.
+
+        None כשאין הבדל, ואז ממשיכים בתשובה שהמודל כבר התחיל לנסח.
+        """
+        if not self._turn:
+            return None
+        text, sig, before, used = self._turn
+        new = sense.apply(word, sig)
+        if new == sig or len(self.s.actions) != len(before.actions):
+            return None
+        after, spent = self.s, self._used
+        self.s, self._used = copy.deepcopy(before), dict(used)
+        plan = self._next_move(text, new)
+        if not (plan.scripted or plan.end) and new - sig <= {"question"} and not plan.facts and not plan.price:
+            self.s, self._used = after, spent                # שאלה שאין עליה מידע: אין מה להחליף
+            return None
+        plan.sense = False
+        return plan
+
     def _learn(self, text: str, sig: set[str]) -> None:
         s = self.s
+        self._given = set()
         if (g := gender_mod.detect(text)):
             s.gender = g
-        if (ph := find_phone(text)) and s.waiting != "phone_ok":
+        ph = find_phone(text)
+        if ph and s.waiting != "phone_ok":
+            if ph != s.phone:
+                self._given.add("phone")
             s.phone, s.phone_confirmed = ph, False
         if (em := find_email(text)):
             s.email = em
-        # "דנה כהן, אפס חמש ארבע...": שם וטלפון ביחד
-        named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if find_phone(text) else text
-        if (nm := find_name(named, asked=s.waiting in ("name", "phone") and not s.name)):
+        # "דנה כהן, אפס חמש ארבע...": שם וטלפון ביחד, גם אם לא שאלנו עליהם
+        named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if ph else text
+        if (nm := find_name(named, asked=(s.waiting in ("name", "phone") or bool(ph)) and not s.name)):
+            if nm != s.name:
+                self._given.add("name")
             s.name = nm
             s.gender = s.gender or name_gender(nm)
         if s.asked and s.stage == "discover" and len(text.split()) >= 2 and "question" not in sig \
@@ -158,6 +194,8 @@ class Director(Details, Sales, Retention, Support):
             s.learned.append((s.asked[-1], text.strip()))
         if not s.topic and len(text.split()) >= 4 and not (sig & {"greeting_only", "who_is_this", "where_number"}):
             s.topic = text.strip()[:160]
+        if self.b.goal == "book" and _AVAILABLE.search(text) and (when := find_when(text, self.now())):
+            self._prefer(when)                               # "אני יכולה רק בערבים" נאמר מוקדם, ויעזור כשנציע מועד
 
     def _must(self, text: str, sig: set[str]) -> Plan | None:
         """מצבים שבהם אין מקום לשיקול דעת של מודל."""
@@ -196,7 +234,7 @@ class Director(Details, Sales, Retention, Support):
         s = self.s
         if sig & {"cancel", "problem", "buy"}:
             return None
-        if "bye" in sig and "question" not in sig:
+        if "bye" in sig and "question" not in sig or "leaving" in sig:
             return self._goodbye()
         closing = "no" in sig or "yes" in sig or not sig - {"mood:happy"}
         if s.stage in ("wrap", "solved") and closing and len(text.split()) <= 6 and signals.fixed(text) is not False:
@@ -213,6 +251,20 @@ class Director(Details, Sales, Retention, Support):
             s.mode = "support" if self.b.problems and "support" in self.b.modes else "service"
             s.stage = _START.get(s.mode, "answer")
         return Plan(scripted=self.line("calm"))
+
+    def _volunteered(self, text: str, sig: set[str]) -> Plan | None:
+        """הלקוח מסר שם וטלפון בלי שביקשו. זה רצון להתקדם, ולא דבר שמתעלמים ממנו."""
+        s = self.s
+        if "phone" not in self._given or "sales" not in self.b.modes or s.mode not in ("", "sales", "service") \
+                or sense.clear(sig) or "question" in sig or s.booked or s.actions:
+            return None
+        s.mode = "sales"
+        plan = self._close(text, sig)
+        plan.scripted = f"{self._noted()} {plan.scripted}"
+        return plan
+
+    def _noted(self) -> str:
+        return self.line("got_details_named", name=self.s.name.split()[0]) if self.s.name else self.line("got_details")
 
     def _route(self, sig: set[str], text: str) -> None:
         """סוג השיחה נקבע ממה שהלקוח אומר, ויכול להשתנות באמצע."""
@@ -360,7 +412,7 @@ class Director(Details, Sales, Retention, Support):
             n.do.insert(0, f"הלקוח שאל מחיר. לומר לו אותו ישר, בלי \"זה תלוי\": {price}")
         if "question" in sig and not n.facts and not price:
             n.do.append("אם התשובה לא מופיעה במידע על העסק, לומר בפשטות שבודקים וחוזרים. לא לנחש.")
-        return Plan(note=self._render(n), facts=" ".join(n.facts), price=price)
+        return Plan(note=self._render(n), facts=" ".join(n.facts), price=price, sense=not sense.clear(sig))
 
     def _price(self, text: str) -> str:
         """משפט מחיר מדויק: המוצרים שהלקוח שאל עליהם, ואם לא ציין אז הזול ביותר ועוד אחד."""

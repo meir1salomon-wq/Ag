@@ -23,11 +23,13 @@ def _templates(b: Business) -> Iterator[str]:
     yield from (a for _, a in b.faq)
     for p in b.problems:
         for st in p.steps:
-            yield from (st.ask, " ".join(x for x in (st.do, st.check) if x))
+            yield from st.parts
     yield from (o.say for o in b.offers if getattr(o, "say", ""))
-    for o in OBJECTIONS.values():
-        said = o.get("say", "")
-        yield from [said] if isinstance(said, str) else said
+    for kind, o in OBJECTIONS.items():
+        for step in o["steps"]:
+            said = step.get("say") or []
+            if b.arguments.get(kind) or not step.get("needs_argument"):
+                yield from (x.replace("$argument", b.arguments.get(kind, "")) for x in ([said] if isinstance(said, str) else said))
 
 
 def predictable(b: Business) -> list[tuple[str, str | None]]:
