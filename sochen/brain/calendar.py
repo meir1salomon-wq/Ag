@@ -1,0 +1,187 @@
+"""מועדים פנויים, וניסוח שלהם כמו שאומרים בטלפון.
+
+המודל לא מחשב תאריכים. הוא מקבל מועדים אמיתיים מוכנים בעברית, והקוד הוא שקובע.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+
+from ..hebrew.numbers import MASC, cardinal, clock, day_part
+from ..hebrew.parse import When
+
+DAY_NAMES = ["שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון"]     # לפי weekday()
+_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+
+
+@dataclass(frozen=True)
+class Slot:
+    start: datetime
+    minutes: int = 60
+
+    @property
+    def key(self) -> str:
+        return self.start.isoformat(timespec="minutes")
+
+
+def day_phrase(d: date, today: date) -> str:
+    delta = (d - today).days
+    if delta == 0:
+        return "היום"
+    if delta == 1:
+        return "מחר"
+    if delta == 2:
+        return "מחרתיים"
+    if delta < 7:
+        return f"ביום {DAY_NAMES[d.weekday()]}"
+    return f"ביום {DAY_NAMES[d.weekday()]}, {cardinal(d.day, MASC)} ב{_MONTHS[d.month - 1]}"
+
+
+def phrase(slot: Slot, now: datetime) -> str:
+    """"מחר בעשר בבוקר", "ביום ראשון בחמש וחצי אחר הצהריים"."""
+    return f"{day_phrase(slot.start.date(), now.date())} ב{clock(slot.start.hour, slot.start.minute)}"
+
+
+def pair(a: Slot, b: Slot, now: datetime) -> tuple[str, str]:
+    """שני מועדים בלי חזרות: "ביום ראשון בשש" או "בשבע בערב", ולא "ביום ראשון... ביום ראשון"."""
+    one, two = phrase(a, now), phrase(b, now)
+    if a.start.date() != b.start.date():
+        return one, two
+    two = f"ב{clock(b.start.hour, b.start.minute)}"
+    part = day_part(a.start.hour)
+    if part and part == day_part(b.start.hour) and one.endswith(part):
+        one = one[: -len(part)].rstrip()
+    return one, two
+
+
+def confirm_phrase(slot: Slot, now: datetime) -> str:
+    """ניסוח לאישור סופי, עם יום בשבוע גם כשאומרים "מחר"."""
+    d = slot.start.date()
+    base = day_phrase(d, now.date())
+    if (d - now.date()).days in (0, 1, 2):
+        base += f", יום {DAY_NAMES[d.weekday()]},"
+    return f"{base} ב{clock(slot.start.hour, slot.start.minute)}"
+
+
+def when_phrase(w: When, now: datetime) -> str:
+    """בקשת זמן של לקוח, בניסוח שאפשר לחזור עליו: "מחר בערב", "ביום שני בעשר בבוקר"."""
+    out = [day_phrase(w.day, now.date())] if w.day else ["בשבוע הבא"] if w.week_offset else []
+    if w.hour is not None:
+        out.append(f"ב{clock(w.hour, w.minute)}")
+    elif w.part:
+        out.append({4: "מוקדם בבוקר", 7: "בבוקר", 12: "בצהריים", 15: "אחר הצהריים", 16: "לקראת ערב", 18: "בערב", 20: "בלילה"}[w.part[0]])
+    return " ".join(out)
+
+
+def when_due(w: When, now: datetime) -> datetime:
+    """מתי באמת להתקשר: השעה שביקשו, או תחילת חלק היום."""
+    day = w.day or (now.date() + timedelta(days=7) if w.week_offset else now.date())
+    hour = w.hour if w.hour is not None else (w.part[0] if w.part else 10)
+    due = datetime.combine(day, time(hour, w.minute))
+    if due <= now:
+        due = now + timedelta(hours=2) if w.hour is None and not w.part else due + timedelta(days=1)
+    return due.replace(second=0, microsecond=0)
+
+
+_WEEK = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
+_HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|שלכם)|(?:מתי|עד מתי|ממתי|באיזה שעות|באילו שעות) (?:אתם )?(?:פתוחים?|סגורים?|פותחים|סוגרים|עובדים|זמינים)|"
+                      r"(?:פתוחים|סגורים|עובדים) (?:גם )?(?:ב|היום|מחר|עכשיו)|(?:יש|אפשר) (?:לכם )?(?:גם )?(?:שיעור|שיעורים|תורים|תור|אימונים|פגישות|להגיע|לבוא)(?: לכם| אצלכם| גם)* (?:ב)?(?:יום )?(?:שבת|בשבת|שישי|בשישי)")
+
+
+def _span(r: tuple[time, time]) -> str:
+    return f"מ{clock(r[0].hour, r[0].minute)} עד {clock(r[1].hour, r[1].minute)}"
+
+
+def hours_answer(config: dict, question: str, now: datetime) -> str:
+    """"אתם פתוחים בשישי?" — תשובה מתוך שעות הפעילות שהעסק הגדיר."""
+    if not config.get("hours") or not _HOURS_Q.search(question):
+        return ""
+    hours = {str(k): _parse_range(v) for k, v in config["hours"].items() if v}
+    m = re.search(r"(?<![א-ת])ב?(?:יום )?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)(?![א-ת])", question)
+    day = m.group(1) if m else None
+    if not day and (r := re.search(r"היום|עכשיו|מחר", question)):
+        day = DAY_NAMES[(now.date() + timedelta(days=r.group(0) == "מחר")).weekday()]
+    if day:
+        when = "בשבת" if day == "שבת" else f"ביום {day}"
+        return f"{when} אנחנו פתוחים {_span(hours[day])}." if day in hours else f"{when} אנחנו סגורים. {hours_text(hours)}"
+    return hours_text(hours)
+
+
+def hours_text(hours: dict[str, tuple[time, time]]) -> str:
+    """"פתוחים בימים ראשון עד רביעי משמונה בבוקר עד תשע בערב, ובשישי משמונה בבוקר עד אחת בצהריים"."""
+    groups: list[list[str]] = []
+    for d in _WEEK:
+        if d not in hours:
+            continue
+        if groups and hours[groups[-1][-1]] == hours[d] and _WEEK.index(d) == _WEEK.index(groups[-1][-1]) + 1:
+            groups[-1].append(d)
+        else:
+            groups.append([d])
+    parts = []
+    for g in groups:
+        days = f"בימים {g[0]} עד {g[-1]}" if len(g) > 2 else f"בימים {g[0]} ו{g[1]}" if len(g) == 2 else "בשבת" if g[0] == "שבת" else f"ביום {g[0]}"
+        parts.append(f"{days} {_span(hours[g[0]])}")
+    return "אנחנו פתוחים " + (", ".join(parts[:-1]) + f", ו{parts[-1]}" if len(parts) > 1 else parts[0]) + "."
+
+
+def _parse_range(text: str) -> tuple[time, time]:
+    a, b = (x.strip() for x in str(text).split("-"))
+    return time.fromisoformat(a.zfill(5)), time.fromisoformat(b.zfill(5))
+
+
+class Calendar:
+    """שעות פעילות מתוך business.yaml, פחות מה שכבר נקבע."""
+
+    def __init__(self, config: dict, taken: set[str] | None = None):
+        self.what = str(config.get("what", "פגישה"))
+        self.minutes = int(config.get("minutes", 60))
+        self.lead = timedelta(hours=float(config.get("lead_hours", 3)))
+        self.days = int(config.get("days_ahead", 10))
+        self.capacity = int(config.get("capacity", 1))
+        self.hours = {str(k): _parse_range(v) for k, v in (config.get("hours") or {}).items() if v}
+        self.closed = {str(d) for d in config.get("closed_dates") or []}
+        self.taken: dict[str, int] = {}
+        for k in taken or ():
+            self.taken[k] = self.taken.get(k, 0) + 1
+
+    def free(self, now: datetime) -> list[Slot]:
+        out, first = [], now + self.lead
+        for i in range(self.days + 1):
+            d = now.date() + timedelta(days=i)
+            rng = self.hours.get(DAY_NAMES[d.weekday()])
+            if not rng or d.isoformat() in self.closed:
+                continue
+            t, end = datetime.combine(d, rng[0]), datetime.combine(d, rng[1])
+            while t + timedelta(minutes=self.minutes) <= end:
+                s = Slot(t, self.minutes)
+                if t >= first and self.taken.get(s.key, 0) < self.capacity:
+                    out.append(s)
+                t += timedelta(minutes=self.minutes)
+        return out
+
+    def suggest(self, now: datetime, when: When | None = None, exclude: set[str] = frozenset()) -> list[Slot]:
+        """שני מועדים שונים זה מזה (יום או חלק יום אחר), קרובים ככל האפשר למה שהלקוח ביקש."""
+        free = [s for s in self.free(now) if s.key not in exclude]
+        if when:
+            exact = [s for s in free if when.matches(s.start)]
+            if when.hour is not None and exact:
+                return exact[:1]
+            if when.hour is not None:      # השעה תפוסה: הכי קרוב באותו יום, ואם אין אז בכל יום
+                same = [s for s in free if not when.day or s.start.date() == when.day] or free
+                target = when.hour * 60 + when.minute
+                return sorted(same, key=lambda s: (abs(s.start.hour * 60 + s.start.minute - target), s.start))[:2]
+            if when.week_offset:
+                sunday = now.date() + timedelta(days=(6 - now.weekday()) % 7 or 7)
+                exact = [s for s in exact if s.start.date() >= sunday]
+            free = exact or [s for s in free if when.day and s.start.date() >= when.day] or free
+        if not free:
+            return []
+        first = free[len([s for s in free if s.start.date() == free[0].start.date()]) // 3] if not when else free[0]
+        for s in free:
+            if s.start > first.start and (when and when.day or s.start.date() != first.start.date()) \
+                    and day_part(s.start.hour) != day_part(first.start.hour):
+                return [first, s]
+        rest = [s for s in free if s.start > first.start + timedelta(hours=2)] or [s for s in free if s != first]
+        return [first, rest[0]] if rest else [first]

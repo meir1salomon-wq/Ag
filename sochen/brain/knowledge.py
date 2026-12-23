@@ -1,0 +1,77 @@
+"""חיפוש במאגר הידע של העסק, מותאם לעברית.
+
+בעברית "במחיר", "המחירים" ו"מחיר" הן אותה מילה לחיפוש. כאן מקלפים אותיות שימוש וסיומות,
+ומדרגים ב-BM25. זה מהיר, רץ בלי מודל נוסף, ומספיק טוב למאגר של עסק בודד.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+
+_STOP = set("""
+של את על עם אם כי או גם זה זאת זו הוא היא הם אני אתם אתה אנחנו יש אין לא כן מה מי איך כמה מתי למה האם לי לך לו
+לנו לכם שלי שלך שלכם שלנו אז רק עוד כל יותר אפשר רוצה צריך צריכה היה להיות עכשיו פה שם אבל אליי אליך תגידי תגיד בעצם
+אצלכם אצלנו אליכם אלייך איתכם בשביל בכלל רגע טוב תודה שלום היי סתם לדעת לשאול רציתי שאלה אוקיי בסדר אה נו כאילו ממש
+""".split())
+_SYN = {"עולה": "מחיר", "עלות": "מחיר", "תעריף": "מחיר", "מחירון": "מחיר", "עולים": "מחיר", "לבטל": "ביטול",
+        "מבטלים": "ביטול", "לעזוב": "ביטול", "כתובת": "מיקום", "נמצאים": "מיקום", "ממוקמים": "מיקום", "איפה": "מיקום", "היכן": "מיקום",
+        "פתוחים": "שעות", "פתוח": "שעות", "סגורים": "שעות", "פריסה": "תשלומים", "אשראי": "תשלומים", "היריון": "הריון", "בהיריון": "הריון", "חנייה": "חניה", "חונים": "חניה",
+        "לחנות": "חניה", "מחנים": "חניה"}
+_FIN = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+def stem(word: str) -> str:
+    w = _SYN.get(word, word)
+    while len(w) > 3 and w[0] in "והבלכמש":
+        w = _SYN.get(w[1:], w[1:])
+    w = w.translate(_FIN)
+    for suf in ("יות", "ות", "ימ", "ית", "ה", "ת", "י"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            return w[: -len(suf)]
+    return w
+
+
+def tokens(text: str) -> list[str]:
+    words = re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}|\d+", text.lower())
+    return [stem(w) for w in words if w not in _STOP and not (w[0] in "ושכ" and w[1:] in _STOP)]
+
+
+class Knowledge:
+    def __init__(self, facts: list[str], faq: list[tuple[str, str]] = ()):
+        self.facts = facts
+        self.faq = [(set(tokens(q)), set(tokens(a)), a) for q, a in faq]
+        self.docs = [Counter(tokens(f)) for f in facts]
+        self.lens = [sum(d.values()) for d in self.docs]
+        self.avg = sum(self.lens) / max(1, len(self.lens)) or 1
+        df = Counter(t for d in self.docs for t in d)
+        n = len(facts)
+        self.idf = {t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()}
+
+        self.rare = max(self.idf.values(), default=1.0)
+
+    def answer(self, question: str) -> str:
+        """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה: רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
+        asked = set(tokens(question))
+        best, top = "", 0.0
+        for q, a, text in self.faq:
+            if not asked or not q or not asked & q:
+                continue
+            w = lambda ts: sum(self.idf.get(t, self.rare) for t in ts)      # מילה שלא מוכרת לעסק היא סימן לשאלה אחרת
+            ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)
+            if ours >= 0.5 and theirs >= 0.62 and ours + theirs > top:
+                best, top = text, ours + theirs
+        return best
+
+    def search(self, query: str, k: int = 2, min_score: float = 1.6, must: str = "") -> list[str]:
+        q = set(tokens(query))
+        scored = []
+        for i, d in enumerate(self.docs):
+            if must and must not in self.facts[i]:
+                continue
+            s = sum(self.idf[t] * d[t] * 2.2 / (d[t] + 1.2 * (0.25 + 0.75 * self.lens[i] / self.avg)) for t in q if t in d)
+            if s >= min_score:
+                scored.append((s, i))
+        scored.sort(reverse=True)
+        return [self.facts[i] for s, i in scored[:k] if s >= scored[0][0] * 0.55]

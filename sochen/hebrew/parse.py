@@ -1,0 +1,273 @@
+"""חילוץ פרטים מדיבור חופשי: טלפון, שם, מייל, וזמן לפגישה.
+
+נעשה בכללים ולא במודל שפה: אלה הפרטים שאסור לטעות בהם, והם נאמרים בתבניות קבועות.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+from .names import KNOWN
+
+_DIGIT_WORDS = {
+    "אפס": "0", "אחת": "1", "אחד": "1", "שתיים": "2", "שתים": "2", "שניים": "2", "שנים": "2", "שלוש": "3",
+    "שלושה": "3", "ארבע": "4", "ארבעה": "4", "חמש": "5", "חמישה": "5", "שש": "6", "שישה": "6", "שבע": "7",
+    "שבעה": "7", "שמונה": "8", "תשע": "9", "תשעה": "9",
+}
+_TENS_WORDS = {"עשר": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "חמישים": 50, "שישים": 60, "שבעים": 70,
+               "שמונים": 80, "תשעים": 90}
+
+
+def spoken_digits(text: str) -> str:
+    """ממיר רצף ספרות שנאמר במילים לספרות: "אפס חמש ארבע" ← "054". גם "חמישים וארבע" ← "54"."""
+    out: list[str] = []
+    tens: int | None = None
+
+    def flush() -> None:
+        nonlocal tens
+        if tens is not None:
+            out.append(str(tens))
+            tens = None
+    for tok in re.findall(r"\d+|[א-ת]+", text):
+        bare = tok[1:] if tok.startswith("ו") and (tok[1:] in _DIGIT_WORDS or tok[1:] in _TENS_WORDS) else tok
+        if tok.isdigit():
+            flush()
+            out.append(tok)
+        elif bare in _TENS_WORDS:
+            flush()
+            tens = _TENS_WORDS[bare]
+        elif bare in _DIGIT_WORDS:
+            if tens is not None and bare != tok and tens > 10:
+                out.append(str(tens + int(_DIGIT_WORDS[bare])))
+                tens = None
+            else:
+                flush()
+                out.append(_DIGIT_WORDS[bare])
+        elif tok == "עשרה" and out and len(out[-1]) == 1:
+            out[-1] = "1" + out[-1]
+        else:
+            flush()
+            out.append(" ")
+    flush()
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def find_phone(text: str) -> str | None:
+    """מספר טלפון ישראלי, בספרות או במילים, בכל חלוקה לקבוצות."""
+    for candidate in (re.sub(r"(?<=\d)[\s\-.,]+(?=\d)", "", text), spoken_digits(text).replace(" ", "")):
+        m = re.search(r"(?<!\d)(?:\+?972|0)(5\d{8}|7\d{8}|[23489]\d{7})(?!\d)", candidate)
+        if m:
+            return "0" + m.group(1)
+    return None
+
+
+def partial_digits(text: str) -> int:
+    """כמה ספרות נאמרו ברצף האחרון. משמש כדי לא לקטוע לקוח באמצע הכתבת מספר."""
+    tail = re.search(r"((?:\d|\s|-|" + "|".join(sorted([*_DIGIT_WORDS, *_TENS_WORDS], key=len, reverse=True))
+                     + r"|ו(?=[א-ת]))+)[\s.,]*$", text)
+    return len(re.sub(r"\D", "", spoken_digits(tail.group(1)))) if tail else 0
+
+
+def find_email(text: str) -> str | None:
+    t = re.sub(r"\s*(?:שטרודל|כרוכית)\s*", "@", text)
+    t = re.sub(r"\s*נקודה\s*", ".", t)
+    m = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", t)
+    return m.group(0).lower() if m else None
+
+
+_NOT_NAMES = set("""
+לא כן מעוניין מעוניינת צריך צריכה רוצה מחפש מחפשת פה כאן מדבר מדברת בסדר טוב בדיוק עדיין כבר גם רק יודע יודעת
+חושב חושבת לקוח לקוחה מהחברה של זה זאת עובד עובדת גר גרה בבית ממש מאוד עכשיו היום אוהב אוהבת יכול יכולה מנסה
+בטוח בטוחה עסוק עסוקה נוהג נוהגת באמצע לקוחות מתקשר מתקשרת פשוט אשתי בעלי שלום היי הלו תודה סתם נראה שומע שומעת
+ואני אני את אתה הוא היא אבל כי אז מה איך מי למה כמה מתי איפה אחד אחת מנוי הבן הבת אמא אבא
+מחר מחרתיים אתמול בערב בבוקר בצהריים אחרי לפני יום שבוע חודש שעה דקה רגע שנייה אחר כך עוד יותר פחות יש אין אפשר
+אוקיי סבבה יופי מעולה מצוין נכון ברור בטח יאללה אולי כמו בעצם רק על עם אל אם או לך לי שלי שלך אותי אותך משהו מישהו
+כלום הכול הכל ביי להתראות סליחה בבקשה אחלה נשמע מתאים עזוב עזבי תודה בעיה חשבון מספר טלפון פרטים מייל
+אחשוב אחזור אבדוק אתקשר אשאל אראה אדבר אגיד אעדכן אודיע אשלח אמשיך אוכל ארצה אתן אקח אנסה אשמח אלך אבוא אגיע אתייעץ
+משנה חשוב רלוונטי צריך צריכים שם שאלה שאלות קשה נוח דחוף אנונימי פרטי פרטית
+""".split())
+_VERBISH = re.compile(r"^(?:ש?ת[א-ת]{2,}ו|תתקשר[וי]?|תחזר?ו?רו?|לה?[א-ת]{3,}|[א-ת]{2,}תי|נדבר|נראה|אני[א-ת]*)$")      # תתקשרו, לחשוב, רציתי
+
+
+_TWO_PART = {"בן", "בר", "בת", "אבו", "אל", "דה", "בית"}      # "יעל בן דוד"
+
+
+def find_name(text: str, asked: bool = False) -> str | None:
+    """שם פרטי (ומשפחה אם נאמר). ``asked`` כשהסוכן זה עתה שאל לשם, ואז גם "דנה" לבד הוא שם."""
+    def ok(name: str) -> str | None:
+        parts = [p for p in name.split() if p]
+        keep: list[str] = []
+        for p in parts[:3 if len(parts) > 2 and parts[1] in _TWO_PART else 2]:
+            verb = _VERBISH.match(p) and p not in KNOWN and not (keep and keep[0] in KNOWN)      # "תמר לוינסון" הוא שם
+            if p in _NOT_NAMES or (p[0] in "ושכ" and p[1:] in _NOT_NAMES) or len(p) < 2 or p in _DIGIT_WORDS or p.isdigit() or verb:
+                break
+            keep.append(p)
+        return " ".join(keep) or None
+    name = r"([א-ת'\"]{2,}(?:[ -][א-ת'\"]{2,})?)"
+    # "זה יוסי" הוא שם רק אם זה שם מוכר, כי באותה תבנית אומרים גם "זה יקר"
+    m = re.search(rf"^\s*(?:היי|שלום|הלו|כן)?[,\s]*(?:זה|זאת)\s+{name}\s*[,.]?\s*$", text)
+    if m and m.group(1).split()[0] in KNOWN:
+        return ok(m.group(1))
+    for pat in (rf"(?:קוראים לי|השם שלי(?: הוא)?|השם שלי זה|שמי|השם הוא|השם זה|על שם){'(?: זה)?'}\s+{name}",
+                rf"(?:מדבר|מדברת|כאן)\s+{name}\s*[,.]?\s*$"):
+        m = re.search(pat, text)
+        if m and (found := ok(m.group(1))):
+            return found
+    if asked:
+        t = re.sub(r"^(?:אה+|אמ+|כן|בטח|אוקיי|בסדר|שלום|היי|זה|אני|השם|שמי)[,\s]+", "", text.strip(" .,!"))
+        head = re.split(r"[,.!?]", t)[0]                   # "טל, ויש לי שאלה"
+        words = re.findall(r"[א-ת'\"-]{2,}", head)
+        if words and words[0] in KNOWN and not (len(words) > 1 and words[1] in ("לא", "כבר")):
+            return ok(" ".join(words[:3]))
+        if 1 <= len(t.split()) <= 3 and len(words) == len(head.split()):
+            return ok(t)
+    return None
+
+
+# ---------------------------------------------------------------- זמנים
+
+_DAYS = {"ראשון": 6, "שני": 0, "שלישי": 1, "רביעי": 2, "חמישי": 3, "שישי": 4, "שבת": 5}   # weekday() של פייתון
+_HOURS = {"אחת": 1, "שתיים": 2, "שתים": 2, "שלוש": 3, "ארבע": 4, "חמש": 5, "שש": 6, "שבע": 7, "שמונה": 8,
+          "תשע": 9, "עשר": 10, "אחת עשרה": 11, "אחתעשרה": 11, "שתים עשרה": 12, "שתיים עשרה": 12}
+_PARTS = [(r"לפנות בוקר", (4, 7)), (r"בוקר", (7, 12)), (r"צהריי?ם מאוחרים|אחרי? ה?צהריי?ם|אחה\"צ", (15, 18)),
+          (r"צהריי?ם", (12, 15)), (r"לפנות ערב", (16, 19)), (r"ערב", (18, 21)), (r"לילה", (20, 23))]
+
+
+@dataclass
+class When:
+    """בקשת זמן של הלקוח. כל שדה שלא נאמר נשאר None."""
+    day: date | None = None
+    hour: int | None = None
+    minute: int = 0
+    part: tuple[int, int] | None = None      # טווח שעות של חלק היום
+    week_offset: int | None = None
+
+    def __bool__(self) -> bool:
+        return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset))
+
+    def matches(self, dt: datetime) -> bool:
+        if self.day and dt.date() != self.day:
+            return False
+        if self.hour is not None:
+            return dt.hour == self.hour and (not self.minute or dt.minute == self.minute)
+        if self.part and not (self.part[0] <= dt.hour < self.part[1]):
+            return False
+        return True
+
+
+def find_when(text: str, now: datetime, bare: bool = False) -> When:
+    """``bare`` כשהסוכן זה עתה שאל על מועד, ואז גם "ראשון" לבד הוא יום. "הראשון" הוא האפשרות הראשונה, לא יום."""
+    w = When()
+    today = now.date()
+    if re.search(r"(?<![א-ת])(?:ל|ב)?מחרתיים", text):
+        w.day = today + timedelta(days=2)
+    elif re.search(r"(?<![א-ת])(?:ל|ב)?מחר(?![א-ת])", text):
+        w.day = today + timedelta(days=1)
+    elif re.search(r"(?<![א-ת])(?:ל|ב)?היום(?![א-ת])", text):
+        w.day = today
+    next_week = bool(re.search(r"שבוע הבא|בשבוע הבא", text))
+    if next_week:
+        w.week_offset = 1
+    m = re.search(r"יום\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|(?<![א-ת])ב?(שבת)(?! שלום)(?![א-ת])", text)
+    if not m and bare:
+        m = re.search(r"(?<![א-ת])ב?(ראשון|שני|שלישי|רביעי|חמישי|שישי)()(?![א-ת])", text)
+    if m and not w.day:
+        target = _DAYS[m.group(1) or m.group(2)]
+        delta = (target - today.weekday()) % 7
+        if next_week:                          # השבוע בישראל מתחיל ביום ראשון
+            to_sunday = (6 - today.weekday()) % 7 or 7
+            delta = to_sunday + (target + 1) % 7
+        elif delta == 0:
+            delta = 7
+        w.day = today + timedelta(days=delta)
+        w.week_offset = None
+    m = re.search(r"ב-?(\d{1,2})[./](\d{1,2})(?!\d)", text)
+    if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:
+        try:
+            d = date(today.year, int(m.group(2)), int(m.group(1)))
+            w.day = d if d >= today else date(today.year + 1, d.month, d.day)
+        except ValueError:
+            pass
+    for pat, rng in _PARTS:
+        if re.search(pat, text):
+            w.part = rng
+            break
+    hour = minute = None
+    m = re.search(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)", text)
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.search(r"(?:בשעה|לשעה|השעה|בסביבות|ב-?|ל-?)\s*(\d{1,2})(?![\d./:]|\s*(?:שקל|₪|אחוז|%|תשלומ|ימים|דק))", text)
+        if m and 1 <= int(m.group(1)) <= 23:
+            hour, minute = int(m.group(1)), 0
+        else:
+            names = "|".join(sorted(_HOURS, key=len, reverse=True))
+            m = re.search(rf"(?:בשעה |לשעה |השעה |בסביבות |(?<![א-ת])[בל])({names})(?![א-ת])(?!\s+(?:שקל|מאות|אלפים|דקות|שעות|ימים|פעמים|תשלומ))", text)
+            if not m and bare and len(text.split()) <= 5:          # "שבע" או "7", כתשובה ל"באיזו שעה?"
+                m = re.search(rf"(?<![א-ת])({names})(?![א-ת])", text) or re.search(r"(?<!\d)(\d{1,2})(?![\d./:])", text)
+            if m and (m.group(1) in _HOURS or 1 <= int(m.group(1)) <= 23):
+                hour, minute = _HOURS.get(m.group(1)) or int(m.group(1)), 0
+        if hour is not None:
+            tail = text[m.end():m.end() + 12]
+            minute = 30 if re.match(r"\s*וחצי", tail) else 15 if re.match(r"\s*ורבע", tail) else 0
+    if hour is not None and hour <= 23:
+        if hour < 12 and w.part and w.part[0] >= 12:
+            hour += 12
+        elif hour <= 7 and not w.part and ":" not in text:   # "בחמש" בשיחה עסקית הוא חמש אחר הצהריים
+            hour += 12
+        w.hour, w.minute = hour, minute or 0
+    return w
+
+
+# ---------------------------------------------------------------- מספרים במילים
+
+_WORD_NUM = {**{k: int(v) for k, v in _DIGIT_WORDS.items()}, **_TENS_WORDS, "עשרה": 10, "מאה": 100, "מאתיים": 200,
+             "אלף": 1000, "אלפיים": 2000, "שני": 2, "שתי": 2, "שלושת": 3, "ארבעת": 4, "חמשת": 5, "ששת": 6, "שבעת": 7,
+             "שמונת": 8, "תשעת": 9, "עשרת": 10}
+
+
+def number_words(text: str) -> list[float]:
+    """כל המספרים במשפט, בספרות או במילים: "ארבע מאות ועשרים" ← 420, "חמישים ושניים וחצי" ← 52.5."""
+    found = [float(m.replace(",", "")) for m in re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", text)]
+    total = group = 0
+    active = False
+
+    def close() -> None:
+        nonlocal total, group, active
+        if active:
+            found.append(float(total + group))
+        total = group = 0
+        active = False
+    toks = re.findall(r"[א-ת]+|[^\sא-ת]", text)
+    for i, tok in enumerate(toks):
+        w = tok
+        if w not in _WORD_NUM and w not in ("מאות", "אלפים", "עשר", "עשרה") and w[:1] in "ובלכמהש" and \
+                (w[1:] in _WORD_NUM or w[1:] in ("מאות", "אלפים")):
+            if active and not w.startswith("ו"):
+                close()
+            w = w[1:]
+        if w == "חצי" or w == "וחצי":
+            if active:
+                group += 0.5
+            continue
+        if w in ("מאות",) and active:
+            group = group * 100 if group < 10 else group
+        elif w in ("אלף", "אלפים") and active and group:
+            total, group = total + group * 1000, 0
+        elif w in ("עשר", "עשרה") and active and 0 < group % 10 < 10 and group % 100 < 10 and toks[i - 1] in _WORD_NUM:
+            group += 10
+        elif w in _WORD_NUM:
+            v = _WORD_NUM[w]
+            if active and v < 10 and group % 10 and not tok.startswith("ו"):
+                close()
+            active = True
+            if v >= 1000:
+                total += v
+            else:
+                group += v
+        else:
+            close()
+    close()
+    return found

@@ -1,0 +1,317 @@
+"""מהלכי שיחה שלמים, עם מודל שפה מדומה: מה הסוכן אומר, ומה באמת קרה במערכת."""
+
+import asyncio
+
+import pytest
+
+from sochen.store import Store
+
+
+def test_greeting_discloses_bot_and_recording(studio):
+    assert "הנציגה הדיגיטלית" in studio().greeting and "השיחה מוקלטת" in studio().greeting
+    out = studio(direction="outbound").greeting
+    assert "ואפשר לקבל ממנה עותק" in out and "השארת אצלנו פרטים" in out
+
+
+def test_full_sale_books_a_lesson(studio):
+    c = studio("גב תפוס זה באמת לא נעים.", "אז הגב תפוס, וזאת הפעם הראשונה.")
+    c.say("היי, הגב שלי הרוס מהישיבה מול המחשב")
+    pitch = c.say("לא, אף פעם לא התאמנתי")
+    assert "שיעור ניסיון" in pitch and "60 ₪" in pitch and pitch.endswith("?")
+    slots = c.say("נשמע טוב")
+    assert "יש לי מקום" in slots and c.s.waiting == "slot"
+    assert "שמרתי לך מחר" in c.say("מחר בבוקר")
+    assert "דנה" in c.say("דנה כהן")
+    assert "אפס חמש ארבע, שבע שמונה תשע" in c.say("אפס חמש ארבע שבע שמונה תשע אחת שתיים שלוש ארבע")
+    done = c.say("כן נכון")
+    assert "קבענו שיעור ניסיון" in done and "תזכורת" not in done          # אין תזכורות מוגדרות, אז לא מבטיחים
+    assert "נתראה" in c.say("לא תודה, ביי") and c.c.ended
+    c.finish()
+    booking = c.store.bookings("studio-liba")[0]
+    assert (booking["name"], booking["phone"], booking["slot"]) == ("דנה כהן", "0547891234", "2026-12-24T08:00")
+    assert c.store.leads()[0]["status"] == "נקבעה פגישה"
+    assert c.store.calls()[0]["outcome"] == "booked"
+
+
+def test_price_is_always_answered(studio):
+    c = studio("זה תלוי כמה פעמים בשבוע תרצי להגיע?")
+    reply = c.say("אוקיי תשמעי, הבת שלי והאחות שלי מאוד רוצות גם, ואני רציתי לדעת כמה בערך זה עולה בחודש")
+    assert "420 ₪" in reply and reply.index("420") < reply.index("?")
+    assert "60 ₪" in studio().say("כמה זה עולה?")
+
+
+def test_invented_discount_never_leaves_the_mouth(studio):
+    c = studio("יש לנו עכשיו הנחה של 30 אחוז. בואי נקבע.", "מעולה, אפשר להתחיל בשיעור ניסיון.")
+    reply = c.say("אני מחפשת משהו שיעשה לי טוב לגוף ולנפש אחרי תקופה לא קלה")
+    assert "הנחה" not in reply and "30" not in reply
+    assert c.c.violations[0]["kind"] in ("deal", "number")
+    assert "תיקון חשוב" in c.llm.calls[1][-1]["content"]
+
+
+def test_refund_is_not_promised_or_denied(studio):
+    c = studio("בטח, מקבלים את הכסף חזרה.", "לא מקבלים כסף חזרה.")
+    reply = c.say("ואם אני לא אוהבת את זה אני מקבלת את הכסף חזרה או שזה הלך?")
+    assert "כסף" not in reply and ("לדייק" in reply or "להמציא" in reply)
+    c.say("טוב הבנתי")
+    assert "לאיזה מספר לחזור" in c.say("ביי")
+    c.talk("0521112233", "כן")
+    c.finish()
+    assert [t for t in c.store.tickets() if t["kind"] == "question" and t["phone"] == "0521112233"]
+    assert c.store.gaps("studio-liba")
+
+
+@pytest.mark.parametrize("q", ["רגע, את רובוט?", "אני מדבר עם בן אדם אמיתי?", "זו בינה מלאכותית?"])
+def test_never_denies_being_a_bot(studio, q):
+    c = studio("לא, אני נועה, נציגת הסטודיו.")
+    reply = c.say(q)
+    assert reply.startswith("כן, אני נציגה דיגיטלית") and "לא בן אדם" in reply and not c.llm.calls
+
+
+def test_bot_question_returns_to_the_open_question(studio):
+    c = studio()
+    c.say("יאללה בואי נקבע")
+    assert "מה נוח לך יותר?" in c.say("רגע את רובוט?")
+
+
+def test_opt_out_is_immediate_and_permanent(studio):
+    c = studio(direction="outbound", phone="0501234567")
+    assert "מורידה אותך מהרשימה" in c.say("תורידו אותי מהרשימה") and c.c.ended
+    assert c.store.is_blocked("0501234567")
+
+
+def test_where_did_you_get_my_number(studio):
+    c = studio(direction="outbound", phone="0501234567")
+    assert "להמשיך, או להסיר?" in c.say("מאיפה יש לכם את המספר שלי?")
+    assert c.say("תסירו") and c.store.is_blocked("0501234567")
+    c = studio(direction="outbound")
+    c.say("מאיפה השגתם את המספר שלי?")
+    assert "פילאטיס" in c.say("טוב תמשיכי")
+
+
+def test_second_refusal_ends_the_call(studio):
+    c = studio(direction="outbound")
+    assert "?" in c.say("לא מעניין אותי")
+    assert "תודה על הזמן" in c.say("אמרתי לא") and c.c.ended and c.s.outcome == "not_interested"
+
+
+def test_unknown_discount_is_declined_honestly(studio):
+    c = studio()
+    assert "לא רשומה אצלי" in c.say("יש לכם הנחה לסטודנטים?")
+    assert c.store.gaps("studio-liba")[0]["question"] == "יש לכם הנחה לסטודנטים?"
+
+
+def test_cancel_is_registered_with_contact_details(studio):
+    c = studio()
+    assert "אפשר לשאול מה קרה?" in c.say("אני רוצה לבטל את המנוי")
+    assert "להקפיא" in c.say("אני פשוט לא מגיעה, אין לי זמן")
+    assert "רשמתי עכשיו את בקשת הביטול" in c.say("לא, תבטלי בבקשה")
+    c.talk("מיכל לוי", "052-3334455", "כן")
+    c.finish()
+    t = c.store.tickets("studio-liba")[0]
+    assert (t["kind"], t["name"], t["phone"]) == ("cancel", "מיכל לוי", "0523334455")
+    assert c.s.outcome == "cancelled"
+
+
+def test_insisting_customer_is_never_blocked_from_leaving(isp):
+    c = isp()
+    assert "רשמתי עכשיו את בקשת הביטול" in c.say("אני רוצה להתנתק, החלטתי, בלי הצעות")
+    assert c.s.did("cancel") and not c.s.offers_used
+
+
+def test_retention_offer_accepted(isp):
+    c = isp()
+    c.say("אני רוצה להתנתק")
+    assert "79 ₪" in c.say("זה יקר לי")
+    c.say("אוקיי, מתאים לי")
+    assert c.s.outcome == "retained" and c.store.tickets("galnet")[0]["kind"] == "retention"
+
+
+def test_retention_hesitation_gets_one_reason_and_a_free_choice(isp):
+    c = isp()
+    c.talk("אני רוצה להתנתק", "קיבלתי הצעה מחברה אחרת ב-70 שקל")
+    reply = c.say("לא יודע... 79 זה עדיין יותר")
+    assert "להשאיר ככה, או לבטל?" in reply and not c.s.did("cancel")
+    assert "רשמתי" in c.say("תבטל") and c.s.did("cancel")
+
+
+def test_troubleshooting_follows_the_tree_and_opens_a_ticket(isp):
+    c = isp("זה באמת מתסכל.")
+    first = c.say("אין לי אינטרנט מהבוקר, פעם שלישית השבוע!")
+    assert first.startswith("זה באמת מתסכל.") and "באיזה צבע הנורה" in first
+    assert "לנתק אותו מהחשמל" in c.say("אדום מהבהב")
+    assert "על הקו" in c.say("רגע") and c.c.patience > 30
+    assert "הכבל הדק" in c.say("עשיתי, עדיין לא עובד")
+    assert "פתחתי קריאה דחופה" in c.say("הכבל מחובר טוב, אין שינוי")
+    c.talk("יוסי", "0501234567", "כן")
+    c.finish()
+    t = c.store.tickets("galnet")[0]
+    assert t["kind"] == "support" and t["phone"] == "0501234567" and "נוסה" in t["details"]
+
+
+def test_troubleshooting_branches_by_answer(isp):
+    c = isp("אוקיי.")
+    c.say("אין לי אינטרנט")
+    assert "שהשנאי תקוע טוב" in c.say("היא כבויה לגמרי")
+    assert "שתי דקות" in c.say("כן, נדלקה!")
+    solved = c.say("יש, חזר")
+    assert c.s.outcome == "solved" and "?" in solved
+
+
+def test_support_turns_into_a_sale(isp):
+    c = isp("זה מעצבן.")
+    c.talk("האינטרנט איטי בטירוף", "רק בחדר של הילדים")
+    assert "מגדיל טווח" in c.say("כן שם זה טס")
+    assert "15 ₪" in c.say("כמה זה עולה?")
+    assert "על איזה שם" in c.say("כן תוסיפו לי")
+    c.talk("רוני", "0541112233", "נכון")
+    c.finish()
+    assert "מגדיל טווח" in c.store.leads("galnet")[0]["interest"]
+
+
+def test_angry_customer_is_heard_first(isp):
+    c = isp()
+    assert "אני שומע אותך" in c.say("תגיד מה זה השירות הזה, שעה אני מחכה על הקו!")
+    assert not c.llm.calls
+
+
+def test_slot_negotiation_accumulates_preferences(studio):
+    c = studio()
+    c.say("בואי נקבע שיעור ניסיון")
+    assert "בערב" in c.say("רק בערב")
+    reply = c.say("ראשון")
+    assert "ביום ראשון בשש, או בשבע בערב" in reply
+    assert "שמרתי לך ביום ראשון בשבע בערב" in c.say("שבע")
+
+
+def test_customer_changes_the_slot_after_booking(studio):
+    c = studio()
+    c.talk("אני רוצה לקבוע שיעור", "מחר בשמונה בבוקר")
+    assert c.s.booked and "ביום שני" in c.say("רגע, בעצם עדיף ביום שני בבוקר")
+    statuses = [b["status"] for b in c.store.bookings("studio-liba")]
+    assert "cancelled" in statuses
+
+
+def test_busy_slot_is_not_offered(studio, businesses):
+    store = Store()
+    for _ in range(8):
+        store.book("studio-liba", "2026-12-24T08:00", "שיעור ניסיון", "x", __import__("datetime").datetime(2026, 12, 23))
+    c = studio(store=store)
+    c.say("בואי נקבע")
+    assert "אין מקום" in c.say("מחר בשמונה בבוקר") and not c.s.booked
+
+
+def test_name_and_phone_in_one_breath(studio):
+    c = studio()
+    c.talk("בואי נקבע", "מחר בעשר")
+    assert "רשמתי אפס חמש אפס" in c.say("אבי ביטון 0509998877") and c.s.name == "אבי ביטון"
+
+
+def test_question_in_the_middle_of_details(studio):
+    c = studio()
+    c.talk("בואי נקבע", "מחר בעשר")
+    reply = c.say("רגע, יש לכם חניה?")
+    assert "חניון" in reply and reply.endswith("על איזה שם לרשום?")
+    assert "מספר הטלפון" in c.say("אז אני טל")
+
+
+def test_callback_gets_a_due_time(studio):
+    c = studio(direction="outbound", phone="0501234567")
+    assert "נחזור אליך מחר בערב" in c.say("לא נוח לי, תתקשרו מחר בערב") and c.c.ended
+    t = c.store.tickets("studio-liba")[0]
+    assert t["kind"] == "callback" and t["due"] == "2026-12-24T18:00"
+
+
+def test_objection_ladder(studio):
+    c = studio()
+    c.say("אני מתעניינת בפילאטיס")
+    first, second = c.say("זה יקר לי"), c.say("עדיין יקר לי")
+    assert first.endswith("?") and "52.5" in second
+    third = c.say("לא, זה יקר מדי")
+    assert "לא חייבים להחליט עכשיו" in third
+
+
+@pytest.mark.parametrize("line,outcome", [
+    ("טעות במספר", "wrong_number"), ("אני בת 12 ורוצה להירשם", "minor"),
+    ("הגעתם לתא הקולי של אבי, השאירו הודעה אחרי הצליל", "voicemail")])
+def test_calls_that_must_end(studio, line, outcome):
+    c = studio(direction="outbound")
+    c.say(line)
+    assert c.c.ended and c.s.outcome == outcome
+
+
+def test_card_number_is_hidden_everywhere(studio):
+    c = studio()
+    assert "לא למסור לי פרטי אשראי" in c.say("הכרטיס שלי הוא 4580 1234 5678 9012")
+    assert "4580" not in str(c.c.history) + str(c.store.call(c.c.id))
+
+
+def test_interruption_keeps_only_what_was_heard(studio):
+    c = studio("יש לנו קבוצות קטנות, מדריכות מוסמכות והמון סבלנות.")
+    c.say("אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן")
+    c.c.interrupted("יש לנו קבוצות קטנות,")
+    assert c.c.history[-1]["content"] == "יש לנו קבוצות קטנות,..."
+
+
+def test_silence_ends_politely(studio):
+    c = studio()
+    assert not c.c.ended and c.c.silence(1) and c.c.silence(2)
+    assert "הקו נותק" in c.c.silence(3).text and c.c.ended
+
+
+def test_returning_customer_is_recognized(studio):
+    store = Store()
+    c = studio(store=store, phone="0501234567")
+    c.talk("קוראים לי דנה", "כמה זה עולה?")
+    c.finish()
+    assert studio(store=store, phone="0501234567").greeting.startswith("היי דנה, טוב לשמוע אותך שוב")
+
+
+def test_customer_gender_is_learned_and_used(studio):
+    c = studio("אתה יכול להגיע מתי שנוח לך, תרצה לשמוע עוד?")
+    assert "את יכולה להגיע" in c.say("אני מחפשת משהו שיתאים לי לשעות הבוקר המוקדמות")
+
+
+def test_unknown_gender_gets_neutral_address(studio):
+    c = studio("אתה מחפש משהו מסוים?")
+    assert "אתם מחפשים" in c.say("רוצים להתחיל עם משהו רגוע כזה ולא מסובך")
+
+
+def test_questions_become_an_opening_for_sales(studio):
+    c = studio()
+    reply = c.say("איפה אתם נמצאים?")
+    assert "גבעתיים" in reply and reply.endswith("?") and c.s.mode == "sales"
+
+
+def test_hours(studio):
+    assert "בשבת אנחנו סגורים" in studio().say("אתם פתוחים בשבת?")
+    assert "עד אחת בצהריים" in studio().say("עד מתי אתם פתוחים בשישי?")
+
+
+def test_human_request(studio):
+    c = studio()
+    assert "לאיזה מספר?" in c.say("אפשר לדבר עם בן אדם?")
+    c.talk("0521234567", "כן")
+    assert c.store.tickets("studio-liba")[0]["kind"] == "callback"
+
+
+def test_model_failure_does_not_leave_dead_air(studio):
+    from sochen.brain.llm import LLMError
+    c = studio()
+
+    async def broken(*a, **k):
+        raise LLMError("נפל")
+        yield ""
+    c.llm.stream = broken
+    assert "אפשר לחזור על זה?" in c.say("עבר עליי שבוע לא פשוט ואני סתם רוצה לשמוע קול נעים")
+
+
+def test_stopping_mid_reply_records_what_was_ready(studio):
+    c = studio("משפט ראשון ארוך מספיק. משפט שני שלא ייאמר.")
+
+    async def go():
+        gen = c.c.reply("אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן")
+        await anext(gen)
+        await gen.aclose()
+        c.c.abandon()
+    asyncio.run(go())
+    assert c.c.history[-1] == {"role": "assistant", "content": "משפט ראשון ארוך מספיק."}

@@ -1,0 +1,70 @@
+"""מצב השיחה: כל מה שידוע על הלקוח ועל מה שכבר קרה. נשמר גם ביומן השיחה לצורך ניתוח."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ..hebrew.parse import When
+from .calendar import Slot
+
+
+@dataclass
+class State:
+    mode: str = ""                    # sales | support | retention | service. ריק = עוד לא ברור
+    stage: str = "open"
+    turn: int = 0
+
+    gender: str | None = None         # מין הלקוח, רק מתוך ראיה בדבריו או בשמו
+    voice_gender: str | None = None   # רמז מגובה הקול. משמש רק כשאין ראיה, וכל ראיה גוברת עליו
+    name: str | None = None
+    phone: str | None = None
+    phone_confirmed: bool = False
+    email: str | None = None
+
+    asked: list[str] = field(default_factory=list)                 # שאלות בירור שכבר נשאלו
+    learned: list[tuple[str, str]] = field(default_factory=list)   # (שאלה, תשובת הלקוח)
+    objections: dict[str, int] = field(default_factory=dict)
+    refusals: int = 0
+    pitched: int = 0
+    closes: int = 0
+
+    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number
+    tries: dict[str, int] = field(default_factory=dict)
+    slots: list[Slot] = field(default_factory=list)
+    pref: When | None = None          # מה הלקוח ביקש לגבי המועד, מצטבר לאורך השיחה
+    declined_slots: set[str] = field(default_factory=set)
+    booking_id: int | None = None
+    booked: Slot | None = None
+
+    problem: str | None = None
+    step: int = -1
+    visited: list[int] = field(default_factory=list)               # צעדים שכבר ניסינו
+    unclear: int = 0
+    cancel_reason: str | None = None
+    offers_used: list[str] = field(default_factory=list)
+    released: list[str] = field(default_factory=list)              # הטבות שמותר כבר להזכיר
+
+    actions: list[dict] = field(default_factory=list)
+    callback: str | None = None
+    outcome: str | None = None
+    ended: bool = False
+    disclosed_bot: int = 0
+    focus: str | None = None          # המוצר שמדברים עליו עכשיו, כדי ש"כמה זה עולה?" יקבל את המחיר הנכון
+    used_needs: list[str] = field(default_factory=list)
+    topic: str = ""                   # במה הלקוח מתעניין, בלשונו
+    owed: str = ""                    # שאלה שהובטחה לה תשובה, ועוד אין לאן לחזור
+
+    @property
+    def address(self) -> str | None:
+        """באיזו לשון לפנות ללקוח."""
+        return self.gender or self.voice_gender
+
+    def did(self, kind: str) -> bool:
+        return any(a["kind"] == kind for a in self.actions)
+
+    def snapshot(self) -> dict:
+        """לתיעוד ב-JSON, בלי אובייקטים."""
+        d = {k: v for k, v in self.__dict__.items() if k not in ("slots", "booked", "declined_slots", "pref")}
+        d["slots"] = [s.key for s in self.slots]
+        d["booked"] = self.booked.key if self.booked else None
+        return d
