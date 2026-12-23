@@ -9,6 +9,19 @@ _SOFT = re.compile(r"[,;:–](?=\s)")
 _NOT_END = re.compile(r"(?:\b\d+\.|ד\"ר\.|וכו'\.)$")
 
 
+def split_sentences(text: str, least: int = 3) -> list[str]:
+    """מפרק טקסט מוכן למשפטים להקראה. מילה בודדת מצטרפת לשכנה, כי לבדה היא נשמעת קטועה."""
+    out: list[str] = []
+    for part in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if out and (len(out[-1].split()) < least or _NOT_END.search(out[-1])):
+            out[-1] += f" {part}"
+        elif part:
+            out.append(part)
+    if len(out) > 1 and len(out[-1].split()) < least:
+        out[-2:] = [f"{out[-2]} {out[-1]}"]
+    return out
+
+
 class SentenceStream:
     """``feed`` מקבל חתיכות טקסט ומחזיר משפטים שלמים.
 

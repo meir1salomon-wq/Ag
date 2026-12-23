@@ -308,4 +308,5 @@ def to_speech(text: str, listener: str | None = None, lexicon: dict[str, str] | 
     text = re.sub(r"\s+([,.!?:;])", r"\1", text)
     text = re.sub(r"([,.!?:;])(?:\s*[,;:])+", r"\1", text)
     text = re.sub(r"([!?])[!?.]+", r"\1", text)
-    return re.sub(r"\s+", " ", text).strip(" ,;:-")
+    # פסיק בסוף נשאר: הוא מה שגורם למנוע להמשיך את הנגינה ולא לסיים משפט
+    return re.sub(r"\s+", " ", text).lstrip(" ,;:-").rstrip(" ;:-")

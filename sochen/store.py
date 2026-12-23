@@ -12,7 +12,8 @@ from typing import Any
 _SCHEMA = """
 create table if not exists calls(
   id text primary key, business text not null, direction text, channel text, phone text, started text not null, ended text,
-  seconds real, mode text, stage text, outcome text, gender text, name text, summary text, state text, recording text);
+  seconds real, mode text, stage text, outcome text, gender text, name text, summary text, state text, recording text,
+  wait real);
 create table if not exists turns(
   id integer primary key, call_id text not null, at real, role text, text text, meta text);
 create table if not exists leads(
@@ -42,6 +43,18 @@ class Store:
         self._lock = threading.RLock()
         with self._lock:
             self._db.executescript("pragma journal_mode=wal; pragma foreign_keys=on;" + _SCHEMA)
+            self._upgrade()
+
+    def _upgrade(self) -> None:
+        """מסד נתונים שנוצר בגרסה קודמת מקבל את העמודות שנוספו מאז."""
+        fresh = sqlite3.connect(":memory:")
+        fresh.executescript(_SCHEMA)
+        for (table,) in fresh.execute("select name from sqlite_master where type='table'").fetchall():
+            have = {r["name"] for r in self._db.execute(f"pragma table_info({table})")}
+            for _, name, kind, *_ in fresh.execute(f"pragma table_info({table})").fetchall():
+                if name not in have:
+                    self._db.execute(f"alter table {table} add column {name} {kind}")
+        fresh.close()
 
     def close(self) -> None:
         with self._lock:
@@ -66,6 +79,12 @@ class Store:
     def add_turn(self, call_id: str, at: float, role: str, text: str, meta: dict | None = None) -> None:
         self._run("insert into turns(call_id,at,role,text,meta) values(?,?,?,?,?)",
                   (call_id, round(at, 2), role, text, json.dumps(meta or {}, ensure_ascii=False)))
+
+    def last_turn(self, call_id: str) -> int:
+        return self.rows("select coalesce(max(id),0) as id from turns where call_id=?", (call_id,))[0]["id"]
+
+    def drop_turns(self, call_id: str, after: int) -> None:
+        self._run("delete from turns where call_id=? and id>?", (call_id, after))
 
     def update_call(self, call_id: str, **fields: Any) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)

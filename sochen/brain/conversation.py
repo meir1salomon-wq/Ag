@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import uuid
@@ -15,12 +16,14 @@ from ..hebrew.parse import number_words
 from ..hebrew.register import colloquial
 from ..hebrew.sentences import SentenceStream
 from ..hebrew.speech import clean, resolve_gender_slashes, to_speech
+from ..hebrew.turns import is_backchannel
 from .business import Business
 from .director import Director
 from .plan import Plan
 from .guard import Guard
 from .llm import LLM, LLMError
 from .prompt import system_prompt
+from .state import State
 
 log = logging.getLogger("sochen.conversation")
 
@@ -30,6 +33,9 @@ _UNSURE = re.compile(r"(?:אני )?(?:אבדוק|לבדוק|בודק|בודקת|
 _ASKS = {"name": re.compile(r"מה השם|איך קוראים|על איזה שם|מה שמך|עם מי אני מדבר"),
          "phone": re.compile(r"(?:מה|מהו) (?:ה)?(?:מספר|טלפון)|(?:ל|ב)איזה (?:מספר|טלפון)|מספר (?:ה)?טלפון שלך")}
 _ADVANCE = re.compile(r"(?:נקבע|לקבוע|לתאם|נתאם|לשריין|להירשם|להתחיל|להזמין|נתקדם|להתקדם)[^?]*\?")
+
+_CLOSERS = set("""תודה רבה המון לך לכם גם ביי להתראות יום טוב ערב לילה שבת שלום נעים מקסים נפלא אוקיי אוקי יופי מעולה סבבה
+בסדר גמור כן לא זהו זה הכול הכל נתראה יאללה אחלה מצוין חג שמח ו בשורות טובות שיהיה""".split())
 
 SUMMARY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "interest", "next_step"],
                   "properties": {"summary": {"type": "string"}, "interest": {"type": "string"}, "next_step": {"type": "string"}}}
@@ -53,7 +59,6 @@ class Conversation:
         self.started = now()
         self.director = Director(business, store, self.id, direction, mode, now, seed)
         self.guard = Guard(business)
-        self.state = self.director.s
         self.state.phone = phone
         self.state.phone_confirmed = bool(phone)
         self.system = {"role": "system", "content": system_prompt(business)}
@@ -62,9 +67,16 @@ class Conversation:
         self.transfer = False
         self.violations: list[dict] = []
         self.last_plan: Plan | None = None
+        self._pending: list[str] = []
+        self._undo: tuple | None = None
+        self._owe_notice = False
         store.start_call(self.id, business.id, direction, channel, phone, self.started)
 
     # ---- עזרים
+
+    @property
+    def state(self) -> State:
+        return self.director.s
 
     def _at(self) -> float:
         return (self.now() - self.started).total_seconds()
@@ -77,8 +89,11 @@ class Conversation:
         text = gender_mod.adapt(text, who) if who else gender_mod.neutral(text)
         return gender_mod.adapt_self(text, self.b.agent.gender)
 
+    def speech(self, text: str) -> str:
+        return to_speech(text, self.state.address, self.b.pronounce)
+
     def say(self, text: str, source: str) -> Say:
-        return Say(text, to_speech(text, self.state.address, self.b.pronounce), source)
+        return Say(text, self.speech(text), source)
 
     def _customer_said(self) -> str:
         return " ".join(m["content"] for m in self.history if m["role"] == "user")
@@ -112,6 +127,8 @@ class Conversation:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
         if self.ended:
             return
+        d = self.director
+        self._undo = (copy.deepcopy(d.s), d.last_reply, len(d.said), dict(d._used), len(self.history), self.store.last_turn(self.id))
         text = _CARD.sub("[מספר כרטיס הוסתר]", " ".join(text.split()))
         masked = "[מספר כרטיס הוסתר]" in text
         self.history.append({"role": "user", "content": text})
@@ -119,11 +136,15 @@ class Conversation:
         plan = self.director.plan("מספר הכרטיס שלי הוא" if masked else text)
         self.last_plan = plan
         self.ended, self.transfer = plan.end, plan.transfer
-        self._pending: list[str] = []
+        self._pending = []
+        if self._owe_notice and not plan.end:
+            self._owe_notice = False
+            self._pending.append(self.director.line("notice_late"))
+            yield self.say(self._pending[0], "scripted")
 
         if plan.scripted:
-            self._pending = [plan.scripted]
-            self._record(plan.scripted, "scripted", stage=self.state.stage, mode=self.state.mode)
+            self._pending.append(plan.scripted)
+            self._record(" ".join(self._pending), "scripted", stage=self.state.stage, mode=self.state.mode)
             yield self.say(plan.scripted, "scripted")
             return
         async for sentence in self._generate(plan, text):
@@ -230,6 +251,8 @@ class Conversation:
     def interrupted(self, heard: str) -> None:
         """הלקוח קטע את הסוכן. בהיסטוריה נשאר רק מה שהוא באמת שמע."""
         heard = heard.strip()
+        if len(self.history) == 1 and self.b.compliance.get("recording", True) and "מוקלטת" not in heard:
+            self._owe_notice = True              # הפתיחה נקטעה לפני הגילוי הנאות, אז הוא ייאמר מיד בהמשך
         for m in reversed(self.history):
             if m["role"] == "assistant":
                 m["content"] = f"{heard}..." if heard else "..."
@@ -238,9 +261,44 @@ class Conversation:
 
     def abandon(self) -> None:
         """התשובה בוטלה לפני שהושמעה: מתעדים את מה שהספיק להיאמר."""
-        pending = getattr(self, "_pending", [])
-        if self.history and self.history[-1]["role"] == "user" and pending:
-            self._record(" ".join(pending), "llm", cut=True)
+        if self.history and self.history[-1]["role"] == "user" and self._pending:
+            self._record(" ".join(self._pending), "llm", cut=True)
+
+    def rewind(self) -> str:
+        """הלקוח המשיך לדבר לפני ששמע תשובה: מבטלים את התור האחרון ומחזירים את מה שאמר בו.
+
+        אם כבר בוצעה בו פעולה (נקבע מועד, נפתחה פנייה) היא לא מתבטלת, והדברים הבאים נחשבים לתור חדש.
+        """
+        if not self._undo:                       # הפתיחה עצמה עוד לא נשמעה
+            self.interrupted("")
+            return ""
+        state, last_reply, said, used, count, turn = self._undo
+        self._undo = None
+        d = self.director
+        if len(d.s.actions) != len(state.actions) or len(self.history) <= count:
+            self.abandon()
+            self.interrupted("")
+            return ""
+        text = self.history[count]["content"]
+        gender, voice = d.s.gender, d.s.voice_gender
+        d.s, d.last_reply, d._used = state, last_reply, used
+        d.s.gender, d.s.voice_gender = gender, voice
+        del d.said[said:], self.history[count:]
+        self.store.drop_turns(self.id, turn)
+        self.ended = self.transfer = False
+        self._pending = []
+        return text
+
+    def reopen(self, text: str) -> bool:
+        """הלקוח אמר עוד משהו אחרי הפרידה. "תודה, ביי" לא פותח את השיחה מחדש, "רגע, עוד שאלה" כן."""
+        if is_backchannel(text) or set(re.findall(r"[א-ת]+", text)) <= _CLOSERS:
+            return False
+        self.ended = self.transfer = False
+        return True
+
+    @staticmethod
+    def is_voicemail(text: str) -> bool:
+        return "voicemail" in _signals(text)
 
     def silence(self, count: int) -> Say | None:
         """הלקוח שותק. פעמיים בודקים שהוא על הקו, ובשלישית נפרדים."""

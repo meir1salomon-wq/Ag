@@ -39,6 +39,15 @@ def is_backchannel(text: str) -> bool:
     return bool(BACKCHANNEL.match(text.strip()))
 
 
+_HELLO = set("הלו היי הי שלום אהלן כן מי זה מדבר מדברת בוקר ערב צהריים טוב טובים יום".split())
+
+
+def is_hello(text: str) -> bool:
+    """"הלו?", "כן, מי זה?" על תחילת הפתיחה של הסוכן. הוא בדיוק מציג את עצמו, אז אין סיבה לעצור."""
+    words = re.findall(r"[א-ת]+", text)
+    return 0 < len(words) <= 5 and set(words) <= _HELLO
+
+
 def is_noise(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -> bool:
     t = text.strip()
     if not re.search(r"[א-תA-Za-z0-9]", t) or _HALLUCINATION.match(t):
@@ -47,6 +56,16 @@ def is_noise(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -
         return True
     words = t.split()
     return len(words) >= 6 and len(set(words)) <= max(1, len(words) // 6)   # חזרתיות היא סימן להזיה
+
+
+def pause_after(text: str, waiting: str | None = None) -> float:
+    """כמה שניות שקט צריך אחרי המילים האלה כדי לדעת שהלקוח סיים. ``waiting``: מה הסוכן ביקש ממנו."""
+    if 2 <= partial_digits(text) < 9:
+        return 1.7                          # מי שמכתיב מספר עוצר בין הקבוצות
+    kind = completeness(text)
+    if kind == UNSURE and waiting:          # תשובה קצרה לשאלה ישירה, למשל שם
+        return 0.5
+    return {COMPLETE: 0.32, UNSURE: 0.7, INCOMPLETE: 1.4}[kind]
 
 
 def completeness(text: str) -> str:

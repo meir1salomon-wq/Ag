@@ -94,6 +94,8 @@ class Agent:
     gender: str = FEM
     voice: str = "noa"
     style: str = "חמה, קלילה ומקצועית"
+    speed: float = 1.0             # קצב הדיבור. 1.0 הוא הקצב הטבעי של הקול
+    guess_gender: bool = True      # להיעזר בגובה הקול כדי לדעת אם לומר "אתה" או "את", עד שהלקוח עצמו מגלה
 
 
 @dataclass
@@ -162,6 +164,7 @@ def _require(data: dict, key: str, path: Path) -> Any:
 _KEYS = {
     "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines"},
+    "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
     "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "benefits", "addon"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next"}, "answers": {"match", "next"},
@@ -217,6 +220,7 @@ def load(path: str | Path) -> Business:
         raise BusinessError(f"הקובץ {file} ריק או לא במבנה הנכון.")
 
     _check_keys("", [data], file)
+    _check_keys("agent", [data.get("agent") or {}], file)
     _check_keys("products", data.get("products") or [], file)
     _check_keys("faq", data.get("faq") or [], file)
     _check_keys("needs", data.get("needs") or [], file)
@@ -228,7 +232,7 @@ def load(path: str | Path) -> Business:
     if gender is None:
         raise BusinessError(f"בקובץ {file}: agent.gender צריך להיות 'נקבה' או 'זכר'.")
     agent = Agent(name=str(a.get("name", "נועה")), gender=gender, voice=str(a.get("voice", "noa" if gender == FEM else "adam")),
-                  style=str(a.get("style", Agent.style)))
+                  style=str(a.get("style", Agent.style)), speed=float(a.get("speed", 1.0)), guess_gender=bool(a.get("guess_gender", True)))
 
     products = []
     for i, p in enumerate(data.get("products") or []):
