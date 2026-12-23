@@ -46,6 +46,7 @@ class State:
 
     actions: list[dict] = field(default_factory=list)
     callback: str | None = None
+    callback_ok: bool = False         # הסכים שנחזור אליו, גם אם לא אמר מתי
     outcome: str | None = None
     ended: bool = False
     disclosed_bot: int = 0

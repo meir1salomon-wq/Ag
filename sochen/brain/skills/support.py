@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import re
-
+from ...hebrew.patterns import rx
 from .. import signals
 from ..business import Problem
 from ..knowledge import tokens
 from ..plan import Plan
 
-_LOST = re.compile(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי)|איפה|איזה|איך")
-_AGAIN = re.compile(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע)|שוב|מהבוקר|מאתמול|כבר (?:יומיים|שבוע|ימים|שעות|שעה)")
+_LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי)|איפה|איזה|איך")
+_AGAIN = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע)|שוב|מהבוקר|מאתמול|כבר (?:יומיים|שבוע|ימים|שעות|שעה)")
 
 
 class Support:
@@ -108,9 +107,10 @@ class Support:
         s.stage, s.outcome = "escalate", "ticket"
         if not s.did("ticket"):
             self.act("ticket", problem=problem.id if problem else None)
-            tried = "; ".join(problem.steps[i].text for i in s.visited) if problem else ""
+            tried = [problem.steps[i].do for i in s.visited if problem.steps[i].do] if problem else []
+            said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
             self.store.open_ticket(self.b.id, "support", problem.name if problem else "פנייה לתמיכה",
-                                   f"{s.topic}{f' | נוסה: {tried}' if tried else ''}", self.call_id, self.now(), s.name, s.phone)
+                                   f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line("support_escalate")
         if s.name and s.phone:
             s.stage = "wrap"

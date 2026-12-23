@@ -5,23 +5,24 @@
 
 from __future__ import annotations
 
-import re
-
+from ...hebrew.patterns import rx
 from ..business import Offer
 from ..plan import Plan
 
 _REASONS = {
-    "price": r"יקר|מחיר|כסף|תקציב|זול|התייקר|העל(?:יתם|ו) (?:לי )?(?:את )?(?:ה)?מחיר|לשלם",
-    "not_using": r"לא (?:כל כך )?(?:משתמש|מגיע|מנצל|מספיק|הולך|הולכת|באה|בא )|אין לי זמן|לא יוצא לי|עמוס|לא צריכ|לא צריך",
-    "moving": r"עובר(?:ת|ים)? (?:דירה|לגור|עיר)|עברתי|מעבר דירה|רחוק",
-    "unhappy": r"לא (?:מרוצה|מרוצים|עובד|טוב|אהבתי|נהנית|נהנה)|שירות גרוע|תקלות|מאוכזב|נמאס|בעיות|איטי|מתנתק|גרוע",
-    "competitor": r"הצעה|מתחר|חברה אחרת|ספק אחר|במקום אחר|עובר(?:ת|ים)? ל|מצאתי",
-    "pause": r"פציעה|נפצעתי|ניתוח|הריון|בהיריון|לידה|מילואים|נוסע|טס|חו\"ל|חופש|תקופה|בינתיים|חולה|מחלה",
+    "price": rx(r"יקר|מחיר|כסף|תקציב|זול|התייקר|העל(?:יתם|ו) (?:לי )?(?:את )?(?:ה)?מחיר|לשלם"),
+    "not_using": rx(r"לא (?:כל כך )?(?:משתמש|מגיע|מנצל|מספיק|הולך|הולכת|באה|בא )|אין לי זמן|לא יוצא לי|עמוס|לא צריכ|לא צריך"),
+    "moving": rx(r"עובר(?:ת|ים)? (?:דירה|לגור|עיר)|עברתי|מעבר דירה|רחוק"),
+    "unhappy": rx(r"לא (?:מרוצה|מרוצים|עובד|טוב|אהבתי|נהנית|נהנה)|שירות גרוע|תקלות|מאוכזב|נמאס|בעיות|איטי|מתנתק|גרוע"),
+    "competitor": rx(r"הצעה|מתחר|חברה אחרת|ספק אחר|במקום אחר|עובר(?:ת|ים)? ל|מצאתי"),
+    "pause": rx(r"פציעה|נפצעתי|ניתוח|הריון|בהיריון|לידה|מילואים|נוסע|טס|חו\"ל|חופש|תקופה|בינתיים|חולה|מחלה"),
 }
-_INSISTS = re.compile(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?(?:את זה |את המנוי |בבקשה )?(?:ו)?(?:זהו|כבר|עכשיו|ודי|וזהו)|בטל[יו]? (?:ו)?(?:זהו|די|כבר|עכשיו)|"
+_INSISTS = rx(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?(?:את זה |את המנוי |בבקשה )?(?:ו)?(?:זהו|כבר|עכשיו|ודי|וזהו)|בטל[יו]? (?:ו)?(?:זהו|די|כבר|עכשיו)|"
                       r"לא (?:רוצה|מעוניינת?) (?:לשמוע|הצעות|להישאר|כלום)|החלטתי|סופית?|בלי (?:הצעות|שכנועים|משחקים)|תבטלי? (?:ו)?די")
-_OUT = re.compile(r"(?<![א-ת])(?:ת|ל|נ|א)בטלי?ו?(?![א-ת])|(?<![א-ת])ביטול|להתנתק|לעזוב")
-_STAY = re.compile(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכ|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
+_OUT = rx(r"(?<![א-ת])(?:ת|ל|נ|א)בטלי?ו?(?![א-ת])|(?<![א-ת])ביטול|להתנתק|לעזוב")
+_STAY = rx(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכה?|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
+_REASON_NAMES = {"price": "המחיר", "not_using": "לא משתמשים בשירות", "moving": "מעבר דירה או מרחק", "unhappy": "חוסר שביעות רצון",
+                 "competitor": "הצעה של מישהו אחר", "pause": "הפסקה זמנית"}
 
 
 class Retention:
@@ -31,7 +32,7 @@ class Retention:
             return self._chat(text, sig)
         if s.stage == "process" or _INSISTS.search(text) or "firm_no" in sig:
             return self._cancel()
-        reason = next((k for k, rx in _REASONS.items() if re.search(rx, text)), None)
+        reason = next((k for k, pattern in _REASONS.items() if pattern.search(text)), None)
         short = len(text.split()) <= 12 and "question" not in sig and not sig & {"mood:angry", "mood:sad"}
 
         if s.stage == "reason":
@@ -105,7 +106,7 @@ class Retention:
         s = self.s
         if not s.did("cancel"):
             self.act("cancel", reason=s.cancel_reason)
-            self.store.open_ticket(self.b.id, "cancel", "בקשת ביטול", s.cancel_reason or "", self.call_id, self.now(), s.name, s.phone)
+            self.store.open_ticket(self.b.id, "cancel", "בקשת ביטול", f"הסיבה: {why}" if (why := _REASON_NAMES.get(s.cancel_reason or "")) else "", self.call_id, self.now(), s.name, s.phone)
             s.outcome = "cancelled"
         s.mode, s.stage = "retention", "process"
         done = f"{self.line('cancel_done')} {self.fill(self.b.cancel_policy) or self.line('cancel_policy')}"

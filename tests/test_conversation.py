@@ -145,7 +145,7 @@ def test_troubleshooting_follows_the_tree_and_opens_a_ticket(isp):
     c.talk("יוסי", "0501234567", "כן")
     c.finish()
     t = c.store.tickets("galnet")[0]
-    assert t["kind"] == "support" and t["phone"] == "0501234567" and "נוסה" in t["details"]
+    assert t["kind"] == "support" and t["phone"] == "0501234567" and "כבר ניסינו" in t["details"]
 
 
 def test_troubleshooting_branches_by_answer(isp):
@@ -315,3 +315,35 @@ def test_stopping_mid_reply_records_what_was_ready(studio):
         c.c.abandon()
     asyncio.run(go())
     assert c.c.history[-1] == {"role": "assistant", "content": "משפט ראשון ארוך מספיק."}
+
+
+def test_failed_transfer_asks_for_a_number_only_when_it_is_missing(isp):
+    c = isp()
+    c.c.b.handoff, before = {"phone": "0312345678"}, c.c.b.handoff
+    try:
+        assert "מעביר" in c.say("אני רוצה לדבר עם נציג") and c.c.transfer
+        assert "לאיזה מספר" in c.c.transfer_failed().text and not c.c.ended and not c.c.transfer
+        assert "נכון?" in c.say("0501234567")
+        c.say("כן")
+        assert "אין נציג" in c.say("תעביר אותי לנציג עכשיו") and not c.c.transfer            # לא מנסים שוב, וגם לא מבטיחים
+    finally:
+        c.c.b.handoff = before
+    c.finish()
+    tickets = c.store.tickets("galnet")
+    assert tickets[-1]["phone"] == "0501234567" and c.s.outcome == "callback"
+
+
+def test_voicemail_says_why_we_called(studio):
+    c = studio(direction="outbound", phone="0501234567")
+    c.c.director.reason = "השארת אצלנו פרטים באתר"
+    said = c.say("הגעתם לתא הקולי של דנה, נא להשאיר הודעה אחרי הצליל")
+    assert "השארת אצלנו פרטים באתר. ננסה שוב" in said and c.c.ended
+
+
+@pytest.mark.parametrize("lines,outcome", [
+    (("לא מעוניין, תודה", "לא, ביי"), "not_interested"), (("איפה אתם נמצאים?", "תודה, ביי"), "info"), ((), "no_answer")])
+def test_how_a_call_without_a_result_is_filed(studio, lines, outcome):
+    c = studio()
+    for x in lines:
+        c.say(x)
+    assert c.finish()["outcome"] == outcome

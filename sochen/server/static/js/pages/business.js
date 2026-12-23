@@ -1,0 +1,130 @@
+// הגדרת העסק: טופס לכל מה שהסוכן יודע, ולמי שרוצה גם הקובץ עצמו
+import { act, api, ask, button, empty, field, fill, h, icon, segmented, toast } from "../ui.js";
+import { objection } from "../labels.js";
+import { clean, fields } from "../form.js";
+import { app, heading, reload } from "../main.js";
+
+const drafts = {};                 // שינויים שעוד לא נשמרו נשארים גם כשעוברים למסך אחר
+let view = "form";
+
+const GOALS = [["lead", "להשאיר פרטים"], ["book", "לקבוע פגישה או תור"], ["order", "לסגור הזמנה"]];
+const REASONS = [["price", "מחיר"], ["not_using", "לא משתמשים"], ["moving", "מעבר דירה"], ["unhappy", "לא מרוצים"], ["competitor", "הצעה אחרת"], ["pause", "הפסקה זמנית"]];
+const VOICES = { noa: "נועה", maya: "מאיה", lily: "לילי", tamar: "תמר", shira: "שירה", yael: "יעל", emma: "אמה", sara: "שרה", adam: "אדם", daniel: "דניאל", david: "דוד", jonathan: "יונתן", ethan: "איתן", michael: "מיכאל", ariel: "אריאל" };
+
+const free = (list, prefix) => { let i = list.length + 1; while (list.some((x) => x.id === `${prefix}${i}`)) i++; return `${prefix}${i}`; };
+
+function step(item, steps, redraw) {
+  const kind = "do" in item || item._kind === "do" ? "do" : "ask";
+  const targets = () => [["", "לצעד הבא ברשימה"], ...steps.filter((x) => x !== item).map((x) => { x.id ||= free(steps, "s"); return [x.id, `לצעד: ${String(x.ask || x.do || "").slice(0, 46)}`]; }), ["solved", "נפתר, מסיימים"], ["escalate", "להעביר לטיפול של אדם"], ["order", "הלקוח קונה, לסגור הזמנה"]];
+  return [
+    { key: "_kind", type: "choice", label: "סוג הצעד", value: kind, options: [["ask", "שאלה ללקוח"], ["do", "פעולה שהלקוח עושה"]], control: (r) => h("select", { onchange: (e) => {
+      const text = item.ask ?? item.do ?? "", to = e.target.value;
+      delete item.ask; delete item.do;
+      item[to] = text || " ";
+      if (to === "ask") delete item.check;
+      r.set(to); delete item._kind; redraw();
+    } }, [["ask", "שאלה ללקוח"], ["do", "פעולה שהלקוח עושה"]].map(([v, t]) => h("option", { value: v, selected: v === kind }, t))) },
+    { key: "next", type: "choice", label: "אם זה לא עזר, ממשיכים", options: targets },
+    { key: kind, type: "long", rows: 2, label: kind === "ask" ? "השאלה, מילה במילה" : "מה לעשות, מילה במילה" },
+    kind === "do" && { key: "check", label: "איך בודקים שזה עזר", placeholder: "זה עזר?", wide: true },
+    { key: "answers", type: "list", one: "תשובה", title: (x) => (x.match ?? []).join(", "), label: "לאן ממשיכים לפי התשובה", make: () => ({ match: [], next: "solved" }), fields: [
+      { key: "match", type: "tags", label: "הלקוח אומר אחת מהמילים", placeholder: "אדום, כבוי, לא דולק" }, { key: "next", type: "choice", label: "ואז", options: () => targets().slice(1) }] },
+  ];
+}
+
+function sections(data, voices, knowledge) {
+  const products = () => data.products ?? [], named = [...new Set([...Object.keys(VOICES), ...voices])];
+  let sample = null;
+  const voice = (r) => {
+    const el = h("select", { onchange: (e) => r.set(e.target.value) }, named.map((v) => h("option", { value: v }, VOICES[v] ?? v)));
+    el.value = r.get() ?? "noa";
+    return h("div", { class: "row" }, el, button("לשמוע", { onclick: act(async () => {
+      sample?.pause();
+      const res = await fetch(`/api/voice?voice=${encodeURIComponent(el.value)}&speed=${data.agent?.speed ?? 1}&text=${encodeURIComponent(`היי, מדבר${data.agent?.gender === "זכר" ? "" : "ת"} ${data.agent?.name ?? ""} מ${data.name}. איך אפשר לעזור?`)}`);
+      if (!res.ok) throw Object.assign(new Error((await res.json()).error), { status: res.status });
+      sample = new Audio(URL.createObjectURL(await res.blob()));
+      await sample.play();
+    }) }, "volume-2"));
+  };
+  return [
+    ["העסק", "", [{ key: "name", label: "שם העסק, כמו שאומרים אותו" }, { key: "category", label: "במה העסק עוסק", placeholder: "סטודיו פילאטיס" }, { key: "area", label: "אזור" }, { key: "goal", type: "choice", label: "מטרת שיחת מכירה", options: GOALS, value: "lead" },
+      { key: "about", type: "long", label: "על העסק", hint: "שניים או שלושה משפטים: מה עושים, למי, ומה מיוחד." }, { key: "pitch", type: "long", label: "ההצעה במשפט או שניים", hint: "נאמר מילה במילה כשהלקוח שואל מה אתם מציעים. כדאי לכתוב כמו שמדברים." },
+      { key: "outbound_reason", type: "long", rows: 2, label: "למה מתקשרים ללקוחות", hint: "נאמר בתחילת שיחה יוצאת, אחרי שהסוכן מציג את עצמו.", placeholder: "השארת אצלנו פרטים לגבי שיעור ניסיון." },
+      { key: "modes", type: "many", label: "מה הסוכן עושה", options: [["sales", "מכירה"], ["support", "פתרון תקלות"], ["retention", "שימור לקוחות"]], value: ["sales", "support", "retention"] }]],
+    ["הסוכן", "", [{ key: "agent.name", label: "שם" }, { key: "agent.gender", type: "choice", label: "לשון", options: [["נקבה", "נקבה"], ["זכר", "זכר"]], value: "נקבה" }, { key: "agent.voice", label: "קול", control: voice }, { key: "agent.speed", type: "number", step: 0.05, label: "קצב דיבור", placeholder: "1", hint: "1 הוא הקצב הטבעי. 1.1 מהיר יותר, 0.9 איטי יותר." },
+      { key: "agent.style", type: "long", rows: 2, label: "אופי", placeholder: "חמה, קלילה ומקצועית" }, { key: "agent.guess_gender", type: "bool", value: true, text: "להיעזר בגובה הקול כדי לפנות ללקוח בלשון המתאימה", wide: true }]],
+    ["מוצרים ומחירים", "הסוכן אומר רק מחירים שכתובים כאן.", [{ key: "products", type: "list", one: "מוצר", title: (x) => [x.name, x.price !== undefined && `${x.price} ₪ ${x.per ?? ""}`].filter(Boolean).join(", "), make: (l) => ({ id: free(l, "p"), name: "" }), fields: [
+      { key: "name", label: "שם" }, { key: "price", type: "number", label: "מחיר בשקלים", hint: "אפשר להשאיר ריק אם המחיר נקבע בשיחה." }, { key: "per", label: "עבור", placeholder: "לחודש, חד פעמי" }, { key: "fits", label: "מתאים ל", placeholder: "מי שרוצה פעמיים בשבוע" },
+      { key: "units", type: "number", step: 1, label: "כמה יחידות כלולות", hint: "כדי לומר כמה יוצא כל שיעור או טיפול." }, { key: "unit", label: "שם היחידה", placeholder: "שיעור" }, { key: "details", type: "long", rows: 2, label: "מה כלול" }, { key: "addon", type: "bool", text: "תוספת למוצר אחר", wide: true }] },
+    { key: "first_step", type: "choice", label: "ממה ממליצים להתחיל", options: () => [["", "בלי המלצה קבועה"], ...products().map((p) => [p.id, p.name])] }]],
+    ["שאלות בירור", "מה הסוכן שואל כדי להבין את הלקוח, לפי סדר חשיבות.", [{ key: "discovery", type: "lines", item: "שאלה", add: "להוסיף שאלה" }]],
+    ["מה חשוב ללקוחות", "כשלקוח מזכיר אחת מהמילים, הסוכן יודע מה חשוב לו לשמוע.", [{ key: "needs", type: "list", one: "צורך", title: (x) => (x.match ?? []).join(", "), fields: [{ key: "match", type: "tags", label: "הלקוח מזכיר", placeholder: "גב, צוואר, ישיבה" }, { key: "say", type: "long", rows: 2, label: "מה לומר לו" }] }]],
+    ["שאלות ותשובות", "", [{ key: "faq", type: "list", one: "שאלה", title: (x) => x.q, fields: [{ key: "q", label: "השאלה", wide: true }, { key: "a", type: "long", rows: 2, label: "התשובה" }] }]],
+    ["תשובות להסתייגויות", "עובדה אחת אמיתית שעונה על ההסתייגות. מה שנשאר ריק, הסוכן מטפל בו בלי טיעון של העסק.", ["price", "trust", "commitment", "competitor", "time", "no_need", "discount"].map((k) => ({ key: `arguments.${k}`, type: "long", rows: 2, label: k === "discount" ? "מבקשים הנחה" : objection(k) }))],
+    ["כללים ומדיניות", "ביטולים, תשלום, אחריות. הסוכן לא מבטיח שום דבר שלא כתוב.", [{ key: "policies", type: "lines", item: "כלל", add: "להוסיף כלל" }]],
+    ["יומן ושעות פתיחה", "בחגים סגור, ובערב חג כמו ביום שישי.", [{ key: "calendar.what", label: "מה קובעים", placeholder: "פגישת ייעוץ" }, { key: "calendar.minutes", type: "number", step: 5, label: "אורך בדקות", placeholder: "60" }, { key: "calendar.capacity", type: "number", step: 1, label: "כמה לקוחות באותה שעה", placeholder: "1" }, { key: "calendar.lead_hours", type: "number", label: "כמה שעות מראש לפחות", placeholder: "3" },
+      { key: "calendar.days_ahead", type: "number", step: 1, label: "כמה ימים קדימה", placeholder: "10" }, { key: "calendar.closed_dates", type: "tags", label: "תאריכים סגורים", placeholder: "2027-01-01" }, { key: "calendar.reminder", type: "bool", text: "אנחנו שולחים תזכורת ללקוח לפני המועד, והסוכן יכול להבטיח את זה", wide: true }, { key: "calendar.hours", type: "hours", label: "שעות" }]],
+    ["שימור לקוחות", "הטבה נחשפת רק ללקוח שביקש לעזוב, ורק אם היא מתאימה לסיבה שלו.", [{ key: "retention.offers", type: "list", one: "הטבה", title: (x) => x.say, make: (l) => ({ id: free(l, "o"), say: "" }), fields: [{ key: "say", type: "long", rows: 2, label: "ההצעה, מילה במילה" }, { key: "reasons", type: "many", label: "למי שעוזב בגלל", options: REASONS }] }, { key: "retention.cancel_policy", type: "long", rows: 2, label: "מה קורה כשמבטלים" }]],
+    ["פתרון תקלות", "כל צעד נאמר מילה במילה, ובסוף אפשר להעביר לטיפול של אדם.", [{ key: "support.problems", type: "list", one: "תקלה", title: (x) => x.name, make: (l) => ({ id: free(l, "t"), name: "", steps: [] }), fields: [{ key: "name", label: "שם התקלה", wide: true }, { key: "match", type: "tags", label: "איך לקוחות מתארים אותה", placeholder: "אין אינטרנט, לא מתחבר" }, { key: "steps", type: "list", one: "צעד", title: (x) => x.ask || x.do, label: "הצעדים", make: (l) => ({ id: free(l, "s"), ask: " " }), fields: step },
+      { key: "solved", type: "long", rows: 2, label: "מה אומרים כשנפתר" }, { key: "escalate", type: "long", rows: 2, label: "מה אומרים כשצריך אדם" }] }, { key: "emergencies", type: "long", rows: 2, label: "מקרי חירום", hint: "למשל: בדליפת גז לסגור את הברז, לצאת מהבית ולהתקשר למוקד 106." }]],
+    ["נציג אנושי", "לאן מעבירים לקוח שמבקש לדבר עם אדם.", [{ key: "handoff.phone", label: "טלפון להעברה", dir: "ltr" }, { key: "handoff.hours_text", label: "מה לומר כשאין נציג זמין", placeholder: "הנציגים זמינים בימים ראשון עד חמישי מתשע עד חמש" }, { key: "handoff.hours", type: "hours", label: "מתי יש נציג" }]],
+    ["הגייה", "מילה שהסוכן מבטא לא נכון, ואיך לומר אותה. עוזר גם לתמלול לזהות אותה.", [{ key: "pronounce", type: "pairs", from: "איך כותבים", to: "איך אומרים", wide: true }]],
+    ["הקלטה וחיבורים", "", [{ key: "compliance.recording", type: "bool", value: true, text: "להקליט, ולהודיע על כך בתחילת השיחה", wide: true }, { key: "compliance.keep_days", type: "number", step: 1, label: "כמה ימים לשמור שיחות", placeholder: "730" }, { key: "webhook", label: "כתובת לעדכון אחרי כל שיחה", dir: "ltr", hint: "לחיבור ל-CRM או לאוטומציה. לא חובה." }]],
+    ["מידע נוסף", "כל מה שכדאי שהסוכן ידע ולא נכנס למקום אחר. כל עובדה בשורה נפרדת.", [{ key: "text", type: "long", rows: 8, label: "", root: knowledge }]],
+  ];
+}
+
+export default async function business(root) {
+  const b = app.current, broken = Object.entries(app.status.broken), id = app.status.broken[app.business] ? app.business : b?.id;
+  const add = button("עסק חדש", { onclick: create }, "plus");
+  if (!id) {
+    fill(root, heading("הגדרת העסק", { extra: add }), h("div", { class: "card" }, empty("עוד אין עסקים", "כל עסק מקבל סוכן משלו: שם, קול, מוצרים ותשובות.")));
+    return;
+  }
+  const saved = await api(`/api/businesses/${id}`);
+  if (!Object.keys(saved.data).length) view = "file";
+  const draft = drafts[id] ??= { data: structuredClone(saved.data), knowledge: { text: saved.knowledge }, text: saved.text, dirty: false };
+  const body = h("div", {}), status = h("span", { class: "grow", role: "status" }), save = h("button", { class: "btn primary", type: "button", onclick: act(store) }, "לשמור");
+  const undo = button("לבטל שינויים", { class: "plain", onclick: () => { delete drafts[id]; reload(); } }), bar = h("div", { class: "savebar" }, status, undo, save);
+  const mark = () => { save.disabled = !draft.dirty; undo.hidden = !draft.dirty; status.className = "grow soft"; status.textContent = draft.dirty ? "יש שינויים שלא נשמרו" : "הכול שמור"; };
+  const changed = () => { draft.dirty = true; mark(); };
+
+  async function store() {
+    try {
+      await api(`/api/businesses/${id}`, { method: "PUT", body: view === "file" ? { text: draft.text } : { data: clean(draft.data), knowledge: draft.knowledge.text ?? "" } });
+    } catch (e) { status.className = "grow bad"; status.textContent = e.message; return; }
+    delete drafts[id];
+    await app.refresh();
+    toast("נשמר. הסוכן כבר עובד לפי זה.");
+    reload();
+  }
+
+  function draw() {
+    if (view === "file") {
+      fill(body, h("p", { class: "soft", style: { marginBottom: "12px" } }, "קובץ אחד עם כל ההגדרות. קובץ לא תקין לא יישמר, והגרסה הקודמת תמיד נשמרת לידו."), h("textarea", { class: "code", value: draft.text, "aria-label": "קובץ העסק", spellcheck: "false", oninput: (e) => { draft.text = e.target.value; changed(); } }), bar);
+    } else {
+      const list = sections(draft.data, app.status.voices, draft.knowledge);
+      fill(body, h("div", { class: "edit" }, h("nav", { class: "toc", "aria-label": "חלקי הטופס" }, list.map(([t], i) => h("a", { href: `#s${i}`, onclick: (e) => { e.preventDefault(); body.querySelector(`#s${i}`).scrollIntoView({ behavior: "smooth" }); } }, t))),
+        h("div", { class: "stack" }, list.map(([t, hint, list], i) => h("section", { class: "card section", id: `s${i}` }, h("header", {}, h("h2", {}, t), hint && h("p", { class: "small soft" }, hint)), h("div", { class: "pad formgrid" }, list.map((f) => fields([f], f.root ?? draft.data, changed))))), bar)));
+    }
+    mark();
+  }
+
+  function create() {
+    ask({
+      title: "עסק חדש", confirm: "ליצור", build: () => [field("שם העסק", h("input", { name: "name", required: true })), field("שם קצר באנגלית", h("input", { name: "id", required: true, dir: "ltr", pattern: "[a-z0-9][a-z0-9\\-]+", placeholder: "studio-liba" }), "אותיות קטנות, ספרות ומקפים. זה שם התיקייה של העסק."),
+        field("להתחיל מ", h("select", { name: "copy" }, h("option", { value: "" }, "טופס ריק"), app.businesses.map((x) => h("option", { value: x.id }, `העתק של ${x.name}`))))],
+      async submit(v) { const r = await api("/api/businesses", { body: v }); await app.refresh(); app.choose(r.id); view = "form"; reload(); },
+    });
+  }
+
+  fill(root, heading("הגדרת העסק", { all: false, extra: [segmented([["form", "טופס"], ["file", "קובץ"]], view, (v) => {
+    if (draft.dirty) { toast("כדאי לשמור או לבטל את השינויים לפני שעוברים.", false); reload(); return; }
+    view = v; draw();
+  }, "תצוגה"), add] }),
+  broken.map(([k, why]) => h("div", { class: "note bad", style: { marginBottom: "14px" } }, icon("circle-alert"), h("div", { class: "grow" }, h("strong", {}, `העסק ${k} לא פעיל. `), why), k !== id && button("לתקן", { class: "slim", onclick: () => { app.choose(k); view = "file"; reload(); } }))), body);
+  draw();
+  const warn = (e) => { if (draft.dirty) e.preventDefault(); };
+  addEventListener("beforeunload", warn);
+  return () => removeEventListener("beforeunload", warn);
+}

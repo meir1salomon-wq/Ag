@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ class Transport(Protocol):
     async def send(self, pcm: bytes) -> None: ...
     async def clear(self) -> None: ...                         # לזרוק שמע שנשלח ועוד לא נשמע
     async def notify(self, kind: str, **data: Any) -> None: ...
+    async def transfer(self, number: str) -> bool: ...         # להעביר לנציג אנושי. False אם לא ענה
     async def close(self) -> None: ...
 
 
@@ -140,6 +142,7 @@ class VoiceSession:
         result = await self.conv.finish()
         waits = sorted(self.waits)
         self.conv.store.update_call(self.conv.id, recording=str(path) if path else None,
+                                    wave=json.dumps(self.recorder.outline()) if self.recorder else None,
                                     wait=round(waits[len(waits) // 2], 2) if waits else None)
         return result | {"wait": waits[len(waits) // 2] if waits else None, "reason": self.reason}
 
@@ -268,7 +271,7 @@ class VoiceSession:
         ear, player = self.ear, self.player
         if is_noise(text, heard.no_speech, heard.logprob) or ear.voiced < 0.13:
             unclear = ear.voiced > 1.2     # דיבור ארוך שלא הובן הוא קו גרוע, לא רעש
-            if not await self._drop() and unclear:
+            if not await self._drop() and unclear and not self.conv.ended:
                 await self._speak_now(self.conv.not_heard())
             return
         waiting = self._busy and not player.heard()                      # התשובה בדרך, והלקוח עוד לא שמע ממנה כלום
@@ -363,6 +366,7 @@ class VoiceSession:
             wait = max(0.0, self.player.first_at - ended)
             self.waits.append(wait)
             await self.out.notify("timing", wait=round(wait, 2), **marks)
+        await self.out.notify("card", **self.conv.card())
         if not self.conv.ended and (not self._warm or self._warm.done()):
             self._warm = asyncio.create_task(self.conv.warm())
 
@@ -404,9 +408,10 @@ class VoiceSession:
         if self.conv.ended:
             self._bye += TICK
             if self._bye >= (0.3 if self.conv.state.outcome in _FINAL else self.tempo.linger):
-                if self.conv.transfer:
-                    await self.out.notify("transfer", to=str(self.conv.b.handoff.get("phone", "")))
-                self.hangup("השיחה הסתיימה")
+                if self.conv.transfer and not await self.out.transfer(str(self.conv.b.handoff.get("phone", ""))):
+                    await self._speak_now(self.conv.transfer_failed())
+                    return
+                self.hangup("הועבר לנציג" if self.conv.transfer else "השיחה הסתיימה")
             return
         self._idle += TICK
         if self._idle >= self.conv.patience:

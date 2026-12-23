@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import re
-
 from ...hebrew.parse import find_when
+from ...hebrew.patterns import rx
 from ..business import Product
 from ..knowledge import tokens
 from ..plan import Note, Plan
 from ..playbook import OBJECTIONS
 
-_WHY = re.compile(r"מה גרם|מה (?:ה)?ביא|למה |מה הסיבה|מאיפה הגיע")
+_WHY = rx(r"מה גרם|מה (?:ה)?ביא|למה |מה הסיבה|מאיפה הגיע")
+_INTEREST = rx(r"מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
+               r"רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
 _ORDER = ("not_interested", "time", "send_info", "price", "trust", "commitment", "consult", "competitor", "think", "no_need", "later")
 
 
@@ -225,5 +226,4 @@ class Sales:
 
     @staticmethod
     def _wants(text: str) -> bool:
-        return bool(re.search(r"מתעניינ|מעוניינת|מעוניין(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
-                              r"רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)", text))
+        return bool(_INTEREST.search(text))

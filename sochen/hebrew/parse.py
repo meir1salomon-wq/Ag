@@ -87,6 +87,7 @@ _NOT_NAMES = set("""
 כלום הכול הכל ביי להתראות סליחה בבקשה אחלה נשמע מתאים עזוב עזבי תודה בעיה חשבון מספר טלפון פרטים מייל
 אחשוב אחזור אבדוק אתקשר אשאל אראה אדבר אגיד אעדכן אודיע אשלח אמשיך אוכל ארצה אתן אקח אנסה אשמח אלך אבוא אגיע אתייעץ
 משנה חשוב רלוונטי צריך צריכים שם שאלה שאלות קשה נוח דחוף אנונימי פרטי פרטית
+בטל בטלי תבטל תבטלי תעשה תעשי תגיד תגידי תרשום תרשמי תשלח תשלחי תבדוק תבדקי תעזור תעזרי תסביר תסבירי תחכה תחכי תקשיב תקשיבי
 """.split())
 _VERBISH = re.compile(r"^(?:ש?ת[א-ת]{2,}ו|תתקשר[וי]?|תחזר?ו?רו?|לה?[א-ת]{3,}|[א-ת]{2,}תי|נדבר|נראה|אני[א-ת]*)$")      # תתקשרו, לחשוב, רציתי
 
@@ -97,7 +98,7 @@ _TWO_PART = {"בן", "בר", "בת", "אבו", "אל", "דה", "בית"}      # 
 def find_name(text: str, asked: bool = False) -> str | None:
     """שם פרטי (ומשפחה אם נאמר). ``asked`` כשהסוכן זה עתה שאל לשם, ואז גם "דנה" לבד הוא שם."""
     def ok(name: str) -> str | None:
-        parts = [p for p in name.split() if p]
+        parts = re.findall(r"[א-ת'\"-]+", name)
         keep: list[str] = []
         for p in parts[:3 if len(parts) > 2 and parts[1] in _TWO_PART else 2]:
             verb = _VERBISH.match(p) and p not in KNOWN and not (keep and keep[0] in KNOWN)      # "תמר לוינסון" הוא שם
@@ -116,13 +117,13 @@ def find_name(text: str, asked: bool = False) -> str | None:
         if m and (found := ok(m.group(1))):
             return found
     if asked:
-        t = re.sub(r"^(?:אה+|אמ+|כן|בטח|אוקיי|בסדר|שלום|היי|זה|אני|השם|שמי)[,\s]+", "", text.strip(" .,!"))
+        t = re.sub(r"^(?:(?:אה+|אמ+|כן|לא|בטח|אוקיי|בסדר|שלום|היי|זה|אני|השם|שמי)[,\s]+)+", "", text.strip(" .,!"))
         head = re.split(r"[,.!?]", t)[0]                   # "טל, ויש לי שאלה"
         words = re.findall(r"[א-ת'\"-]{2,}", head)
         if words and words[0] in KNOWN and not (len(words) > 1 and words[1] in ("לא", "כבר")):
             return ok(" ".join(words[:3]))
-        if 1 <= len(t.split()) <= 3 and len(words) == len(head.split()):
-            return ok(t)
+        if 1 <= len(words) <= 3 and len(words) == len(head.split()) and len(t.split()) <= 4:
+            return ok(head)
     return None
 
 

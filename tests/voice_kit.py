@@ -97,6 +97,7 @@ class Line:
     def __init__(self):
         self.events, self.audio, self.cleared, self.closed = [], [], 0, False
         self.echo = 0.0
+        self.agent_answers = True
 
     async def send(self, pcm):
         self.audio.append((asyncio.get_running_loop().time(), from_pcm(pcm)))
@@ -109,6 +110,10 @@ class Line:
 
     async def close(self):
         self.closed = True
+
+    async def transfer(self, number):
+        self.events.append((0, "transfer", {"to": number}))
+        return self.agent_answers
 
     def of(self, kind):
         return [d for _, k, d in self.events if k == kind]

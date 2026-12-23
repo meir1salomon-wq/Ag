@@ -230,7 +230,7 @@ def test_voicemail_gets_a_short_message(studio):
         await c.wait(0.4)
         await c.say("הגעתם לתא הקולי של אבי, השאירו הודעה אחרי הצליל")
     c = studio(direction="outbound", phone="0501234567").play(customer)
-    assert c.result["outcome"] == "voicemail" and "אשמח לחזור" in c.said[-1] and len(c.said) == 1
+    assert c.result["outcome"] == "voicemail" and "ננסה שוב" in c.said[-1] and len(c.said) == 1
 
 
 def test_typed_digits(studio):
@@ -299,3 +299,25 @@ def test_gender_from_words_beats_voice(studio):
         c.session.hangup()
     c = studio().play(customer)
     assert c.conv.state.address == "f"
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_transfer_to_a_person(isp, answers):
+    async def customer(c):
+        c.line.agent_answers = answers
+        await c.agent_done()
+        await c.say("אני רוצה לדבר עם נציג אנושי")
+    call = isp(phone="0501234567")
+    business = call.args[0]
+    before, business.handoff = business.handoff, {"phone": "0312345678"}
+    try:
+        c = call.play(customer)
+    finally:
+        business.handoff = before
+    assert c.line.of("transfer") == [{"to": "0312345678"}]
+    tickets = c.store.tickets("galnet")
+    if answers:
+        assert c.result["outcome"] == "transferred" and "מעביר" in c.said[-1] and not tickets
+    else:
+        apology = next(x for x in c.said if "לא זמין" in x)
+        assert "אפשר לעזור בינתיים" in apology and tickets[0]["phone"] == "0501234567" and c.result["outcome"] == "callback"

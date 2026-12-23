@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from ..hebrew.holidays import eve, holiday
 from ..hebrew.numbers import MASC, cardinal, clock, day_part
 from ..hebrew.parse import When
 
@@ -86,7 +87,7 @@ def when_due(w: When, now: datetime) -> datetime:
 
 
 _WEEK = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
-_HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|שלכם)|(?:מתי|עד מתי|ממתי|באיזה שעות|באילו שעות) (?:אתם )?(?:פתוחים?|סגורים?|פותחים|סוגרים|עובדים|זמינים)|"
+_HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|שלכם)|(?:מתי|עד מתי|ממתי|באיזה שעות|באילו שעות) (?:אתם )?(?:פתוחי?ם?|סגורי?ם?|פותחי?ם?|סוגרי?ם?|עובדים|זמינים)|"
                       r"(?:פתוחים|סגורים|עובדים) (?:גם )?(?:ב|היום|מחר|עכשיו)|(?:יש|אפשר) (?:לכם )?(?:גם )?(?:שיעור|שיעורים|תורים|תור|אימונים|פגישות|להגיע|לבוא)(?: לכם| אצלכם| גם)* (?:ב)?(?:יום )?(?:שבת|בשבת|שישי|בשישי)")
 
 
@@ -131,6 +132,22 @@ def _parse_range(text: str) -> tuple[time, time]:
     return time.fromisoformat(a.zfill(5)), time.fromisoformat(b.zfill(5))
 
 
+def day_hours(hours: dict[str, tuple[time, time]], d: date) -> tuple[time, time] | None:
+    """שעות הפעילות בתאריך מסוים. בחג סגור, ובערב חג כמו ביום שישי."""
+    if holiday(d):
+        return None
+    usual = hours.get(DAY_NAMES[d.weekday()])
+    if not eve(d) or not usual or d.weekday() in (4, 5):
+        return usual
+    short = hours.get("שישי") or (usual[0], time(13))
+    return (max(usual[0], short[0]), min(usual[1], short[1]))
+
+
+def is_open(hours: dict[str, str], now: datetime) -> bool:
+    r = day_hours({str(k): _parse_range(v) for k, v in hours.items() if v}, now.date())
+    return bool(r and r[0] <= now.time() < r[1])
+
+
 class Calendar:
     """שעות פעילות מתוך business.yaml, פחות מה שכבר נקבע."""
 
@@ -141,6 +158,7 @@ class Calendar:
         self.days = int(config.get("days_ahead", 10))
         self.capacity = int(config.get("capacity", 1))
         self.hours = {str(k): _parse_range(v) for k, v in (config.get("hours") or {}).items() if v}
+        self.holidays = bool(config.get("closed_on_holidays", True))
         self.closed = {str(d) for d in config.get("closed_dates") or []}
         self.taken: dict[str, int] = {}
         for k in taken or ():
@@ -150,7 +168,7 @@ class Calendar:
         out, first = [], now + self.lead
         for i in range(self.days + 1):
             d = now.date() + timedelta(days=i)
-            rng = self.hours.get(DAY_NAMES[d.weekday()])
+            rng = day_hours(self.hours, d) if self.holidays else self.hours.get(DAY_NAMES[d.weekday()])
             if not rng or d.isoformat() in self.closed:
                 continue
             t, end = datetime.combine(d, rng[0]), datetime.combine(d, rng[1])

@@ -12,27 +12,30 @@ from datetime import datetime
 from typing import Any
 
 from ..hebrew import gender as gender_mod
+from ..hebrew.names import name_gender
 from ..hebrew.parse import number_words
+from ..hebrew.patterns import rx
 from ..hebrew.register import colloquial
 from ..hebrew.sentences import SentenceStream
 from ..hebrew.speech import clean, resolve_gender_slashes, to_speech
 from ..hebrew.turns import is_backchannel
 from .business import Business
 from .director import Director
-from .plan import Plan
 from .guard import Guard
 from .llm import LLM, LLMError
+from .plan import Plan
+from .playbook import OBJECTIONS
 from .prompt import system_prompt
 from .state import State
 
 log = logging.getLogger("sochen.conversation")
 
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
-_LABEL = re.compile(r"^\s*(?:תשובה|נציגה?|סוכנת?|[א-ת]{2,10})\s*:\s*")
-_UNSURE = re.compile(r"(?:אני )?(?:אבדוק|לבדוק|בודק|בודקת|אברר|לברר|לא בטוחה?|לא יודעת?)")
+_LABEL = rx(r"^\s*(?:תשובה|נציגה?|סוכנת?|[א-ת]{2,10})\s*:\s*")
+_UNSURE = rx(r"(?:אני )?(?:אבדוק|לבדוק|בודק|בודקת|אברר|לברר|לא בטוחה?|לא יודעת?)")
 _ASKS = {"name": re.compile(r"מה השם|איך קוראים|על איזה שם|מה שמך|עם מי אני מדבר"),
          "phone": re.compile(r"(?:מה|מהו) (?:ה)?(?:מספר|טלפון)|(?:ל|ב)איזה (?:מספר|טלפון)|מספר (?:ה)?טלפון שלך")}
-_ADVANCE = re.compile(r"(?:נקבע|לקבוע|לתאם|נתאם|לשריין|להירשם|להתחיל|להזמין|נתקדם|להתקדם)[^?]*\?")
+_ADVANCE = rx(r"(?:נקבע|לקבוע|לתאם|נתאם|לשריין|להירשם|להתחיל|להזמין|נתקדם|להתקדם)[^?]*\?")
 
 _CLOSERS = set("""תודה רבה המון לך לכם גם ביי להתראות יום טוב ערב לילה שבת שלום נעים מקסים נפלא אוקיי אוקי יופי מעולה סבבה
 בסדר גמור כן לא זהו זה הכול הכל נתראה יאללה אחלה מצוין חג שמח ו בשורות טובות שיהיה""".split())
@@ -52,7 +55,8 @@ class Say:
 class Conversation:
     def __init__(self, business: Business, llm: LLM, store: Any, *, direction: str = "inbound", mode: str = "auto",
                  phone: str | None = None, channel: str = "web", now=datetime.now, call_id: str | None = None,
-                 seed: int | None = None):
+                 seed: int | None = None, name: str = "", reason: str = ""):
+        """``name`` ו-``reason``: בשיחה יוצאת, למי מתקשרים ולמה."""
         self.b, self.llm, self.store, self.now, self.channel = business, llm, store, now, channel
         self.id = call_id or uuid.uuid4().hex[:12]
         self.direction = direction
@@ -61,6 +65,9 @@ class Conversation:
         self.guard = Guard(business)
         self.state.phone = phone
         self.state.phone_confirmed = bool(phone)
+        if name:
+            self.state.name, self.state.gender = name, name_gender(name)
+        self.director.reason = reason
         self.system = {"role": "system", "content": system_prompt(business)}
         self.history: list[dict] = []
         self.ended = False
@@ -234,8 +241,8 @@ class Conversation:
     def _observe(self, reply: str, customer: str) -> None:
         """לומד ממה שהמודל אמר: אילו פרטים ביקש, אם הציע להתקדם, ואם לא ידע לענות."""
         s = self.state
-        for what, rx in _ASKS.items():
-            if rx.search(reply) and not getattr(s, what):
+        for what, pattern in _ASKS.items():
+            if pattern.search(reply) and not getattr(s, what):
                 s.waiting = what
                 s.tries[what] = s.tries.get(what, 0) + 1
         if s.mode == "sales" and s.stage in ("discover", "match") and _ADVANCE.search(reply):
@@ -311,6 +318,14 @@ class Conversation:
         self._record(text, "scripted")
         return self.say(text, "scripted")
 
+    def transfer_failed(self) -> Say:
+        """הנציג האנושי לא ענה. חוזרים ללקוח ואומרים לו את זה."""
+        self.ended = self.transfer = False
+        self.last_plan = self.director.transfer_failed()
+        text = self.last_plan.scripted
+        self._record(text, "scripted")
+        return self.say(text, "scripted")
+
     @property
     def patience(self) -> float:
         """כמה שניות שקט מותר לפני שבודקים אם הלקוח על הקו. מי שמאתחל נתב צריך זמן."""
@@ -324,15 +339,26 @@ class Conversation:
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": "scripted"})
         return self.say(text, "scripted")
 
+    def card(self) -> dict:
+        """מה שידוע על הלקוח עד עכשיו, למי שצופה בשיחה בזמן אמת."""
+        s = self.state
+        return {"mode": s.mode, "stage": s.stage, "name": s.name, "phone": s.phone, "email": s.email, "topic": s.topic,
+                "learned": [list(x) for x in s.learned], "objections": list(s.objections), "problem": s.problem,
+                "booked": s.booked.key if s.booked else None, "actions": s.actions, "outcome": s.outcome}
+
     # ---- סיום
 
     async def finish(self, summarize: bool = True) -> dict:
         s = self.state
         s.ended = True
         if not s.outcome:
-            s.outcome = "info" if s.turn else "no_answer"
+            refused = s.refusals and s.objections.keys() & {"not_interested", "no_need"}
+            s.outcome = "no_answer" if not s.turn else "not_interested" if refused else "info"
         if s.phone and s.turn and s.mode == "sales" and not (s.booked or s.outcome in ("opt_out", "minor", "wrong_number")):
             self.director._lead("התעניינות" if s.outcome != "not_interested" else "לא מעוניין")
+        if s.callback_ok and s.phone and not s.did("callback") and s.outcome not in ("opt_out", "not_interested", "booked"):
+            s.outcome = "callback"
+            self.store.open_ticket(self.b.id, "callback", "לחזור ללקוח", s.topic, self.id, self.now(), s.name, s.phone)
         if s.owed and s.phone:
             self.store.open_ticket(self.b.id, "question", "להחזיר תשובה ללקוח", s.owed, self.id, self.now(), s.name, s.phone)
         self.store.fill_contact(self.id, s.name, s.phone)
@@ -342,7 +368,8 @@ class Conversation:
             ask = ("לפניך תמלול שיחת טלפון. לסכם אותה לבעל העסק, רק לפי מה שנאמר, בלי להמציא.\n"
                    "summary: עד שני משפטים, מה הלקוח רצה ומה סוכם. interest: במה הוא מתעניין. next_step: מה צריך לעשות עכשיו, או ריק.\n\n" + talk)
             try:
-                summary = {**summary, **await self.llm.json([{"role": "user", "content": ask}], SUMMARY_SCHEMA, 260)}
+                made = await self.llm.json([{"role": "user", "content": ask}], SUMMARY_SCHEMA, 260)
+                summary |= {k: v for k, v in made.items() if v}
             except LLMError as e:
                 log.warning("סיכום אוטומטי נכשל: %s", e)
         ended = self.now()
@@ -354,13 +381,24 @@ class Conversation:
         return summary | {"outcome": s.outcome}
 
     def _plain_summary(self) -> str:
+        """סיכום בלי המודל: מה הלקוח אמר, ומה סוכם. השם והטלפון נשמרים בנפרד."""
         s = self.state
-        bits = [f"{s.name or 'לקוח'}" + (f" ({s.phone})" if s.phone else "")]
-        if s.topic:
-            bits.append(f"אמר: \"{s.topic}\"")
+        bits = [f"אמר: \"{s.topic}\"."] if s.topic else []
+        if s.outcome == "retained":
+            bits.append("רצה לבטל, ונשאר לקוח.")
+        bits += [text for kind, text in _DONE.items() if s.did(kind)]
         if s.booked:
-            bits.append(f"נקבע ל-{s.booked.key.replace('T', ' ')}")
-        return ". ".join(bits) + "."
+            bits.append(f"נקבע {self.director.calendar().what} ל-{s.booked.start:%d.%m בשעה %H:%M}.")
+        if s.callback:
+            bits.append(f"ביקש שנחזור אליו {s.callback}.")
+        if s.objections and s.outcome in ("info", "not_interested", None):
+            bits.append(f"מה עיכב אותו: {', '.join(OBJECTIONS[k]['label'] for k in s.objections)}.")
+        return " ".join(bits) or "הלקוח לא אמר מה הוא צריך."
+
+
+_DONE = {"cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "הזמין, וצריך לשלוח לו קישור לתשלום.",
+         "send_info": "ביקש פרטים בהודעה.", "ticket": "נפתחה פנייה לטיפול.", "solved": "התקלה נפתרה בשיחה.",
+         "transfer": "הועבר לנציג.", "do_not_call": "ביקש שלא יתקשרו אליו."}
 
 
 def _has_number(sentences: list[str]) -> bool:

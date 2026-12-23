@@ -6,12 +6,18 @@ import re
 
 from ...hebrew.numbers import spell_digits
 from ...hebrew.parse import When, find_phone, find_when
+from ...hebrew.patterns import rx
 from .. import signals
 from ..calendar import Slot, confirm_phrase, pair, phrase, when_due, when_phrase
 from ..plan import Note, Plan
 
-_LATER = re.compile(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
-_CHANGE = re.compile(r"במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
+_LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
+_CHANGE = rx(r"במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
+_FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
+_SECOND = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:שני(?:יה|ה|יי?ה)?|אחרונה?|מאוחרת?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מאוחר")
+_NO_SLOT = rx(r"לא (?:מתאימה?|נוחה?|יכולה?|טובה?|מסתדרת?)|אף אחד|אף אחת")
+_REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחקי?ו?|למחוק")
+_CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 
 
 class Details:
@@ -99,6 +105,7 @@ class Details:
         s, now = self.s, self.now()
         when = find_when(text, now, bare=True)
         if not when and "yes" in sig and s.tries.get("callback", 0) < 2:
+            s.callback_ok = True
             return self._ask("callback")
         if not when and "no" in sig:
             return self._goodbye()
@@ -119,9 +126,9 @@ class Details:
     def _collect_keep_number(self, text: str, sig: set[str]) -> Plan | None:
         """אחרי "מאיפה המספר שלי": להמשיך או להסיר."""
         self.s.waiting = None
-        if re.search(r"להסיר|תסיר|תסיר[יו]|להוריד|תוריד|תמחק|למחוק", text) or "no" in sig and "yes" not in sig:
+        if _REMOVE.search(text) or "no" in sig and "yes" not in sig:
             return self._opt_out()
-        if "yes" in sig or re.search(r"להמשיך|תמשיכ|תמשיך", text):
+        if "yes" in sig or _CONTINUE.search(text):
             return self._sales(text, {"what_offer"})
         return None
 
@@ -232,9 +239,9 @@ class Details:
                 if free and (when.day or len({x.start.date() for x in free}) == 1):
                     chosen = free[0]
         elif s.slots:
-            if re.search(r"(?<![א-ת])ה(?:אפשרות ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])", text):
+            if _FIRST.search(text):
                 chosen = s.slots[0]
-            elif len(s.slots) > 1 and re.search(r"(?<![א-ת])ה(?:אפשרות ה)?(?:שני(?:יה|ה)?|אחרונה?|מאוחרת?)(?![א-ת])", text):
+            elif len(s.slots) > 1 and _SECOND.search(text):
                 chosen = s.slots[1]
             elif "yes" in sig and len(s.slots) == 1:
                 chosen = s.slots[0]
@@ -247,7 +254,7 @@ class Details:
             return None
         if "yes" in sig and len(s.slots) > 1:
             return Plan(scripted=self._options("slot_which"))
-        if "no" in sig or re.search(r"לא (?:מתאים|נוח|יכולה?|טוב|מסתדר)", text):
+        if "no" in sig or _NO_SLOT.search(text):
             s.declined_slots |= {x.key for x in s.slots}
             return Plan(scripted=f"{self.line('slot_again')} {self.line('slot_free')}")
         if "question" in sig:

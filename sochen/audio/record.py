@@ -21,14 +21,24 @@ class Recorder:
         self._w.setnchannels(2)
         self._w.setsampwidth(2)
         self._w.setframerate(RATE)
+        self._levels: list[np.ndarray] = []
 
     def write(self, customer: np.ndarray, agent: np.ndarray) -> None:
         both = np.stack([customer, agent], axis=1)
+        self._levels.append(np.sqrt(np.mean(both ** 2, axis=0)))
         self._w.writeframes((np.clip(both, -1, 1) * 32767).astype("<i2").tobytes())
 
     def close(self) -> Path:
         self._w.close()
         return self.path
+
+    def outline(self, points: int = 700) -> list[list[int]]:
+        """עוצמת הדיבור של כל צד לאורך השיחה, 0 עד 100, לציור הרצועה בלוח הבקרה."""
+        if not self._levels:
+            return [[], []]
+        x = np.stack(self._levels)
+        parts = np.array_split(x, min(points, len(x)))
+        return (np.clip(np.stack([p.max(axis=0) for p in parts]) * 6, 0, 1) * 100).astype(int).T.tolist()
 
 
 def compress(wav: Path, bitrate: int = 32000) -> Path:

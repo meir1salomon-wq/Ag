@@ -32,7 +32,6 @@ class Product:
     unit: str = ""
     fits: str = ""                # למי זה מתאים
     details: str = ""
-    benefits: list[str] = field(default_factory=list)
     addon: bool = False           # תוספת למוצר אחר, לא נקודת פתיחה למכירה
 
     def unit_price(self) -> float | None:
@@ -125,6 +124,7 @@ class Business:
     lines: dict[str, list[str]] = field(default_factory=dict)      # החלפת משפטים קבועים לעסק הזה
     pronounce: dict[str, str] = field(default_factory=dict)
     emergencies: str = ""
+    webhook: str = ""             # כתובת שמקבלת את תוצאת כל שיחה, לחיבור ל-CRM או לאוטומציה
     modes: list[str] = field(default_factory=lambda: ["sales", "support", "retention"])
     knowledge: str = ""
     path: Path | None = None
@@ -163,9 +163,9 @@ def _require(data: dict, key: str, path: Path) -> Any:
 
 _KEYS = {
     "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
-         "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines"},
+         "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
-    "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "benefits", "addon"},
+    "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "addon"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
@@ -243,7 +243,7 @@ def load(path: str | Path) -> Business:
             raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, בלי ₪ ובלי מילים.")
         products.append(Product(id=str(p.get("id", f"p{i + 1}")), name=str(p["name"]), price=price, per=str(p.get("per", "")),
                                 units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")),
-                                details=str(p.get("details", "")), benefits=[str(b) for b in p.get("benefits") or []],
+                                details=str(p.get("details", "")),
                                 addon=bool(p.get("addon", False))))
 
     goal = str(data.get("goal", "lead"))
@@ -277,7 +277,7 @@ def load(path: str | Path) -> Business:
         outbound_reason=str(data.get("outbound_reason", "")), pitch=str(data.get("pitch", "")).strip(), first_step=first_step,
         lines={str(k): [str(x) for x in (v if isinstance(v, list) else [v])] for k, v in (data.get("lines") or {}).items()},
         pronounce={str(k): str(v) for k, v in (data.get("pronounce") or {}).items()},
-        emergencies=str(data.get("emergencies", "")), modes=[str(m) for m in data.get("modes") or ["sales", "support", "retention"]],
+        emergencies=str(data.get("emergencies", "")), webhook=str(data.get("webhook") or ""), modes=[str(m) for m in data.get("modes") or ["sales", "support", "retention"]],
         knowledge=knowledge, path=file.parent)
 
 

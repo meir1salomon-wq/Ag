@@ -17,7 +17,7 @@ from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import find_email, find_name, find_phone
 from . import signals
 from .business import Business, fill
-from .calendar import Calendar, hours_answer, phrase
+from .calendar import Calendar, hours_answer, is_open, phrase
 from .knowledge import Knowledge, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
@@ -40,6 +40,7 @@ class Director(Details, Sales, Retention, Support):
         if direction == "outbound" and not self.s.mode:
             self.s.mode = "sales"
         self.last_reply = ""
+        self.reason = ""                                    # למה מתקשרים ללקוח הזה, אם זה לא הסיבה הקבועה של העסק
         self.said: list[str] = []
         self._used: dict[str, int] = {}
 
@@ -92,6 +93,11 @@ class Director(Details, Sales, Retention, Support):
         """מה שהעסק רוצה שלקוח כזה ישמע: "הגב שלי הרוס" ← איך השירות עוזר לגב."""
         return [say for match, say in self.b.needs if any(self._means(text, m) for m in match)][:2]
 
+    def _why(self) -> str:
+        """למה מתקשרים: הסיבה של השיחה הזאת, ואם לא נכתבה אז הסיבה הקבועה של העסק."""
+        reason = (self.reason or self.b.outbound_reason).strip()
+        return reason if not reason or reason[-1] in ".!?" else f"{reason}."
+
     def _lead(self, status: str, notes: str = "") -> None:
         s = self.s
         interest = s.topic or "; ".join(a for _, a in s.learned)
@@ -106,7 +112,7 @@ class Director(Details, Sales, Retention, Support):
         notice = self.line("notice_outbound" if out else "notice_inbound") if self.b.compliance.get("recording", True) else ""
         notice = f" {notice}" if notice else ""
         if out:
-            return self.line("greeting_outbound", notice=notice, reason=self.b.outbound_reason or "")
+            return self.line("greeting_outbound_named" if s.name else "greeting_outbound", notice=notice, reason=self._why(), name=(s.name or "").split(" ")[0])
         if previous and previous.get("name"):
             s.name = s.name or previous["name"]
             s.gender = s.gender or previous.get("gender") or name_gender(previous["name"])
@@ -158,7 +164,7 @@ class Director(Details, Sales, Retention, Support):
         s = self.s
         if "voicemail" in sig and s.turn <= 2:
             s.outcome = "voicemail"
-            return Plan(scripted=self.line("voicemail" if self.direction == "outbound" else "goodbye"), end=True)
+            return Plan(scripted=self.line("voicemail", reason=self._why()) if self.direction == "outbound" else self.line("goodbye"), end=True)
         if "opt_out" in sig:
             return self._opt_out()
         if "emergency" in sig and self.b.emergencies:
@@ -178,7 +184,7 @@ class Director(Details, Sales, Retention, Support):
             return self._handoff()
         if "where_number" in sig and s.turn <= 6:
             s.waiting = "keep_number"
-            source = self.b.outbound_reason if self.direction == "outbound" else "המספר מופיע אצלי כי השיחה הגיעה ממנו."
+            source = self._why() if self.direction == "outbound" else "המספר מופיע אצלי כי השיחה הגיעה ממנו."
             return Plan(scripted=self.line("where_number", source=source))
         if "repeat" in sig and self.last_reply and not (sig & {"cancel", "problem", "buy"}):
             return Plan(scripted=self.last_reply)
@@ -247,7 +253,7 @@ class Director(Details, Sales, Retention, Support):
     def _handoff(self) -> Plan:
         s, h = self.s, self.b.handoff
         hours = str(h.get("hours_text", "")) or "אבל אפשר לקבוע שיחזרו אליך"
-        if h.get("phone") and self._handoff_open():
+        if h.get("phone") and self._handoff_open() and not s.tries.get("transfer"):
             self.act("transfer", to=str(h["phone"]))
             s.outcome = "transferred"
             self._lead("הועבר לנציג")
@@ -264,12 +270,25 @@ class Director(Details, Sales, Retention, Support):
         s.tries["phone"] = s.tries.get("phone", 0) + 1
         return Plan(scripted=self.line("transfer_later", hours=hours))
 
+    def transfer_failed(self) -> Plan:
+        """הנציג לא ענה. הלקוח לא נשאר תלוי באוויר: נפתחת פנייה, והשיחה ממשיכה."""
+        s = self.s
+        s.tries["transfer"] = 1
+        s.actions = [a for a in s.actions if a["kind"] != "transfer"]
+        s.outcome = "callback"
+        self.act("ticket", topic="בקשה לנציג אנושי")
+        self.store.open_ticket(self.b.id, "callback", "נציג לא ענה להעברה. לחזור ללקוח", s.topic, self.call_id, self.now(), s.name, s.phone)
+        self._lead("ממתין לחזרה")
+        if s.phone:
+            s.stage, s.waiting = "wrap", None
+            return Plan(scripted=self.line("transfer_failed"))
+        s.waiting = "phone"
+        s.tries["phone"] = s.tries.get("phone", 0) + 1
+        return Plan(scripted=self.line("transfer_failed_ask"))
+
     def _handoff_open(self) -> bool:
         hours = self.b.handoff.get("hours")
-        if not hours:
-            return True
-        now = self.now()
-        return any(sl.start.hour == now.hour for sl in Calendar({"hours": hours, "minutes": 60, "lead_hours": -1, "days_ahead": 0}).free(now))
+        return not hours or is_open(hours, self.now())
 
     def _disclose(self) -> Plan:
         """לשאלה "את רובוט?" עונים אמת, מיד, ובמשפט קבוע. ואז חוזרים לשאלה שעמדה באוויר."""

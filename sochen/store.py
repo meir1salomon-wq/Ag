@@ -13,7 +13,7 @@ _SCHEMA = """
 create table if not exists calls(
   id text primary key, business text not null, direction text, channel text, phone text, started text not null, ended text,
   seconds real, mode text, stage text, outcome text, gender text, name text, summary text, state text, recording text,
-  wait real);
+  wait real, wave text);
 create table if not exists turns(
   id integer primary key, call_id text not null, at real, role text, text text, meta text);
 create table if not exists leads(
@@ -28,10 +28,25 @@ create table if not exists tickets(
   status text default 'open', created text, due text);
 create table if not exists do_not_call(phone text primary key, reason text, at text);
 create table if not exists gaps(
-  id integer primary key, business text not null, question text, call_id text, status text default 'open', at text, answered text);
+  id integer primary key, business text not null, question text, call_id text, status text default 'open', at text, answered text,
+  times integer default 1);
+create table if not exists outbox(
+  id integer primary key, business text not null, phone text not null, name text, reason text, due text not null, tries integer default 0,
+  status text default 'waiting', note text, ticket integer, created text);
 create index if not exists turns_call on turns(call_id);
 create index if not exists calls_business on calls(business, started);
 """
+
+
+GOOD = {"booked", "ordered", "lead", "solved", "retained"}                                        # שיחות שהגיעו למטרה
+SILENT = {"no_answer", "voicemail", "busy", "failed", "bad_number", "wrong_number", "interrupted"}               # לא הייתה שיחה עם לקוח
+
+
+def _summary(rows: list[dict]) -> dict:
+    talks = [r for r in rows if r["outcome"] not in SILENT]
+    waits = sorted(r["wait"] for r in rows if r["wait"] is not None)
+    return {"calls": len(rows), "talks": len(talks), "won": sum(r["outcome"] in GOOD for r in rows),
+            "seconds": round(sum(r["seconds"] or 0 for r in talks)), "wait": waits[len(waits) // 2] if waits else None}
 
 
 class Store:
@@ -51,9 +66,9 @@ class Store:
         fresh.executescript(_SCHEMA)
         for (table,) in fresh.execute("select name from sqlite_master where type='table'").fetchall():
             have = {r["name"] for r in self._db.execute(f"pragma table_info({table})")}
-            for _, name, kind, *_ in fresh.execute(f"pragma table_info({table})").fetchall():
+            for _, name, kind, _, default, _ in fresh.execute(f"pragma table_info({table})").fetchall():
                 if name not in have:
-                    self._db.execute(f"alter table {table} add column {name} {kind}")
+                    self._db.execute(f"alter table {table} add column {name} {kind}{f' default {default}' if default else ''}")
         fresh.close()
 
     def close(self) -> None:
@@ -71,6 +86,12 @@ class Store:
             return [dict(r) for r in self._db.execute(sql, args).fetchall()]
 
     # ---- שיחות
+
+    def recover(self) -> None:
+        """אחרי כיבוי פתאומי של המחשב: שיחות שנקטעו נסגרות, וחיוגים שהיו באמצע חוזרים לתור."""
+        self._run("update calls set outcome='interrupted', ended=started, "
+                  "seconds=coalesce((select max(at) from turns where call_id=calls.id),0) where ended is null")
+        self._run("update outbox set status='waiting' where status='calling'")
 
     def start_call(self, call_id: str, business: str, direction: str, channel: str, phone: str | None, at: datetime) -> None:
         self._run("insert into calls(id,business,direction,channel,phone,started) values(?,?,?,?,?,?)",
@@ -99,10 +120,10 @@ class Store:
 
     def calls(self, business: str | None = None, limit: int = 100) -> list[dict]:
         where, args = ("where business=?", (business,)) if business else ("", ())
-        return self.rows(f"select * from calls {where} order by started desc limit ?", (*args, limit))
+        return self.rows(f"select * from calls {where} order by started desc, rowid desc limit ?", (*args, limit))
 
     def last_call_with(self, business: str, phone: str) -> dict | None:
-        r = self.rows("select * from calls where business=? and phone=? and summary is not null order by started desc limit 1",
+        r = self.rows("select * from calls where business=? and phone=? and summary is not null order by started desc, rowid desc limit 1",
                       (business, phone))
         return r[0] if r else None
 
@@ -167,17 +188,31 @@ class Store:
     def block(self, phone: str, reason: str, at: datetime) -> None:
         self._run("insert or replace into do_not_call values(?,?,?)", (phone, reason, at.isoformat(timespec="seconds")))
 
+    def unblock(self, phone: str) -> None:
+        self._run("delete from do_not_call where phone=?", (phone,))
+
+    def blocked(self) -> list[dict]:
+        return self.rows("select * from do_not_call order by at desc")
+
     def is_blocked(self, phone: str | None) -> bool:
         return bool(phone and self.rows("select 1 from do_not_call where phone=?", (phone,)))
 
     def add_gap(self, business: str, question: str, call_id: str, at: datetime, answered: str = "") -> None:
-        """שאלה שאין לה תשובה במידע. ``answered`` כשהסוכן ענה בכל זאת, כדי שבעל העסק יוכל לבדוק."""
+        """שאלה שאין לה תשובה במידע. ``answered`` כשהסוכן ענה בכל זאת, כדי שבעל העסק יוכל לבדוק.
+
+        שאלה שכבר מחכה לתשובה לא נרשמת שוב, רק נספרת: מה ששואלים הרבה עולה לראש הרשימה.
+        """
+        same = lambda q: "".join(c for c in q if c.isalnum())
+        if old := next((g for g in self.gaps(business) if same(g["question"]) == same(question)), None):
+            self._run("update gaps set times=times+1, call_id=?, at=?, answered=coalesce(nullif(?,''),answered) where id=?",
+                      (call_id, at.isoformat(timespec="seconds"), answered, old["id"]))
+            return
         self._run("insert into gaps(business,question,call_id,at,answered) values(?,?,?,?,?)",
                   (business, question, call_id, at.isoformat(timespec="seconds"), answered))
 
     def gaps(self, business: str | None = None) -> list[dict]:
         where, args = ("and business=?", (business,)) if business else ("", ())
-        return self.rows(f"select * from gaps where status='open' {where} order by id desc", args)
+        return self.rows(f"select * from gaps where status='open' {where} order by times desc, at desc", args)
 
     def close_gap(self, gap_id: int) -> None:
         self._run("update gaps set status='done' where id=?", (gap_id,))
@@ -185,24 +220,61 @@ class Store:
     # ---- מדדים ותחזוקה
 
     def stats(self, business: str | None = None, days: int = 30, now: datetime | None = None) -> dict:
-        since = ((now or datetime.now()) - timedelta(days=days)).isoformat(timespec="seconds")
-        where, args = ("and business=?", (since, business)) if business else ("", (since,))
-        rows = self.rows(f"select outcome,mode,seconds,started,state from calls where started>=? {where} and ended is not null", args)
-        good = {"booked", "ordered", "lead", "solved", "retained"}
-        by: dict[str, int] = {}
-        objections: dict[str, int] = {}
-        for r in rows:
-            by[r["outcome"] or "other"] = by.get(r["outcome"] or "other", 0) + 1
+        """המדדים של התקופה, ולצידם אלה של התקופה שלפניה."""
+        end = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        start = end - timedelta(days=days)
+        where, args = ("and business=?", (business,)) if business else ("", ())
+        rows = self.rows(f"select outcome,seconds,started,state,wait from calls where started>=? and started<? {where} and ended is not null",
+                         ((start - timedelta(days=days)).isoformat(), end.isoformat(), *args))
+        current = [r for r in rows if r["started"] >= start.isoformat()]
+        daily = {(start + timedelta(days=i)).date().isoformat(): [0, 0] for i in range(days)}
+        outcomes: dict[str, int] = {}
+        objections: dict[str, list[int]] = {}
+        for r in current:
+            won = r["outcome"] in GOOD
+            day = daily[r["started"][:10]]
+            day[0] += 1
+            day[1] += won
+            outcomes[r["outcome"] or "info"] = outcomes.get(r["outcome"] or "info", 0) + 1
             for k in (json.loads(r["state"] or "{}").get("objections") or {}):
-                objections[k] = objections.get(k, 0) + 1
-        return {"calls": len(rows), "success": sum(v for k, v in by.items() if k in good), "outcomes": by,
-                "avg_seconds": round(sum(r["seconds"] or 0 for r in rows) / len(rows), 1) if rows else 0,
-                "objections": dict(sorted(objections.items(), key=lambda kv: -kv[1]))}
+                seen = objections.setdefault(k, [0, 0])
+                seen[0] += 1
+                seen[1] += won
+        by_count = lambda d, n: dict(sorted(d.items(), key=lambda kv: -n(kv[1])))
+        return _summary(current) | {"before": _summary([r for r in rows if r["started"] < start.isoformat()]),
+                                    "daily": [[d, *v] for d, v in daily.items()], "outcomes": by_count(outcomes, int),
+                                    "objections": by_count(objections, lambda v: v[0])}
 
-    def purge(self, days: int, now: datetime | None = None) -> list[str]:
+    # ---- תור החיוגים
+
+    def queue_call(self, business: str, phone: str, name: str, reason: str, due: datetime, ticket: int | None = None) -> int | None:
+        """מוסיף חיוג לתור. מספר חסום או מספר שכבר ממתין לא נוסף, ואז חוזר None."""
+        if self.is_blocked(phone) or self.rows("select 1 from outbox where business=? and phone=? and status in ('waiting','calling')", (business, phone)):
+            return None
+        return self._run("insert into outbox(business,phone,name,reason,due,ticket,created) values(?,?,?,?,?,?,?)",
+                         (business, phone, name, reason, due.isoformat(timespec="minutes"), ticket, datetime.now().isoformat(timespec="seconds"))).lastrowid
+
+    def due_calls(self, now: datetime) -> list[dict]:
+        return self.rows("select * from outbox where status='waiting' and due<=? order by due", (now.isoformat(timespec="minutes"),))
+
+    def due_callbacks(self, now: datetime) -> list[dict]:
+        """לקוחות שביקשו שיחזרו אליהם והגיע הזמן, ועוד לא נכנסו לתור."""
+        return self.rows("select * from tickets where kind='callback' and status='open' and phone is not null and due is not null and due<=? "
+                         "and id not in (select ticket from outbox where ticket is not null)", (now.isoformat(timespec="minutes"),))
+
+    def outbox(self, business: str | None = None) -> list[dict]:
+        where, args = ("where business=?", (business,)) if business else ("", ())
+        return self.rows(f"select * from outbox {where} order by id desc limit 300", args)
+
+    def update_outbox(self, item: int, **fields: Any) -> None:
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self._run(f"update outbox set {cols} where id=?", (*fields.values(), item))
+
+    def purge(self, days: int, business: str | None = None, now: datetime | None = None) -> list[str]:
         """מוחק שיחות ישנות לפי מדיניות השמירה. מחזיר את קובצי ההקלטה שצריך למחוק מהדיסק."""
         before = ((now or datetime.now()) - timedelta(days=days)).isoformat(timespec="seconds")
-        old = self.rows("select id,recording from calls where started<?", (before,))
+        where, args = ("and business=?", (before, business)) if business else ("", (before,))
+        old = self.rows(f"select id,recording from calls where started<? {where}", args)
         for r in old:
             self._run("delete from turns where call_id=?", (r["id"],))
             self._run("delete from calls where id=?", (r["id"],))
