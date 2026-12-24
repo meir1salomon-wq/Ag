@@ -46,6 +46,7 @@ class State:
     pitched: int = 0
     closes: int = 0
 
+    hurry: bool = False               # התקשר ואמר שהוא ממהר. בלי שאלות בירור ובלי הקדמות
     asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
     waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who | info | visit_* | pick | delivery | address | order_ok
     tries: dict[str, int] = field(default_factory=dict)

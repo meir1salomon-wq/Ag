@@ -389,6 +389,7 @@ class Details:
     def _answer_then(self, text: str, sig: set[str]) -> Plan:
         """הלקוח שאל שאלה באמצע מסירת הפרטים. עונים, ואז ממשיכים לפרט הבא."""
         s = self.s
+        self._replied = s.turn
         nxt = "name" if not s.name and s.tries.get("name", 0) < 3 else "phone" if not s.phone else None
         s.waiting = nxt
         if nxt:
@@ -570,7 +571,7 @@ class Details:
                     a, b = (day_phrase(x.start.date(), now.date()) for x in s.slots)
                     return Plan(scripted=self.line("slot_which_day", a=a, b=b))
         elif s.slots:
-            if _FIRST.search(text):
+            if _FIRST.search(signals.FIRST_TIME.sub(" ", text)):        # "זה השיעור הראשון שלי" לא בחר כלום
                 chosen = s.slots[0]
             elif len(s.slots) > 1 and _SECOND.search(text):
                 chosen = s.slots[1]

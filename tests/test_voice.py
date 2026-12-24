@@ -4,6 +4,7 @@ import pytest
 
 from sochen.brain.plan import Plan
 from sochen.brain.playbook import LINES
+from conftest import says
 from voice_kit import VoiceCall
 
 
@@ -509,17 +510,71 @@ def test_continuous_speech_starts_stt_before_silence(studio):
 
 
 def test_failed_chunk_does_not_leave_a_cancel_command(studio):
+    """"אני לא רוצה … לבטל את המנוי, החלטתי": חסר החלק שבאמצע, אז שום דבר לא מתבטל."""
     async def customer(c):
         await c.agent_done()
         c.stt.broken = True
         await c.say("אני לא רוצה", 15)
         c.stt.broken = False
-        await c.say("לבטל את המנוי החלטתי", 2)
+        await c.say("תבטלו לי את המנוי, החלטתי סופית", 2)
         await c.agent_done()
-        assert not c.conv.state.did("cancel") and not c.customer
-        await c.say("כמה זה עולה")
+        assert c.customer[0].startswith("…") and not c.conv.state.did("cancel")
+        await c.say("תבטלו לי את המנוי, החלטתי סופית")
         await c.agent_done()
         c.session.hangup()
 
     c = studio().play(customer)
-    assert c.customer == ["כמה זה עולה"]
+    assert c.conv.state.did("cancel") and says(c.said[1], "not_heard_part")
+
+
+def test_noise_in_the_middle_of_a_story_does_not_lose_the_story(studio):
+    """משאית עברה באמצע הסיפור. בן אדם עונה על מה ששמע, ולא אומר "לא שמעתי, אפשר לחזור?"."""
+    async def customer(c):
+        await c.agent_done()
+        await c.say("כבר שנה שכואב לי הגב מהעבודה מול המחשב", 14)
+        c.stt.broken = True
+        await c.say("ניסיתי כל מיני דברים", 9)
+        await c.wait(0.1)
+        c.stt.broken = False
+        await c.say("ורציתי לדעת כמה עולה אצלכם", 7)
+        await c.agent_done()
+        c.session.hangup()
+
+    c = studio().play(customer)
+    assert len(c.customer) == 1 and "כואב לי הגב" in c.customer[0] and "כמה עולה" in c.customer[0]
+    assert "60" in c.said[-1] and "שמעתי טוב" not in c.said[-1]
+
+
+def test_a_transcriber_that_lags_only_makes_us_later(studio):
+    """מחשב איטי שמתמלל חלק בעשר שניות: שום מילה לא הולכת לאיבוד, והלקוח שומע "אהה" ולא דממה."""
+    async def customer(c):
+        await c.agent_done()
+        c.stt.took = 10
+        await c.say("כבר שנה שכואב לי הגב מהעבודה מול המחשב", 28)
+        await c.say("ורציתי לדעת כמה עולה אצלכם", 2)
+        c.end = c.now
+        await c.agent_done()
+        c.session.hangup()
+
+    c = studio().play(customer)
+    assert len(c.customer) == 1 and "כואב לי הגב" in c.customer[0] and "כמה עולה" in c.customer[0] and "60" in c.said[-1]
+    assert any(t in LINES["nod"] for t, *_ in c.mouth.said)
+
+
+def test_a_momentary_failure_is_not_the_customers_problem(studio):
+    async def customer(c):
+        await c.agent_done()
+        real, c.fails = c.stt.transcribe, 1
+
+        async def once(audio, hint=""):
+            if c.fails:
+                c.fails -= 1
+                raise RuntimeError("רגע")
+            return await real(audio, hint)
+        c.stt.transcribe = once
+        await c.say("כמה זה עולה?")
+        await c.agent_done()
+        c.session.hangup()
+
+    c = studio().play(customer)
+    assert c.customer == ["כמה זה עולה?"]

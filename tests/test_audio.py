@@ -85,6 +85,6 @@ def test_chunk_boundary_prefers_quiet_and_never_loses_samples():
     frames[24] = 0
     for frame in frames:
         ear.push(frame)
-    chunk = ear.take_chunk(30 * TICK)
-    assert len(chunk) == 25 * 512
+    chunk, spoken = ear.take_chunk(30 * TICK)
+    assert len(chunk) == 25 * 512 and spoken > 0.6
     np.testing.assert_array_equal(np.concatenate([chunk, ear.audio()]), frames.flatten())

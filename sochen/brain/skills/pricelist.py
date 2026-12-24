@@ -40,7 +40,30 @@ def priced_thing(text: str) -> tuple[str, str]:
     return (how, what) if what and not re.match(r"(?:אם|כש|כדי|אלא|אחרי|לפני|בלי|עם|בשוק|באזור|האחרון|הסופי|הכולל)(?![א-ת])", what) else ("", "")
 
 
+_IS_FREE = rx(r"חינם|(?:ללא|בלי) (?:עלות|תשלום)")
+_COSTS = rx(r"(?:עולה|יעלה|עולים) (?:לי |לנו )?(?:כסף|משהו)|(?:צריכה?|צריכים) לשלם|משלמים|בתשלום(?![א-ת])")
+# "אז זה בחינם?", "וזה עולה כסף?": בלי שום דבר אחר שעליו הוא שואל
+_JUST_THIS = rx(r"^(?:(?:אז|אוקיי|רגע|סליחה|תגיד[יו]?|ו)[ ,]*)*(?:כל )?(?:זה|הכול|זאת)?(?: בעצם| באמת| לגמרי| גם)* ?(?:ב?חינם|(?:ללא|בלי) (?:עלות|תשלום)|(?:עולה|יעלה) (?:לי |לנו )?(?:כסף|משהו)|(?:צריכה?|צריכים) לשלם(?: משהו| על זה)?|משלמים(?: על זה)?|בתשלום)(?: או מה| או לא)?\s*[?.!]*$")
+
+
 class PriceList:
+    def _is_it_free(self, text: str) -> str:
+        """"השיעור הראשון בחינם?", "זה עולה כסף?": כן או לא, ומיד המחיר עצמו."""
+        s, free, costs = self.s, _IS_FREE.search(text), _COSTS.search(text)
+        if not (free or costs) or s.offers_used:
+            return ""
+        named = self._named(text)
+        if not named and _JUST_THIS.search(text):
+            now = next((p for key in (s.service, s.focus, self.b.first_step if s.waiting or s.booked else "") for p in self.b.products if p.id == key and p.price is not None), None)
+            if not now:                                      # עוד לא דיברנו על שום דבר מסוים
+                price = self._price(text)
+                return price if not price or any(p.free for p in self.b.products) else f"{'לא' if free else 'כן'}, {price}"
+            named = [now]
+        if len(named) != 1:
+            return ""
+        s.focus = named[0].id
+        return f"{'כן' if named[0].free == bool(free) else 'לא'}, {named[0].spoken}."
+
     def _other_price(self, text: str, sig: set[str]) -> Plan | None:
         """שאלו כמה עולה משהו שאין במחירון."""
         s = self.s

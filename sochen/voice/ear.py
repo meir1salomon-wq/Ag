@@ -18,6 +18,7 @@ class Ear:
         self.vad, self.start = vad, start
         self._before: deque[np.ndarray] = deque(maxlen=round(before / TICK))
         self._frames: list[np.ndarray] = []
+        self._speech: list[bool] = []                     # באיזה מהם דיברו
         self.open = False        # באמצע אמירה, כולל הפסקות קצרות בתוכה
         self.run = 0.0           # דיבור רצוף ברגע זה
         self.voiced = 0.0        # סך הדיבור באמירה
@@ -33,9 +34,12 @@ class Ear:
             if self.run < self.start:
                 return False
             self.open, self._frames, self.voiced, self.quiet = True, list(self._before), self.run, 0.0
+            talked = round(self.run / TICK)
+            self._speech = [i >= len(self._frames) - talked for i in range(len(self._frames))]
             self._before.clear()
             return True
         self._frames.append(frame)
+        self._speech.append(speech)
         if speech:
             self.voiced += TICK
         if self.run < 2 * TICK:              # הבהוב של חלון אחד הוא לא דיבור, ולא מאפס את השקט
@@ -51,6 +55,11 @@ class Ear:
         """כמה ארוכות ההפסקות הרגילות של הלקוח הזה בתוך משפט. 0 כשעוד לא יודעים."""
         return sorted(self.breaks)[len(self.breaks) * 3 // 4] if len(self.breaks) >= 3 else 0.0
 
+    @property
+    def spoken(self) -> float:
+        """כמה דיבור יש במה שעוד לא נשלח לתמלול."""
+        return sum(self._speech) * TICK
+
     def audio(self) -> np.ndarray:
         return np.concatenate(self._frames) if self._frames else np.zeros(0, np.float32)
 
@@ -58,21 +67,31 @@ class Ear:
         frames = self._frames[-round(seconds / TICK):]
         return np.concatenate(frames) if frames else np.zeros(0, np.float32)
 
-    def take_chunk(self, seconds: float) -> np.ndarray | None:
-        """חותכים פעם אחת, בלי לכלול שוב את הדגימות בתמלול הבא. תמיד נשאר סוף לתור."""
+    def take_chunk(self, seconds: float) -> tuple[np.ndarray, float] | None:
+        """חותך את ההתחלה של אמירה ארוכה, כדי לתמלל אותה בזמן שהלקוח ממשיך. מחזיר גם כמה דיבור יש בה."""
         count = max(1, round(seconds / TICK))
         if len(self._frames) < count + round(0.5 / TICK):
             return None
-        # מעדיפים גבול חלש בחצי השנייה האחרונה כדי לצמצם חיתוך באמצע הברה.
-        start = max(0, count - round(0.5 / TICK))
-        power = [np.dot(frame, frame) for frame in self._frames[start:count]]
-        count -= int(np.argmin(power[::-1]))
-        part = np.concatenate(self._frames[:count])
-        del self._frames[:count]
-        return part
+        count = self._seam(count)
+        part, spoken = np.concatenate(self._frames[:count]), sum(self._speech[:count]) * TICK
+        del self._frames[:count], self._speech[:count]
+        return part, spoken
+
+    def _seam(self, end: int) -> int:
+        """איפה לחתוך בלי לשבור מילה: באמצע הנשימה הארוכה ביותר בשניות האחרונות, ואם לא הייתה כזאת, ברגע החלש ביותר."""
+        best = at = run = 0
+        for i in range(max(1, end - round(5 / TICK)), end):
+            run = 0 if self._speech[i] else run + 1
+            if run and run >= best:
+                best, at = run, i + 1 - run // 2
+        if best >= 2:
+            return at
+        start = max(0, end - round(1 / TICK))
+        power = [np.dot(frame, frame) for frame in self._frames[start:end]]
+        return end - int(np.argmin(power[::-1]))
 
     def close(self) -> None:
         self._before.clear()
         self._before.extend(self._frames[-self._before.maxlen:])
-        self.open, self._frames = False, []
+        self.open, self._frames, self._speech = False, [], []
         self.run = self.voiced = self.quiet = 0.0

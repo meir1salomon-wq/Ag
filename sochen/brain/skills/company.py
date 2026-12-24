@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import re
+
 from ...hebrew.parse import find_when, number_words
 from ...hebrew.patterns import rx
-from ..calendar import phrase
+from ..calendar import phrase, when_phrase
 from ..plan import Plan
 
 _NUM = {"שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2, "זוג": 2, "שנינו": 2, "שתינו": 2, "שלושה": 3, "שלוש": 3, "שלושת": 3, "שלושתנו": 3,
@@ -33,6 +35,7 @@ _WITH_THEM = rx(r"(?<![א-ת])(?:אבוא|לבוא|נבוא|להגיע|אצטר�
 _START = rx(r"(?<![א-ת])(?:להתחיל|לנסות|לקבוע|להירשם|לבוא|להגיע|להצטרף|נבוא|נגיע|להזמין)(?![א-ת])")
 _ALONE = rx(r"(?<![א-ת])(?:לבד|רק אני|רק לי|אחד|אחת|אדם אחד)(?![א-ת])")
 _PLACES = {2: "שני", 3: "שלושה", 4: "ארבעה", 5: "חמישה", 6: "שישה", 7: "שבעה", 8: "שמונה", 9: "תשעה", 10: "עשרה"}
+_FINE = re.compile(r"^(?:מעולה|יופי|מצוין)[,.] ")
 _ONE_FOR_ALL = ("שולחן", "חדר", "צימר", "מגרש", "סיור", "סדנה", "אולם")      # "שולחן לארבעה", ולא "ארבעה מקומות לשולחן"
 
 
@@ -110,9 +113,11 @@ class Company:
         s.mode = "sales"
         plan = self._close(text, sig | {"buy"})
         if not when and "question" in sig:
-            plan.lead = self.line("together", seats=seats(n))
+            plan.lead = self.line("table_for", seats=self._what()) if self._one_for_all() else self.line("together", seats=seats(n))
         elif not s.booked and s.waiting != "people":
-            plan.lead = self.line("seats_ok", seats=seats(n))
+            plan.lead = self.line("table_for", seats=self._what()) if self._one_for_all() else self.line("seats_ok", seats=seats(n))
+        if plan.lead:
+            plan.scripted = _FINE.sub("", plan.scripted)
         return plan
 
     def _one_for_all(self) -> bool:
@@ -148,9 +153,16 @@ class Company:
 
     def _collect_people(self, text: str, sig: set[str]) -> Plan | None:
         """"לכמה אנשים?" """
-        s = self.s
+        s, when = self.s, self.calendar().likely(find_when(text, self.now()))
+        timed = when and when.hour is not None and not how_many(text)      # "מחר בשמונה" הוא שעה, ולא שמונה אנשים
+        if timed and s.tries.get("people", 0) < 3:
+            s.tries["people"] = s.tries.get("people", 0) + 1
+            self._prefer(when)
+            return Plan(scripted=f"{self.line('slot_heard', when=when_phrase(when, self.now()))} {self.line('and_people')}")
         n = how_many(text) or next((int(x) for x in number_words(text) if 1 <= x <= 300), 0) or (1 if _ALONE.search(text) else 0)
         if not n:
+            if first := self._known_answer(text, sig) if "question" in sig else self._noted() if self._given else "":      # שאל משהו או מסר שם, ועדיין צריך לדעת כמה
+                return Plan(scripted=f"{first} {self.line('and_people')}")
             if "question" in sig or s.tries.get("people", 0) > 1:
                 s.waiting = None
                 return None

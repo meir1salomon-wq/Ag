@@ -16,6 +16,11 @@ from .details import WILL_RETURN
 from .orders import _ELSEWHERE, _TAKES, quote
 
 _WHY = rx(r"מה גרם|מה (?:ה|מ)?ביא|למה |מה הסיבה|מאיפה הגיע")
+# "הרופא המליץ לי", "אני רוצה לחזק את הרגליים", "יש לי פריצת דיסק": כבר אמר בשביל מה הוא כאן
+_TOLD_WHY = rx(r"(?:רופאה?|אורתופדי?ת?|פיזיותרפיסטי?ת?|מיילדת|פסיכולוגי?ת?)(?: של[יהו]| שלנו)? (?:המליצה?|אמרה?|שלחה?|הציעה?|ביקשה?)|כוא(?:ב|בת|בים|בות) לי|"
+               r"יש לי (?:כאבי|כאבים|בעיה|בעיות|פריצת|דלקת|מיגרנות|אירוע|מבחן|חתונה)|סובלת? מ|אחרי (?:לידה|ניתוח|פציעה|תאונה)|בעקבות|"
+               r"(?:רוצה|רוצים|צריכה?|צריכים|מנסה|חשוב לי|חולמת?) ל(?!דעת|שאול|שמוע|ברר|קבוע|הזמין|בדוק|הבין|קבל|התחיל|נסות|דבר|קנות|תאם|הירשם|הצטרף|בוא|התייעץ|ראות|"
+               r"שמור|הגיע|קחת|עשות|היות|חשוב|שלם|הכיר|תת|ומר|התקדם|החליט|מצוא|ספר)[א-ת]{3,}(?! (?:ל|ש)?(?:מנוי|שיעור|תור|מחיר))")
 _ONLY_WHEN = rx(r"^(?:(?:אוקיי?|טוב|אז|ואם|סבבה|יופי|מעולה|בסדר|נגיד|אולי|אפשר|מה עם|ומה עם|יש|נגיד) ?,? ?)*(?:היום|מחר|מחרתיים|הערב|הבוקר|ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|"
                 r"השבוע|שבוע הבא)(?:,? (?:ב|אחרי ה?|לפני ה?)?(?:בוקר|צהריים|ערב|אחר הצהריים|(?:שעה )?(?:אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר|\d{1,2}(?::\d\d)?)(?: וחצי| ורבע)?))*[\s?.!]*$")
 _CHOICES = re.compile(r"(?:,|בין) (?:[א-ת'\"]+(?: [א-ת'\"]+)?,? )*(?:[א-ת'\"]+ )?או [א-ת'\"]+(?: [א-ת'\"]+)?\?$")      # ", בשיחות עבודה או בנסיעות?"
@@ -332,7 +337,7 @@ class Sales:
         p = next((p for p in main if p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) or (main[0] if main else None)
         facts = [p.details if p else "", *self.b.policies, *(self.b.arguments.get(k, "") for k in ("price", "commitment", "competitor", "trust"))]
         new = [self.fill(x) for x in facts if x and not self._told(self.fill(x), 0.6)][:2]
-        price = f"{p.spoken}." if p and p.price and p.spoken not in self.last_reply else ""
+        price = f"{p.spoken}." if p and p.price is not None and p.spoken not in self.last_reply else ""
         rest = new or [self.fill(p.details) if p else "", self.line("explain_all")]
         return Plan(scripted=" ".join(x for x in (self.line("explain_lead"), price, *rest) if x), ask=self.line("explain_more"))
 
@@ -359,7 +364,7 @@ class Sales:
                 continue
             s.asked.append(q)
             # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
-            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service) or _WHAT_FOR.search(q) and s.service
+            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service or _TOLD_WHY.search(" . ".join(self.said))) or _WHAT_FOR.search(q) and s.service
             counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
             if (m := _CHOICES.search(q)) and said & set(tokens(m[0])):      # "מה חשוב לך, מצלמה, סוללה או מחיר?", למי שכבר אמר "אני מצלמת הרבה"
                 told_why = True
@@ -377,7 +382,7 @@ class Sales:
         if s.tries.get("once") == s.turn:                    # "אפשר לבוא רק לשיעור אחד?": מי ששואל את זה כבר בדרך
             s.stage, s.pitched = "match", s.pitched + 1
             return self._advance()
-        if s.stage == "discover" and (q := self._discovery(text)):
+        if s.stage == "discover" and not s.hurry and (q := self._discovery(text)):
             first = len(s.asked) == 1 and not s.learned      # מי שיודע למה שואלים אותו עונה ברצון
             lead = lead or ("discovery_lead" if first else "")
             return f"{self.line(lead)} {self.fill(q)}" if lead else self.fill(q)
@@ -423,7 +428,7 @@ class Sales:
     def _recommendation(self, product: Product) -> str:
         """דבר אחד, במילים של העסק: מה חשוב ללקוח הזה, ומה ממליצים."""
         self.s.recommended = product.id
-        price = f"{_num(product.price)} ₪ {product.per}".strip() if product.price else "ללא עלות" if product.price == 0 else "לפי הצעת מחיר"
+        price = f"{_num(product.price)} ₪ {product.per}".strip() if product.price else "בלי תשלום" if product.free else "לפי הצעת מחיר"
         need = [x for x in self._needs(" . ".join(self.said)) if x not in self.s.used_needs][:1]
         self.s.used_needs += need
         told = need or self._told(product.details)            # שאל קודם "מה זה כולל?", ושמע. ומי ששמע איך זה עוזר לו לא צריך באותה נשימה גם את הפרטים
@@ -588,6 +593,9 @@ class Sales:
         if kind == "time" and find_when(text, self.now()):
             s.waiting = "callback"
             return self._collect_callback(text, sig)
+        if kind == "time" and self.direction != "outbound" and not nth:      # הוא התקשר אלינו. אין על מה להתנצל
+            s.waiting = "callback"
+            return Plan(scripted=self.line("must_run"), beat=0.3)
         if kind == "send_info":
             if not s.did("send_info"):
                 self.act("send_info", topic=s.topic)

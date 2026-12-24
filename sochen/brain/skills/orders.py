@@ -786,6 +786,8 @@ class Orders:
     def _submit(self) -> Plan:
         """הלקוח אישר. עכשיו זה אצל העסק, ואין חיוב עד שישלם בקישור."""
         s = self.s
+        if unsure := self._guess():
+            return unsure
         what, total = self._what_order(), self._total()
         self.act("payment_link", items=dict(s.basket), total=total, topic=what, delivery=s.delivery, fee=self._fee())
         self.store.open_ticket(self.b.id, "order", self._order_title(), self._order_text(), self.call_id, self.now(), s.name, s.phone)

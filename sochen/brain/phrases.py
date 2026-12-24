@@ -67,7 +67,7 @@ def predictable(b: Business) -> list[Phrase]:
     """מה להקריא מראש. משפט שיש בו ערך שעוד לא ידוע, כמו מועד או שם, לא נכלל."""
     cheap = b.cheapest
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
-             "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
+             "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.at if cheap else "האפשרות הבסיסית")}
     seen: dict[tuple[str, str | None], Phrase] = {}
     for t, takes in _templates(b):
         for who in (None, FEM, MASC):

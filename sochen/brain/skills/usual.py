@@ -10,10 +10,12 @@ import re
 from dataclasses import dataclass
 
 from ...hebrew.numbers import spell_digits
+from ...hebrew.parse import find_when
 from ...hebrew.patterns import rx
 from ...hebrew.places import place_in
 from ..calendar import hours_answer
 from ..knowledge import suited, tokens
+from ..plan import Plan
 from ..playbook import TOPICS
 from .orders import _ARRIVAL, _SHIPPING_COST
 
@@ -35,6 +37,11 @@ _HAS_A_PRICE = {"parking", "delivery", "home_visit", "events"}
 _SHIPS = rx(r"(?:יש|עושים|עושה|מציעים|אפשר|ניתן|מה עם|אתם)(?: [א-ת]+){0,2} משלוח(?:ים)?|(?:שולחים|תשלחו|מביאים|תביאו|מגיע|מגיעים|יגיע|לשלוח)(?: [א-ת]+){0,2} (?:עד |ל)?(?:ה)?(?:בית|הביתה|אליי|אלינו|דלת)|"
             r"(?:שולחים|מגיעים|משלוחים|משלוח) (?:גם )?(?:ל|עד )[א-ת]+")
 _COLLECT = rx(r"(?:לאסוף|איסוף|לבוא לקחת|לקחת (?:בעצמי|לבד|מ[א-ת]+)|לקנות (?:אצלכם|במקום|בחנות)|לבוא (?:לחנות|אליכם|לקנות))")
+# חנות שמזמינים ממנה בטלפון, והוא רוצה לבוא בעצמו
+_COME_IN = rx(r"(?:אפשר|רוצה|רוצים|רצינו|רציתי|בא לי|בא לנו|אשמח|נשמח|צריכה?|חשבתי|מעדיפה?) (?:אולי |פשוט |גם |קודם )*(?:לבוא|להגיע|להיכנס|לקפוץ|לבקר)(?! (?:להסכמה|לתוצאה|למסקנה))|"
+              r"(?:אגיע|אבוא|אקפוץ|נגיע|נבוא|נקפוץ)(?: אליכם| לחנות| אולי| כבר)* (?:היום|מחר|מחרתיים|השבוע|הערב|בבוקר|בערב|ביום)|"
+              r"לראות (?:את )?(?:ה?מכשיר|ה?מוצר|ה?מזרן|ה?סחורה|אותו|אותה|אותם|זה)(?: [א-ת]+)? ?(?:לפני|קודם|במקום|בחנות|פיזית)")
+_SHOP = rx(r"אולם תצוגה|חנות(?! שמור)|לבוא (?:לראות|לנסות)")
 _TODAY = rx(r"(?:לקבל|מקבלים|אקבל|יגיע|מגיע|תגיע|להגיע|שיגיע)(?: [א-ת]+){0,3} (?P<when>היום|מחר|עד מחר|עד הערב|הערב)|(?P<fast>משלוח (?:מהיר|אקספרס|דחוף)|אקספרס)")
 _LENGTHS = {15: "רבע שעה", 20: "עשרים דקות", 30: "חצי שעה", 40: "ארבעים דקות", 45: "שלושת רבעי שעה", 50: "חמישים דקות", 60: "שעה", 75: "שעה ורבע", 90: "שעה וחצי", 120: "שעתיים",
             150: "שעתיים וחצי", 180: "שלוש שעות", 240: "ארבע שעות", 300: "חמש שעות", 360: "שש שעות", 480: "יום שלם"}
@@ -67,6 +74,8 @@ class Usual:
                 return ""
         if topic.key == "hours" and (told := hours_answer(b.calendar, text, self.now())):
             return self._once(told, text)
+        if topic.key == "cancel_rules" and self.s.booked and (hours := b.calendar.get("cancel_hours")):      # על המועד שקבענו עכשיו, ולא על מנוי
+            return self.line("visit_terms", hours=f"{float(hours):g}")
         own = getattr(self, f"_usual_{topic.key}", None)
         if said := self._wrote(topic, what, text) or topic.key == "cancel_rules" and own(text, what) or self._somewhere(topic, what):
             return self._once(self.fill(said), text)
@@ -127,6 +136,23 @@ class Usual:
 
     # ---- משלוח ואיסוף, אצל מי שמזמינים אצלו בטלפון
 
+    def _coming(self, text: str, sig: set[str]) -> Plan | None:
+        """"בא לי לקפוץ אליכם מחר", לחנות: אומרים לאן, ולא מוכרים לו בטלפון."""
+        s = self.s
+        if self.b.goal != "order" or s.basket or s.waiting or s.did("payment_link") or not _COME_IN.search(text) or _COLLECT.search(text) \
+                or sig & {"return_item", "problem", "existing", "billing", "cancel", "want_human"} or any(k.startswith("obj:") for k in sig):
+            return None
+        if told := next((a for q, a in self.b.faq if a and _SHOP.search(q)), ""):      # "אין אולם תצוגה. בשביל זה יש מאה לילות בבית"
+            s.mode = s.mode or "sales"
+            s.stage = "discover" if s.stage in ("open", "answer") else s.stage
+            return self._answered(self._once(self.fill(told), text), text)
+        place = self.fill(self.know.answer("איפה אתם נמצאים?", rules=False))
+        if hours := hours_answer(self.b.calendar, "מתי אתם פתוחים?", self.now()):
+            return Plan(scripted=f"{self.line('come_by')} {place} {hours}".replace("  ", " "), open=True)
+        if place and not (re.search("מתי", text) or find_when(text, self.now())):
+            return Plan(scripted=f"{self.line('come_by')} {place}", open=True)
+        return Plan(scripted=self._unknown(text, self.line("topic_unknown", about="שעות הפתיחה" if place else "הגעה לחנות"), place), open=True)
+
     def _about_shipping(self, text: str) -> str:
         b, s = self.b, self.s
         if _SHIPPING_COST.search(text):
@@ -179,6 +205,13 @@ class Usual:
 
     def _usual_language(self, text: str, what: str) -> str:
         return self._unknown(text, self.line("only_hebrew", what=what))
+
+    def _usual_location(self, text: str, what: str) -> str:
+        """"איפה החנות?", אצל מי שכתב שאין לו חנות."""
+        return self.fill(next((a for q, a in self.b.faq if a and _SHOP.search(q)), "")) if _SHOP.search(text) else ""
+
+    def _usual_remind(self, text: str, what: str) -> str:
+        return self.line("we_remind") if self.b.calendar.get("reminder") else ""
 
     def _usual_owner(self, text: str, what: str) -> str:
         return self._unknown(text, self.line("who_owns"))

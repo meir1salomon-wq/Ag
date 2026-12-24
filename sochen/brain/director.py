@@ -30,6 +30,7 @@ from .playbook import LINES, STAGES
 from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, Details
+from .skills.heart import Heart
 from .skills.hello import Hello
 from .skills.line import Line, about_line
 from .skills.notes import Notes
@@ -48,7 +49,8 @@ from .state import State
 
 _AND_ALSO = rx(r"^ו(?:גם )?(?!(?:איפה|מה|כמה|איך|מתי|למה|אם|זה|לי|לנו|אחרי|לפני|עד|בלי|עם|רק|אז|גם|עכשיו)(?![א-ת]))[א-ת]{2,}(?: [א-ת]+)?[\s?.!]*$")      # "וכתר?", אחרי "כמה עולה סתימה?"
 _LONG = 5                        # משפט קצר יותר ("עוד משהו?") אפשר לומר שוב בלי שזה יישמע כמו תקליט
-_JUST_ONCE = rx(r"(?:אפשר|יש|ניתן|לבוא|להגיע|לנסות|לקחת)(?: [א-ת]+){0,2} (?:רק )?(?:ל|ב)?(?:שיעור|אימון|מפגש|טיפול|פעם|יום) (?:אחד|אחת|בודד|בודדת|ניסיון)(?! ב)|חד.?פעמי(?:ת)?[\s?.!]*$|"
+_AND_ONE = rx(r"^(?:אוקיי|אז|רגע|טוב)?[ ,]*ו?(?:כמה (?:עולה |זה )?|מה עם )?(?:רק )?(?:שיעור|אימון|מפגש|טיפול|פעם) (?:אחד|אחת|בודד|בודדת)\s*[?.]*$")      # "ושיעור אחד?", אחרי שהוא שמע כמה עולה מנוי
+_JUST_ONCE = rx(r"^(?:אוקיי|אז|רגע|טוב)?[ ,]*ו?(?:כמה (?:עולה |זה )?|מה עם )?(?:רק )?(?:שיעור|אימון|מפגש|טיפול|פעם) (?:אחד|אחת|בודד|בודדת)\s*[?.]*$|(?:אפשר|יש|ניתן|לבוא|להגיע|לנסות|לקחת)(?: [א-ת]+){0,2} (?:רק )?(?:ל|ב)?(?:שיעור|אימון|מפגש|טיפול|פעם|יום) (?:אחד|אחת|בודד|בודדת|ניסיון)(?! ב)|חד.?פעמי(?:ת)?[\s?.!]*$|"
                 r"בלי (?:מנוי|להתחייב)[\s?.!]*$|רק לנסות")
 _IN_NAME_OF = rx(r"(?:על שם|השם(?: הוא| שלי)?|קוראים לי|שמי) [א-ת'\"]{2,}(?:[ -][א-ת'\"]{2,})?")      # "תרשום לי אייפון 15, על שם נטע ברק, 052..."
 _TIME_WORDS = rx(r"(?<![א-ת])(?:היום|מחרתיים|מחר|הערב|הלילה|השבוע|בשבוע הבא|יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|בבוקר|בצהריים|בערב|אחר הצהריים|(?:בשעה )?ב?(?:אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר)(?: וחצי| ורבע)?|\d{1,2}(?::\d\d)?|אפשר|יש)(?![א-ת])")
@@ -81,6 +83,13 @@ _NEGATED = rx(r"(?<![א-ת])(?:ו|ש)?(?:אין|לא|בלי|ללא)(?![א-ת])")
 _PADDING = set("בטוח בחודש שח זה זאת זו אז רק גם יש לי לנו לכם לך את של כולה כולו בדיוק ממש בעצם שלמה שלם המחיר תמיד באמת לגמרי אומרת מסכמים הבנתי כולל כוללת כלול כלולה מקבל מקבלת מקבלים אני אנחנו אתם עולה שקל שקלים".split())
 _MONEY = rx(r"(?<![א-ת])(?:ל?שקל(?:ים)?|לחודש|עולה|המחיר)(?![א-ת])|₪|ש\"ח")
 _FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+# "מחר בשמונה, יש אצלכם חניה?", "אני רוצה לקבוע ורציתי לשאול כמה זה עולה"
+_HALVES = re.compile(r"(?<=[.,?!])\s+|\s+(?=ו(?:כמה|איפה|מתי|איך|יש|אפשר|מה|האם|תוך כמה|רציתי לשאול|לשאול)(?![א-ת]))")
+_GOT_IT = re.compile(r"^(?:מעולה|יופי|מצוין|סגור|בכיף|בשמחה|איזה כיף|איזה יופי)[,.] ")
+_SUITS_YOU = rx(r"(?<![א-ת])(?:זה |זה גם |זה יהיה |יהיה |אולי )*(?:נוח|מתאים|מסתדר|יסתדר|יתאים|טוב|בסדר|אפשרי|מקובל|סבבה)(?: יותר| לך| לכם| לנו| בשביל (?:כולם|כולנו))*\s*\?*\s*$")      # "מחר בערב, זה יהיה נוח?": מוודא את מה שאמר עכשיו
+_ANY_ROOM = rx(r"פנויה?|פנויים|יש (?:לכם |אצלכם |עוד )?(?:מקום|משהו|שולחן|תור)|אולי|בסדר|אחר(?:ת)?\s*\??$")      # "יש משהו בערב?" שואלת על המועד עצמו
 
 
 def _sentences(text: str) -> list[str]:
@@ -136,7 +145,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -162,6 +171,8 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         self.openers: list[str] = []                        # במה נפתחו התשובות האחרונות, כדי שהבאה תיפתח אחרת
         self._shown: set[str] = set()                       # דוגמאות סגנון שהמודל כבר ראה בשיחה הזאת
         self._worn = False                                  # כבר נאמר "מתאים"
+        self.partial = False                                # חלק מדברי הלקוח לא נשמע
+        self._replied = 0                                   # באיזה תור ענינו לאחרונה על שאלה
         self._used: dict[str, int] = {}
         self._last: dict[str, str] = {}                     # הניסוח האחרון שנבחר, כדי שלא יחזור מיד
         self._given: set[str] = set()                       # פרטים שהלקוח מסר בתור הזה
@@ -201,7 +212,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
     def fill(self, text: str, **kw: Any) -> str:
         cheap = self.b.cheapest
         base = {"business": self.b.name, "agent": self.b.agent.name, "name": self.s.name or "",
-                "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
+                "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.at if cheap else "האפשרות הבסיסית")}
         return " ".join(fill(text, self.b.agent.gender, self.s.address, **{**base, **kw}).split())
 
     def act(self, kind: str, **data: Any) -> None:
@@ -285,7 +296,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         s.spoken += [x for x in _sentences(text) if len(x.split()) >= _LONG]
         s.asked += [q for q in self.b.discovery if q not in s.asked and self.fill(q) in text]      # נשמעה, גם אם רק כי המודל לא שאל בעצמו
         told = set(number_words(text))
-        s.priced += [p.id for p in self.b.products if p.price and p.price in told and p.id not in s.priced]
+        s.priced += [p.id for p in self.b.products if p.id not in s.priced and (p.price in told if p.price else p.free and (p.spoken in text or p.at in text))]
 
     def _told(self, text: str, share: float = 0.8) -> bool:
         """האם את רוב זה כבר אמרנו בשיחה."""
@@ -309,6 +320,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
     def plan(self, text: str) -> Plan:
         s = self.s
         s.turn += 1
+        self.partial = "…" in text
         self.said.append(text)
         self.focus(self.last_reply)
         self.focus(text)
@@ -395,6 +407,30 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         self._react(plan, sig)
         return plan
 
+    def _and_also(self, plan: Plan, parts: list[str], booked: Slot | None) -> None:
+        """"מחר בשמונה, יש אצלכם חניה?": הוא גם התקדם וגם שאל. שאלה שנשארת בלי תשובה נשמעת כמו מי שלא מקשיב."""
+        if self._replied == self.s.turn or plan.note or plan.end or plan.transfer or not plan.scripted:
+            return
+        text = " ".join(parts)
+        for part in (x.strip(" ,.") for x in parts):
+            sig = self._detect(part)
+            if len(part.split()) < 2 or not signals.is_question(part) or signals.is_echo_question(part) or sig & {"buy", "when", "vacancy", "leave_details", "what_now"} \
+                    or _ANY_ROOM.search(part) or _SUITS_YOU.search(part) or find_when(part, self.now()):
+                continue
+            if "price_question" in sig and "₪" in f"{plan.lead} {plan.scripted}":
+                return
+            about = text if "price_question" in sig and not find_when(text, self.now()) and self._named(text) else part      # "רוצה שיעור ניסיון, כמה זה עולה?"
+            answer = self._known_answer(about, sig | {"question"})
+            if not answer and len(tokens(part)) >= 2:
+                answer = self._unknown(part, self.line("fallback_unknown"))
+            new = set(tokens(answer))
+            if len(new & set(tokens(f"{plan.lead} {plan.scripted}"))) * 2 >= len(new):      # כבר נאמר, במילים אחרות
+                return
+            said = _sentences(plan.scripted)                 # "רשמתי לך מחר בשמונה", "נעים מאוד, דנה": קודם מה שהוא מסר, ואז התשובה
+            after = len(said) - 1 if booked else 1 if self._given and len(said) > 1 else 0
+            plan.scripted = " ".join([*said[:after], answer, *said[after:]]) if after else f"{answer} {_GOT_IT.sub('', plan.scripted)}"
+            return
+
     def _not_again(self, plan: Plan, text: str, sig: set[str]) -> Plan:
         """אין דבר רובוטי יותר מאותו משפט שוב ושוב. מי ששואל על זה ישר מקבל אותה תשובה עוד פעם אחת, ומי ששמע אותה פעמיים לא קיבל תשובה, ולכן שואלים מה חסר לו."""
         s, twice = self.s, 2 if sig & {"question", "repair"} else 1
@@ -419,17 +455,20 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         return Plan(scripted=self._unknown(text, self.line("fallback_unknown")), open=True)
 
     def _decide_move(self, text: str, sig: set[str]) -> Plan:
-        plan = self._hello(text, sig) or self._must(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._other_price(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
+        plan = self._hello(text, sig) or self._must(text, sig) or self._hurry(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._other_price(text, sig) or self._coming(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
-        plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig)
-        if not plan and self.s.waiting:
-            plan = self._collect(text, sig)
+        plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig) or self._nervous(text, sig)
+        booked = self.s.booked
+        if not plan and (waited := self.s.waiting) and (plan := self._collect(text, sig)) and waited in ("slot", "people", "name", "phone", "phone_ok", "callback"):
+            self._and_also(plan, _HALVES.split(text), self.s.booked if self.s.booked is not booked else None)
         plan = plan or self._client_call(text, sig) or self._parting(text, sig) or self._feelings(text, sig) or self._volunteered(text, sig) or self._outbound(text, sig)
         if not plan:
             self._route(sig, text)
             handler = {"sales": self._sales, "retention": self._retention, "support": self._support}.get(self.s.mode, self._chat)
             plan = handler(text, sig)
+            if "buy" in sig and len(parts := _HALVES.split(text)) > 1:
+                self._and_also(plan, parts, self.s.booked if self.s.booked is not booked else None)
         return plan
 
     def _not_ours_to_say(self, text: str, sig: set[str]) -> Plan | None:
@@ -557,7 +596,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         if s.waiting == "name" and first not in KNOWN and find_when(text, self.now(), bare=True):
             return                                           # "בשש", אחרי שכבר נקבע: זו שעה, ולא שם
         named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if ph else text
-        alone = first in KNOWN and (s.waiting == "slot" and len(text.split()) <= 3 or s.mode == "sales" and s.did("send_info") and len(text.split()) == 2)
+        alone = first in KNOWN and (s.waiting in ("slot", "people") and len(text.split()) <= 3 or s.mode == "sales" and s.did("send_info") and len(text.split()) == 2)
         if s.waiting == "slot" and not s.name and not alone:     # "הבוקר מתאים לי. רועי שגב."
             parts = [p.strip() for p in re.split(r"[.,!?]", text) if p.strip()]
             full = next((p for p in parts if len(p.split()) == 2 and p.split()[0] in KNOWN and not find_when(p, self.now(), bare=True)), "") if len(parts) > 1 else ""
@@ -689,22 +728,6 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
                 return self._goodbye()
         return None
 
-    def _feelings(self, text: str, sig: set[str]) -> Plan | None:
-        if "listen" in sig and not {x for x in sig if x not in ("listen", "question", "no", "existing", "greeting_only") and not x.startswith(("mood:", "life:"))} and self.s.tries.get("listen", 0) < 2:
-            self.s.tries["listen"] = self.s.tries.get("listen", 0) + 1
-            return Plan(scripted=self.line("listening"), open=True)
-        """לקוח שמגיע כועס בלי לומר על מה. קודם מכירים בזה, ורק אז שואלים."""
-        s = self.s
-        if "mood:angry" not in sig or s.tries.get("calm") or sig & {"cancel", "billing"} or s.problem or self._find_problem(text):
-            return None
-        if s.offers_used and not s.leaving or s.client and s.did("ticket"):      # כבר סיפר מה קרה. "מה קרה, מההתחלה?" רק ירתיח אותו
-            return None
-        s.tries["calm"] = 1
-        if not s.mode or s.mode == "service":
-            s.mode = "support" if self.b.problems and "support" in self.b.modes else "service"
-            s.stage = _START.get(s.mode, "answer")
-        return Plan(scripted=self.line("calm_wait" if self._moment(sig) == "wait" else "calm"))
-
     def _volunteered(self, text: str, sig: set[str]) -> Plan | None:
         """הלקוח מסר שם וטלפון בלי שביקשו. זה רצון להתקדם, ולא דבר שמתעלמים ממנו."""
         s = self.s
@@ -762,8 +785,14 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
     # ------------------------------------------------------------ נציג אנושי, גילוי, פרידה
 
+    def _guess(self) -> Plan | None:
+        """חסרות מילים באמצע, ומה שביקשו אי אפשר להחזיר. "אני לא רוצה … לבטל" הוא לא ביטול."""
+        return Plan(scripted=self.line("not_heard_part"), again=True) if self.partial else None
+
     def _opt_out(self) -> Plan:
         s = self.s
+        if unsure := self._guess():
+            return unsure
         if s.phone:
             self.store.block(s.phone, "בקשת הלקוח", self.now())
         self.act("do_not_call", phone=s.phone)
@@ -963,13 +992,22 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
     def _known_answer(self, text: str, sig: set[str]) -> str:
         """שאלה שהעסק כתב לה תשובה: נאמרת כמו שהיא, מיד ובלי המודל. רק כשההתאמה ברורה והשאלה פשוטה."""
+        if answer := self._look_up(text, sig):
+            self._replied = self.s.turn
+        return answer
+
+    def _look_up(self, text: str, sig: set[str]) -> str:
         if "question" not in sig or sig & {"mood:angry", "mood:sad"}:
             return ""
         if len(text.split()) > 12:                           # שאלה ארוכה ומורכבת עונים בניסוח חופשי, חוץ ממתי מגיעים: את זה המודל נוטה להמציא
             asked = [x for x in re.split(r"(?<=[,.?!])\s+", text) if len(x.split()) <= 12 and signals.is_question(x)]
             return self._arrival(text) or (self._known_answer(asked[0], signals.detect(asked[0]) | {"question"}) if len(asked) == 1 and len(asked[0].split()) >= 3 else "")
-        if confirmed := self._confirm(text):
+        if confirmed := self._confirm(text) or self._is_it_free(text):
             return confirmed
+        if "discount" in sig and self.s.waiting in ("slot", "people", "name", "phone", "phone_ok") and not self.know.search(text, must="הנח"):
+            self.s.objections["discount"] = self.s.objections.get("discount", 0) + 1      # באמצע קביעת תור לא מתחילים לשכנע מחדש
+            self.store.add_gap(self.b.id, text, self.call_id, self.now())
+            return self.line("no_discount")
         if "best_value" in sig and (best := self._best_value()):
             return best
         if signals.IF_I_LEAVE.search(text) and "visit_terms" not in sig and (rule := self.b.arguments.get("commitment") or self.b.cancel_policy):
@@ -1009,9 +1047,9 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
         if _DO_YOU.search(text) and (does := self._meant(text)):      # "אני רוצה לקנות רכב יד שנייה, אתם בודקים?"
             self.s.focus = does.id
             return f"כן, {does.spoken}. {does.details}".strip()
-        if _JUST_ONCE.search(text) and (one := next((p for p in self.b.products if p.price and not p.addon and (p.id == self.b.first_step or p.units == 1) and not p.monthly), None)):
+        if _JUST_ONCE.search(text) and (one := next((p for p in self.b.products if p.price is not None and not p.addon and (p.id == self.b.first_step or p.units == 1) and not p.monthly), None)):
             self.s.focus, self.s.tries["once"] = one.id, self.s.turn      # "אפשר לבוא רק לשיעור אחד?"
-            return self._once(f"כן, {one.spoken}. {one.details}".strip(), text)
+            return self._once(f"{'' if _AND_ONE.search(text) else 'כן, '}{one.spoken}. {one.details}".strip(), text)
         if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)):
             self.s.focus = offered[0].id                     # "יש אפשרות לקנות כרטיסייה?"
             return f"כן, {offered[0].spoken}."
@@ -1074,7 +1112,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
     def _which_plan(self, text: str) -> str:
         """"על איזו תוכנית מדברים?": המוצר שעל הפרק, המחיר שלו ומה יש בו."""
         s = self.s
-        p = next((p for p in self.b.products if p.price and p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) if _WHICH_PLAN.search(text) else None
+        p = next((p for p in self.b.products if p.price is not None and p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) if _WHICH_PLAN.search(text) else None
         s.focus = p.id if p else s.focus
         return f"{p.spoken}. {p.details}".strip() if p else ""
 
@@ -1171,7 +1209,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
     def _unknown(self, text: str, said: str, near: str = "") -> str:
         """אין תשובה, ואומרים את זה. השאלה נרשמת לבעל העסק, והלקוח יקבל אליה תשובה. ``near``: הדבר הקרוב שכן ידוע."""
-        self.s.owed, self.s.tries["unknown"] = text, self.s.turn
+        self.s.owed, self.s.tries["unknown"], self._replied = text, self.s.turn, self.s.turn
         self.store.add_gap(self.b.id, text, self.call_id, self.now())
         return f"{said} {self.line('known_near')} {near}" if near else said
 
@@ -1215,15 +1253,15 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
     def _price(self, text: str, recap: bool = False) -> str:
         """משפט מחיר מדויק: המוצרים שהלקוח שאל עליהם, ואם לא ציין אז הזול ביותר ועוד אחד. ``recap``: לחזור על מה שכבר נאמר."""
-        priced = [p for p in self.b.products if p.price]
+        priced = [p for p in self.b.products if p.price is not None]
         told = [p for p in priced if p.id in self.s.priced]
         if _EACH.search(text) and (each := [p for p in priced if p.unit_price() and p.unit and stem(p.unit) in tokens(text)]):      # "וכמה זה יוצא לשיעור?"
             p = next((p for p in each if p.id == self.s.focus), None) or next((p for p in each if p in told), each[0])
             return f"{p.spoken}. {self.line('each_unit', price=_num(p.unit_price()), unit=p.unit)}"
         us = self.s.people if how_many(text) and not self._one_for_all() and self.calendar().capacity > 1 else 1
         if us > 1 and (p := next((p for p in priced if p.id == (self.s.focus or self.b.first_step)), None)):      # "וכמה זה לשתינו?"
-            return f"{p.spoken}. {self.line('price_each', total=_num(p.price * us))}"
-        if _YEARLY.search(text) and (p := next((p for p in priced if p.id == (self.s.focus or (self.s.priced or [""])[0])), None) or next((p for p in priced if not p.addon), None)) and "חודש" in p.per:
+            return f"{p.spoken}. {self.line('price_each', total=_num(p.price * us))}" if p.price else f"{p.spoken}."
+        if _YEARLY.search(text) and (p := next((p for p in priced if p.id == (self.s.focus or (self.s.priced or [""])[0])), None) or next((p for p in priced if p.price and not p.addon), None)) and "חודש" in p.per:
             return self.line("price_year", price=p.spoken, total=_num(p.price * 12))
         if _EVERY_PRICE.search(text) and len(main := sorted((p for p in priced if not p.addon), key=lambda p: p.price)) > 2:      # "המחיר לכל מה שאתם מציעים"
             rest = " ו".join(p.name for p in main[3:5])
@@ -1235,7 +1273,7 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
             if self.b.goal == "order" and (exact := [m.one for m in mentions(priced, text) if m.one and m.sure]):      # "כמה עולה אייפון 15?", כשיש גם "אייפון 15 פרו"
                 return self._price_again(exact[:1]) if len(exact) == 1 and exact[0] in told else ", ו".join(p.spoken for p in exact[:3]) + "."
             called = priced_thing(text)[1]                   # "כמה עולה המגבר?": כך קוראים לזה הלקוחות, והעסק כתב את זה ליד המוצר
-            hits = [one] if called and (one := self._meant(called)) and one.price else \
+            hits = [one] if called and (one := self._meant(called)) and one.price is not None else \
                 sorted(self._named(text) or about or [p for p in priced if not p.addon] or priced, key=lambda p: p.price)[:2]
             if hits and all(p in told for p in hits):
                 return self._price_again(hits)
@@ -1246,7 +1284,9 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
         ``sure``: רק מוצר אחד ברור, במשפט שלא מדבר על שום דבר אחר.
         """
-        priced = [p for p in self.b.products if p.price]
+        priced = [p for p in self.b.products if p.price is not None]
+        if signals.FIRST_TIME.search(text) and (first := next((p for p in priced if p.id == self.b.first_step), None)):      # "כמה עולה השיעור הראשון?"
+            return [first]
         words = {p.id: set(tokens(f"{p.name} {p.per} {p.say}")) for p in priced}
         asked = set(tokens(COST.sub("", text)))
         score = {i: sum(1 / sum(t in o for o in words.values()) for t in asked & w) for i, w in words.items()}
@@ -1298,8 +1338,8 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
     def _whats_in(self, text: str) -> str:
         """"מה אני מקבל ב-420 האלה?": מה כלול במוצר שמדברים עליו, וכמה יוצאת כל יחידה. רק מה שהעסק כתב, ופעם אחת לכל מוצר."""
         s, told = self.s, set(number_words(text))
-        priced = [p for p in self.b.products if p.price]
-        p = next((p for p in priced if p.price in told), None) or next(iter(self._named(text, sure=True)), None) or self._by_name(text) \
+        priced = [p for p in self.b.products if p.price is not None]
+        p = next((p for p in priced if p.price and p.price in told), None) or next(iter(self._named(text, sure=True)), None) or self._by_name(text) \
             or next((p for p in priced if p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) \
             or next((p for p in priced if not p.addon), None)      # נאמרו שני מחירים: מתחילים מהראשון
         inside = p and (p.details or self.fill(self.b.arguments.get("price", "")))
@@ -1344,14 +1384,14 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
 
     def _compare(self, text: str) -> str:
         """"מה ההבדל ביניהם?": לשני המוצרים שדיברנו עליהם אומרים בשביל מי כל אחד. המספרים כבר נאמרו."""
-        main = sorted((p for p in self.b.products if p.price and not p.addon and p.fits), key=lambda p: p.price)
+        main = sorted((p for p in self.b.products if p.price is not None and not p.addon and p.fits), key=lambda p: p.price)
         named = self._named(text)
         two = [p for p in main if p in named] if len(named) == 2 else [p for p in main if p.id in self.s.priced][:2]
         return self._compare_two(*two) if len(two) == 2 else ""
 
     def _what_else(self) -> str:
         """"מה עוד יש לכם?": מה שעוד לא נאמר, עד שתי אפשרויות. בפעם הראשונה, "איזה מסלולים יש?", פותחים את הרשימה."""
-        rest = sorted((p for p in self.b.products if p.price and p.id not in self.s.priced), key=lambda p: (p.addon, p.price))
+        rest = sorted((p for p in self.b.products if p.price is not None and p.id not in self.s.priced), key=lambda p: (p.addon, p.price))
         some = [p for p in rest if p.addon == rest[0].addon][:2]
         if not some:
             return self.line("options_done")
@@ -1389,7 +1429,9 @@ class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, V
             out.append("המילה \"מתאים\" כבר נאמרה בשיחה. לבחור מילה אחרת.")
         if example:
             out.append(f"ככה נשמעת תשובה טובה ברגע דומה, אצל עסק אחר. ללמוד את הסגנון, לא את התוכן:\n{example}")
-        out.append(f"עד {n.words} מילים" + (", ושאלה אחת קצרה בסוף." if n.asks else ". בלי לשאול שאלה."))
+        if s.hurry:
+            out.append("הלקוח ממהר: משפט אחד קצר, ישר לעניין.")
+        out.append(f"עד {min(n.words, 14) if s.hurry else n.words} מילים" + (", ושאלה אחת קצרה בסוף." if n.asks else ". בלי לשאול שאלה."))
         if self.openers:
             out.append("לא לפתוח ב: " + ", ".join(dict.fromkeys(self.openers)) + ".")
         return "\n".join(out)

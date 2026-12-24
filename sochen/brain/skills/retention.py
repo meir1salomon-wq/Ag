@@ -85,6 +85,8 @@ class Retention:
 
     def _retention(self, text: str, sig: set[str]) -> Plan:
         s = self.s
+        if not s.leaving and "לא" in text.split() and (unsure := self._guess()):      # "אני לא רוצה … לבטל": אולי דווקא להישאר
+            return unsure
         s.leaving = s.leaving or "cancel" in sig or bool(_OUT.search(text)) and "question" not in sig
         self._figures(text)
         if s.stage in ("kept", "wrap"):
@@ -381,6 +383,8 @@ class Retention:
 
     def _cancel(self) -> Plan:
         s = self.s
+        if unsure := self._guess():
+            return unsure
         if not s.did("cancel"):
             self.act("cancel", reason=s.cancel_reason)
             self.store.open_ticket(self.b.id, "cancel", "בקשת ביטול", f"הסיבה: {why}" if (why := _REASON_NAMES.get(s.cancel_reason or "")) else "", self.call_id, self.now(), s.name, s.phone)

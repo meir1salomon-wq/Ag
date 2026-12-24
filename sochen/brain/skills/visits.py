@@ -205,6 +205,8 @@ class Visits:
     def _drop(self) -> Plan:
         """מבטלים. כשזה כבר מאוחר מדי לביטול בלי חיוב, אומרים את זה לפני, ולא מפתיעים בחשבון."""
         s = self.s
+        if unsure := self._guess():
+            return unsure
         hours = float(self.b.calendar.get("cancel_hours") or 0)
         if hours and s.booked.start - self.now() < timedelta(hours=hours):
             if not s.tries.get("late"):

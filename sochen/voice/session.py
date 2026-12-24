@@ -10,6 +10,7 @@ import contextlib
 import json
 import logging
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -62,6 +63,7 @@ class Tempo:
     filler_slow: float = 0.6      # אותו דבר כשהמודל איטי ממילא, ואז אין טעם לחכות
     react: float = 1.5            # כמה לחכות לתגובה אישית של המודל, כשהמשך התשובה כבר מוכן
     nod: float = 5.0              # אחרי כמה שניות של סיפור הסוכן משמיע "אהה" בזמן שהלקוח נושם
+    hum: float = 1.2              # תמלול איטי: אחרי כמה שקט משמיעים "אהה", כדי שלא יחשוב שהקו מת
     hello: float = 2.0            # בשיחה יוצאת: כמה לחכות ל"הלו" לפני שמתחילים
     linger: float = 1.6           # אחרי פרידה: כמה להמתין למילה אחרונה לפני ניתוק
     long: float = 13.0            # אמירה ארוכה יותר מתומללת בחלקים
@@ -82,10 +84,10 @@ class VoiceSession:
         self._frames: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
         self._turn: asyncio.Task | None = None
         self._guess: asyncio.Task | None = None      # תמלול מוקדם של האמירה הנוכחית
-        self._chunk: asyncio.Task[Heard] | None = None
-        self._chunk_failed = False
-        self._prefix: list[str] = []                 # חלקים שכבר תומללו מתוך אמירה ארוכה
+        self._parts: list[tuple[asyncio.Task[Heard], float]] = []      # חלקים מאמירה ארוכה שעוד מתומללים, וכמה דיבור יש בכל אחד
+        self._prefix: list[str] = []                 # וחלקים שכבר תומללו. "…" הוא חלק שלא הובן
         self._carry = ""                             # דברי לקוח שהתשובה עליהם בוטלה כי הוא המשיך לדבר
+        self._hummed = False
         self._warm: asyncio.Task | None = None
         self._opening = True
         self._idle = self._bye = 0.0
@@ -142,7 +144,7 @@ class VoiceSession:
                     self.hangup("השיחה הגיעה לאורך המרבי")
         finally:
             self.closed = True
-            tasks = [t for t in (self._turn, self._guess, self._chunk, self._warm, playing) if t]
+            tasks = [t for t in (self._turn, self._guess, self._warm, playing, *(t for t, _ in self._parts)) if t]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -255,53 +257,31 @@ class VoiceSession:
         if ear.run > 0:
             self._story += TICK
 
-        if self._chunk and self._chunk.done():
-            try:
-                part = self._chunk.result()
-                if is_noise(part.text, part.no_speech, part.logprob):
-                    self._chunk_failed = True
-                else:
-                    self._prefix.append(part.text)
-            except Exception:
-                log.exception("תמלול חלק מהאמירה נכשל")
-                self._chunk_failed = True
-            self._chunk = None
-
         if ear.quiet < tempo.peek:
             self._forget_guess()
-            if (audio := ear.take_chunk(tempo.long)) is not None:
-                if self._chunk:
-                    # התמלול מפגר ביותר מחלון שלם. לא מריצים פעולה על תור שחסרות בו מילים.
-                    self._chunk_failed = True
-                elif not self._chunk_failed:
-                    self._chunk = asyncio.create_task(self.stt.transcribe(audio, self._hint))
-            return
-        if self._chunk_failed:
-            if ear.quiet >= 0.6 and not await self._drop():
-                await self._speak_now(self.conv.not_heard())
-            return
-        if self._chunk:
+            self._gather()
+            if chunk := ear.take_chunk(tempo.long):
+                self._parts.append((asyncio.create_task(self._transcribe(chunk[0])), chunk[1]))
             return
         if not self._guess:
-            self._guess = asyncio.create_task(self.stt.transcribe(ear.audio(), self._hint))
-        if not self._guess.done():
+            self._guess = asyncio.create_task(self._transcribe(ear.audio()))
+        if not self._gather() or not self._guess.done():
             # תמלול איטי: קול קצר שאחריו שקט הוא כמעט תמיד "אהה", אז לא משאירים את הלקוח בדממה
             if player.paused and player.heard() and ear.quiet > 0.7 and ear.voiced < 0.9:
                 player.resume()
+            elif ear.quiet > tempo.hum and ear.voiced > 0.8 and not self._hummed:
+                self._hummed = True
+                await self._nod(self._story > 0)
             return
-        try:
-            heard = self._guess.result()
-        except Exception:                            # noqa: BLE001 - תמלול שנכשל לא מפיל שיחה
-            log.exception("התמלול נכשל")
-            if not await self._drop():
-                await self._speak_now(self.conv.not_heard())
-            return
+        failed = self._guess.exception()
+        heard = Heard("", 1.0, -9.0) if failed else self._guess.result()
         if self._prefix and is_noise(heard.text, heard.no_speech, heard.logprob):
-            # גם סוף חסר עלול להפוך את הכוונה. מבקשים חזרה במקום לבצע פקודה חלקית.
+            heard = Heard("…" if ear.spoken > 0.6 else "", took=heard.took)      # הסוף לא הובן. עונים על מה שכן
+        text = " ".join([*self._prefix, heard.text]).strip()
+        if failed and not self._prefix or "…" in text and len(re.findall(r"[א-תA-Za-z0-9]+", text)) < 3:
             if not await self._drop():
                 await self._speak_now(self.conv.not_heard())
             return
-        text = " ".join([*self._prefix, heard.text]).strip()
         if await self._only_sound(text, heard):
             return
         if player.active and player.heard():
@@ -313,6 +293,24 @@ class VoiceSession:
             await self._heard(text, heard, speak)
         elif ear.quiet > 0.3 and completeness(text) == INCOMPLETE and not s.waiting:
             await self._nod()
+
+    async def _transcribe(self, audio: np.ndarray) -> Heard:
+        try:
+            return await self.stt.transcribe(audio, self._hint)
+        except Exception:                            # noqa: BLE001 - תקלה רגעית לא עולה ללקוח בחצי מהסיפור שלו
+            log.exception("התמלול נכשל, מנסים שוב")
+            return await self.stt.transcribe(audio, self._hint)
+
+    def _gather(self) -> bool:
+        """אוסף את החלקים שתומללו, לפי הסדר. מחזיר False כשיש עוד חלק בדרך."""
+        while self._parts and self._parts[0][0].done():
+            task, spoken = self._parts.pop(0)
+            part = None if task.exception() else task.result()
+            if part and not is_noise(part.text, part.no_speech, part.logprob):
+                self._prefix.append(part.text)
+            elif spoken > 0.6:                       # דיברו ולא הבנו מה. שקט או רעש בלי דיבור הם לא חור
+                self._prefix.append("…")
+        return not self._parts
 
     def _own_voice(self, seconds: float) -> bool:
         """האם מה שנשמע הוא הסוכן עצמו, שחזר דרך הרמקול."""
@@ -342,10 +340,10 @@ class VoiceSession:
             return True
         return False
 
-    async def _nod(self) -> None:
-        """הלקוח מספר משהו ארוך ועצר לנשום. "אהה" קטן אומר לו שיש מי שמקשיב."""
+    async def _nod(self, now: bool = False) -> None:
+        """הלקוח מספר משהו ארוך ועצר לנשום, או שהתמלול מתעכב. "אהה" קטן אומר לו שיש מי שמקשיב."""
         lines = self.conv.b.lines.get("nod") or LINES["nod"]
-        if self._story < self.tempo.nod or self._busy or self.player.active or not lines:
+        if self._story < self.tempo.nod and not now or self._busy or self.player.active or not lines:
             return
         self._story = 0.0
         agent = self.conv.b.agent
@@ -360,11 +358,9 @@ class VoiceSession:
     async def _drop(self) -> bool:
         """מה שנשמע לא היה אמירה של הלקוח. ממשיכים מאיפה שהיינו. מחזיר True אם יש תשובה בדרך."""
         self._forget_guess()
-        self._prefix = []
-        if self._chunk:
-            self._chunk.cancel()
-            self._chunk = None
-        self._chunk_failed = False
+        for task, _ in self._parts:
+            task.cancel()
+        self._parts, self._prefix, self._hummed = [], [], False
         self.ear.close()
         self.player.resume()
         if self._carry:                    # התשובה כבר בוטלה בגלל הרעש, אז עונים מחדש
@@ -377,7 +373,7 @@ class VoiceSession:
         self._learn_voice(ear.audio())
         ended = self._clock() - ear.quiet
         self._forget_guess()
-        self._prefix = []
+        self._prefix, self._hummed = [], False
         ear.close()
         if self._busy or player.remaining > 0.3:
             await self._cut()
