@@ -20,6 +20,7 @@ class State:
     phone: str | None = None
     phone_confirmed: bool = False
     email: str | None = None
+    client: bool = False              # אמר שהוא כבר לקוח. לא מוכרים לו מה שכבר יש לו
 
     asked: list[str] = field(default_factory=list)                 # שאלות בירור שכבר נשאלו
     learned: list[tuple[str, str]] = field(default_factory=list)   # (שאלה, תשובת הלקוח)

@@ -81,7 +81,7 @@ def find_email(text: str) -> str | None:
 
 
 _NOT_NAMES = set("""
-אקרא אחשוב אבדוק אחזור אתקשר אשמח אגיד אשאל אדבר אסתכל אשלח אכתוב אחליט אעדכן אודיע אתן אקח אבוא אגיע אנסה אמשיך אהיה אעשה אלך אראה אחכה אשקול אתייעץ אסיים אצא אתחיל אעדיף אוכל אצטרך ארצה
+אקרא אחשוב אבדוק אחזור אתקשר אשמח אגיד אשאל אדבר אסתכל אשלח אכתוב אחליט אעדכן אודיע אתן אקח אבוא אגיע אנסה אמשיך אהיה אעשה אלך אראה אחכה אשקול אתייעץ אסיים אצא אתחיל אעדיף אוכל אצטרך ארצה מסתדר מסתדרת עדיף מעדיף מעדיפה אפשרי מושלם נהדר
 לא כן מעוניין מעוניינת צריך צריכה רוצה מחפש מחפשת פה כאן מדבר מדברת בסדר טוב בדיוק עדיין כבר גם רק יודע יודעת
 חושב חושבת לקוח לקוחה מהחברה של זה זאת עובד עובדת גר גרה בבית ממש מאוד עכשיו היום אוהב אוהבת יכול יכולה מנסה
 בטוח בטוחה עסוק עסוקה נוהג נוהגת באמצע לקוחות מתקשר מתקשרת פשוט אשתי בעלי שלום היי הלו תודה סתם נראה שומע שומעת
@@ -125,6 +125,8 @@ def find_name(text: str, asked: bool = False) -> str | None:
         t = _LEAD_IN.sub("", text.strip(" .,!"))
         head = re.split(r"[,.!?]", t)[0]                   # "טל, ויש לי שאלה"
         words = re.findall(r"[א-ת'\"-]{2,}", head)
+        if re.search(r"(?<![א-ת])(?:לא|אין|בלי)(?![א-ת])", text) and not (words and words[0] in KNOWN):
+            return None                                    # "אה לא, זה לא מסתדר לי"
         if words and words[0] in KNOWN and not (len(words) > 1 and words[1] in ("לא", "כבר")):
             return ok(" ".join(words[:3]))
         if 1 <= len(words) <= 3 and len(words) == len(head.split()) and len(t.split()) <= 4:
@@ -179,6 +181,7 @@ _SPANS = {"דקות": 1, "שעה": 60, "שעתיים": 120, "שעות": 60, "י�
 _IN = re.compile(rf"(?<![א-ת])ב?עוד ((?:(חצי|רבע|\d+|{'|'.join(_COUNTS)}) )?({'|'.join(sorted(_SPANS, key=len, reverse=True))})(?: (וחצי))?)(?![א-ת])")
 _MONTHS = ("ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר")
 _IN_MONTH = re.compile(rf"(?:(\d{{1,2}}) )?(?<![א-ת])[בל]?(?:(תחילת|אמצע|סוף) )?(?:ה?חודש )?(?:ב|ל|של )?({'|'.join(_MONTHS)}|ה?חודש(?: הבא)?)(?![א-ת])")
+_OF_MONTH = re.compile(r"(?<![א-ת\d])(?:ב|ה|ל|עד ה|מה)-?\s?(\d{1,2}|[א-ת]+(?: ו[א-ת]+)?) לחודש( הבא)?(?![א-ת])")      # "בראשון לחודש" הוא תאריך, ולא יום ראשון
 _AFTER = re.compile(r"אחרי ה?(חגים|חג|פסח|סוכות|ראש השנה|(?:יום )?כיפור|שבועות|חנוכה|פורים)(?![א-ת])")
 
 
@@ -194,6 +197,14 @@ def _far(text: str, now: datetime) -> When | None:
         return w
     if (m := _AFTER.search(text)) and (day := after(m[1], today)):
         return When(day=day, said=m[0])
+    if m := _OF_MONTH.search(text):
+        n = int(m[1]) if m[1].isdigit() else 1 if m[1] in ("ראשון", "אחד") else next(iter(number_words(m[1])), 0)
+        ahead = bool(m[2]) or n <= today.day
+        year, month = (today.year + today.month // 12, today.month % 12 + 1) if ahead else (today.year, today.month)
+        try:
+            return When(day=date(year, month, int(n)), said=f"ב{cardinal(int(n), MASC)} לחודש")
+        except ValueError:
+            pass
     m = _IN_MONTH.search(text)
     if m and not m[1] and m[3] in _MONTHS:                       # "חמישה בינואר", "עשרים ושניים בפברואר"
         words = text[:m.start()].split()

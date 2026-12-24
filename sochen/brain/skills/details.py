@@ -9,7 +9,7 @@ from ...hebrew.parse import When, find_phone, find_when
 from ...hebrew.patterns import rx
 from ...hebrew.turns import is_hello
 from .. import signals
-from ..calendar import Slot, confirm_phrase, pair, phrase, when_due, when_phrase
+from ..calendar import Slot, confirm_phrase, day_phrase, pair, phrase, when_due, when_phrase
 from ..plan import Note, Plan
 
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
@@ -17,7 +17,8 @@ _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור א
 _CALL_ME = rx(r"(?<!מתי )(?<!למה )(?:ת?חזרו|ת?חזרי|תחזור|תתקשרו|תתקשרי|תתקשר|התקשרו|תצלצלו|תצלצלי|צלצלו|ת?דברו|ת?דברי|תנסו|תנסי|תתפסו|תתפסי|להתקשר|לחזור)(?: שוב)?(?P<me> (?:אליי?|איתי|לי|אותי))?(?![א-ת])|(?<![א-ת])נדבר(?![א-ת])")
 _WHEN_CALL = rx(r"(?:מתי|באיזו שעה|איזה יום) (?:את|אתה|אתם|אפשר|נוח לך|נוח לכם|תוכל[ויי]?|אוכל)(?: תוכל[ויי]?| יכול(?:ה|ים)?)? ?(?:להתקשר|לחזור אליי?|שנדבר|לדבר|לתפוס אותך)(?! עם)(?: אליי?| איתי| שוב| הפעם| בפעם הבאה)*")
 _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
-_CHANGE = rx(r"במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
+_NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
+_CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
 _SECOND = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:שני(?:יה|ה|יי?ה)?|אחרונה?|מאוחרת?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מאוחר")
 _NO_SLOT = rx(r"לא (?:מתאימה?|נוחה?|יכולה?|טובה?|מסתדרת?)|אף אחד|אף אחת")
@@ -27,6 +28,7 @@ _NOT_ME = rx(r"^לא(?! מפריע| נורא)(?![א-ת])|(?<![א-ת])(?:הוא|�
 _ME = rx(r"^(?:כן|מדברת?|בדיבור|בעצמו|בעצמה|אני(?! ל)|זה אני|זאת אני|זו אני|נכון)(?![א-ת])|(?:^|[ ,])(?:מדברת?|בדיבור)[\s.!]*$")
 _WHO = rx(r"מי (?:זה|זאת|זו|מדברת?|אתה|את|אתם|רוצה|שואלת?|מבקשת?)(?![א-ת])|מאיפה|מטעם מי|במה מדובר|על מה מדובר|מה (?:הנושא|העניין)|באיזה (?:נושא|עניין)|מה (?:אתם )?רוצים")
 _REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחקי?ו?|למחוק")
+_FORGET_IT = rx(r"(?<![א-ת])(?:עזוב|עזבי|תעזוב|תעזבי|תשכחי?(?: מזה)?|לא משנה|לא צריך(?: כבר)?|ירד לי|התחרטתי)(?![א-ת])")
 _CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 
 
@@ -65,6 +67,8 @@ class Details:
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and (when := find_when(text, self.now(), bare=True)) \
                 and (_CHANGE.search(text) or s.waiting == "name" and not s.name and len(text.split()) <= 3):
             return self._rebook(when)
+        if s.booked and s.waiting in ("name", "phone", "phone_ok") and not self._given and _NOT_THEN.search(text):      # "אה לא, זה לא מסתדר לי": המועד, ולא השם
+            return self._rebook(None)
         if sig & {"bye", "leaving"} and "question" not in sig and not sig & {"cancel", "problem"}:
             return self._leave(sig)
         return getattr(self, f"_collect_{s.waiting}")(text, sig)
@@ -97,11 +101,20 @@ class Details:
         asks = "question" in sig and not signals.is_echo_question(text)
         if s.name:
             return self._answer_then(text, sig) if asks else self._after_details()
+        if "what_now" in sig:
+            return Plan(scripted=f"{self.line('steps_left')} {self._question('name')}")
         if asks:
             return self._answer_then(text, sig)
         if any(k.startswith("obj:") for k in sig) and "obj:no_need" not in sig:
             s.waiting = None
             return None
+        if _FORGET_IT.search(text) and s.mode == "sales":       # "לא, עזוב": התחרט. לא מבקשים שוב, אלא מקשיבים
+            s.waiting, s.outcome = None, None if s.outcome == "lead" else s.outcome
+            return self._objection("gone", text, sig)
+        if "no" in sig and "phone" not in self._given and len(text.split()) <= 6 and not s.did("cancel"):      # לא רוצה לתת שם. גם בלי זה אפשר לעזור
+            plan = self._after_details(skip_name=True)
+            plan.scripted = f"{self.line('no_name')} {plan.scripted}"
+            return plan
         if "phone" in self._given:                          # ביקשנו שם, וקיבלנו מספר. גם זה פרט
             return self._ask("name", self.line("got_phone"))
         if sig & {"yes", "buy", "mood:happy"} and s.tries.get("name", 0) < 3:
@@ -333,7 +346,7 @@ class Details:
 
     def _collect_slot(self, text: str, sig: set[str]) -> Plan | None:
         s, now = self.s, self.now()
-        if self._given and s.slots and not find_when(text, now):      # מסר פרטים לפני שבחר שעה. שומרים, וחוזרים לשעות
+        if self._given and s.slots and not find_when(text, now) and not (len(s.slots) == 1 and s.name and s.phone):      # מסר פרטים לפני שבחר שעה. שומרים, וחוזרים לשעות
             return Plan(scripted=f"{self._noted()} {self._options('slot_which')}")
         when = find_when(text, now, bare=True)
         chosen: Slot | None = None
@@ -341,6 +354,9 @@ class Details:
             hits = [x for x in s.slots if when.matches(x.start)]
             if len(hits) == 1:
                 chosen = hits[0]
+            elif len(hits) == 2 and when.hour is not None and hits[0].start.date() != hits[1].start.date():      # "שש זה טוב", כששתי האפשרויות בשש
+                a, b = (day_phrase(x.start.date(), now.date()) for x in hits)
+                return Plan(scripted=self.line("slot_which_day", a=a, b=b))
             elif when.hour is not None:
                 days = {x.start.date() for x in s.slots}
                 free = [x for x in self.calendar().free(now) if when.matches(x.start) and (when.day or x.start.date() in days)]
@@ -351,8 +367,8 @@ class Details:
                 chosen = s.slots[0]
             elif len(s.slots) > 1 and _SECOND.search(text):
                 chosen = s.slots[1]
-            elif sig & {"yes", "buy"} and len(s.slots) == 1:
-                chosen = s.slots[0]
+            elif len(s.slots) == 1 and (sig & {"yes", "buy"} or self._given and s.name and s.phone and "no" not in sig and "question" not in sig):
+                chosen = s.slots[0]                             # מי שכבר מסר שם וטלפון על השעה האחת שהצענו הסכים לה
         if chosen:
             return self._book(chosen)
         if when:

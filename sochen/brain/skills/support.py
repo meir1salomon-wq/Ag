@@ -7,7 +7,7 @@ import re
 from ...hebrew.patterns import rx
 from .. import signals
 from ..business import Problem, Step
-from ..knowledge import tokens
+from ..knowledge import roots, tokens
 from ..plan import Plan
 
 _LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|מכירה?|הבנתי|מצליחה?|הצלחתי|ברור|זוכרת?)|(?<![א-ת])(?:איפה|מאיפה|לאן|איזה|באיזה|איזו|איך|מה זה|מהו|ל?מה הכוונה|מה זאת אומרת|מה כוונתך)(?![א-ת])|התבלבלתי|מבולבלת?|"
@@ -26,6 +26,9 @@ _DID_ALL = rx(r"(?:כבר |אתמול |קודם |הרגע )(?:עשיתי|ניס�
 _SINCE = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|(?:כבר )?(?:שלושה ימים|יומיים|שבוע(?:יים)?|חודש(?:יים)?)(?! ה)")
 
 
+# לא מוכן לעשות עוד בדיקות. לא מתווכחים, שולחים מישהו
+_ENOUGH = rx(r"לא רוצה (?:לעשות|לבדוק|לנתק|להתעסק|לגעת|את כל)|(?:עשיתי|ניסיתי|בדקתי) (?:כבר )?(?:את )?(?:הכול|הכל)(?![א-ת])|אין לי (?:כוח|סבלנות|עצבים|זמן) (?:ל(?!דבר)|עכשיו ל|לזה|לשטויות)|"
+              r"(?:תשלחו?|תשלחי|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה|מבקשת?) (?:לי |כבר |כאן |פה |פשוט |ש?יבוא )*(?:מישהו|טכנאי|בן אדם)")
 _WILL_SAY = rx(r"(?:אומרת?|אגיד|אעדכן|מעדכנת?|אודיע) לך (?:כש|ברגע|איך|אם)|(?<![א-ת])כש(?:זה|הוא|אסיים|אגיע|יהיה)")
 _CANT_FIND = rx(r"לא (?:מוצאת?|רוא(?:ה|ים))|אין (?:פה|כאן|שם|לי) (?:דבר )?(?:כזה|נתב|כלום)")
 # "הגעתי", "אני ליד הנתב": הגיע למקום, ועוד לא ענה על השאלה
@@ -34,9 +37,9 @@ _THERE = rx(r"^(?:אוקיי|טוב|הנה|כן|אז)?[\s,.]*(?:הגעתי|מצ�
 
 class Support:
     def _find_problem(self, text: str) -> Problem | None:
-        words, best, score = set(tokens(text)), None, 0
+        words, best, score = roots(text), None, 0
         for p in self.b.problems:
-            sc = sum(len(t) for m in p.match if (t := set(tokens(m))) and t <= words)
+            sc = sum(len(t) for m in p.match if (t := roots(m)) and t <= words)
             if sc > score:
                 best, score = p, sc
         return best
@@ -58,6 +61,10 @@ class Support:
         if not problem:
             return self._identify(text, sig)
 
+        if _ENOUGH.search(text) and signals.fixed(text) is not True:
+            plan = self._escalate(problem)
+            plan.lead = self.line("support_enough")
+            return plan
         step = problem.steps[s.step]
         part = step.parts[min(s.part, len(step.parts) - 1)]
         last = s.part >= len(step.parts) - 1
@@ -146,8 +153,8 @@ class Support:
             first = self.fill(problem.steps[0].parts[0])
             if self._moment(sig):                            # התגובה למה שסיפר תיאמר לפני הצעד, וזה מספיק
                 return Plan(scripted=first)
-            if len(text.split()) <= 12 and "question" not in sig:
-                since = _SINCE.search(text)
+            since = _SINCE.search(text)
+            if since or len(text.split()) <= 12 and "question" not in sig:
                 return Plan(lead=self.line("support_since", since=since[0]) if since else self.line("support_start"), scripted=first)
             n = self._stage_note("empathy", "support")
             n.words = 12
@@ -199,7 +206,7 @@ class Support:
             self.act("ticket", problem=problem.id if problem else None)
             tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []
             said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
-            self.store.open_ticket(self.b.id, "support", problem.name if problem else "בירור חיוב" if about else "פנייה לתמיכה",
+            self.store.open_ticket(self.b.id, "support", problem.name if problem else {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים"}.get(about, "פנייה לתמיכה"),
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")
         if s.name and s.phone:
