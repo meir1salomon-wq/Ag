@@ -217,7 +217,7 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
 
 _OUTCOMES = {"booked": "נקבעה פגישה", "lead": "השאיר פרטים", "ordered": "הזמין", "callback": "לחזור אליו", "info_sent": "מחכה לפרטים", "info": "קיבל תשובות",
              "retained": "נשאר לקוח", "cancelled": "ביטל", "solved": "התקלה נפתרה", "ticket": "נפתחה פנייה", "transferred": "הועבר לנציג",
-             "not_interested": "לא מעוניין", "opt_out": "ביקש שלא יתקשרו", "no_answer": "לא ענה"}
+             "visit_cancelled": "ביטל מועד", "not_interested": "לא מעוניין", "opt_out": "ביקש שלא יתקשרו", "no_answer": "לא ענה"}
 
 
 def simulate(cfg: Config, business: str = "", only: str = "", brief: bool = False) -> int:

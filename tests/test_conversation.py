@@ -15,8 +15,9 @@ def test_greeting_discloses_bot_and_recording(studio):
 
 
 def test_full_sale_books_a_lesson(studio):
-    c = studio("הישיבה הזאת הורסת. זה תופס אותך בבוקר, או בסוף היום?", "סוף היום זה הכי מעצבן.")
-    assert c.say("היי, הגב שלי הרוס מהישיבה מול המחשב").endswith("זה תופס אותך בבוקר, או בסוף היום?")
+    c = studio("סוף היום זה הכי מעצבן.")
+    asked = c.say("היי, הגב שלי הרוס מהישיבה מול המחשב")
+    assert says(asked, "lead_pain") and asked.endswith("?") and not c.llm.calls          # סיפור מוכר נענה מיד, בלי לחכות למודל
     pitch = c.say("בעיקר בסוף היום")
     assert "שיעור ניסיון" in pitch and "60 ₪" in pitch and "מחזקים את השרירים" in pitch
     slots = c.say("נשמע טוב")
@@ -196,8 +197,9 @@ def test_customer_changes_the_slot_after_booking(studio):
     c = studio()
     c.talk("אני רוצה לקבוע שיעור", "מחר בשמונה בבוקר")
     assert c.s.booked and "ביום שני" in c.say("רגע, בעצם עדיף ביום שני בבוקר")
-    statuses = [b["status"] for b in c.store.bookings("studio-liba")]
-    assert "cancelled" in statuses
+    c.say("הראשון")
+    rows = c.store.bookings("studio-liba")
+    assert [b["slot"][:10] for b in rows] == ["2026-12-28"] and rows[0]["status"] == "scheduled"       # אותו מועד זז, ולא נפתח עוד אחד
 
 
 def test_busy_slot_is_not_offered(studio, businesses):
@@ -409,7 +411,7 @@ def test_how_a_call_without_a_result_is_filed(studio, lines, outcome):
 
 def recommended(studio, *replies):
     """שיחה שהגיעה להמלצה, ועכשיו תור הלקוח להגיב."""
-    c = studio("הישיבה הזאת הורסת. זה תופס אותך בבוקר, או בסוף היום?", "סוף היום זה הכי מעצבן.", *replies)
+    c = studio("סוף היום זה הכי מעצבן.", *replies)
     c.talk("היי, הגב שלי הרוס מהישיבה מול המחשב", "בעיקר בסוף היום")
     assert "שיעור ניסיון" in c.c.director.last_reply
     return c

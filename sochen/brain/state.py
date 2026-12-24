@@ -29,13 +29,15 @@ class State:
     closes: int = 0
 
     asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
-    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who | info
+    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who | info | visit_*
     tries: dict[str, int] = field(default_factory=dict)
     slots: list[Slot] = field(default_factory=list)
     pref: When | None = None          # מה הלקוח ביקש לגבי המועד, מצטבר לאורך השיחה
     declined_slots: set[str] = field(default_factory=set)
     booking_id: int | None = None
     booked: Slot | None = None
+    moving: Slot | None = None        # המועד הישן, בזמן שמחפשים אחר במקומו. הוא תקף עד שנקבע חדש
+    visit: str = ""                   # מה לעשות עם מועד שכבר נקבע: move | cancel | when
 
     problem: str | None = None
     step: int = -1
@@ -56,6 +58,8 @@ class State:
     focus: str | None = None          # המוצר שמדברים עליו עכשיו, כדי ש"כמה זה עולה?" יקבל את המחיר הנכון
     used_needs: list[str] = field(default_factory=list)
     priced: list[str] = field(default_factory=list)                # מוצרים שהמחיר שלהם כבר נאמר
+    told: set[str] = field(default_factory=set)                    # המילים שכבר אמרנו, כדי ש"ספרי לי עוד" יקבל משהו חדש
+    themes: list[str] = field(default_factory=list)                # סיפורים שכבר הגבנו להם (stories.yaml)
     moments: list[str] = field(default_factory=list)               # מה הלקוח סיפר על חייו: לידה, מעבר, כאב. מגיבים פעם אחת, וזוכרים בפרידה
     promised: bool = False            # כבר נאמר ללקוח מי יחזור אליו ומתי, אז לא מבטיחים שוב משהו אחר
     topic: str = ""                   # במה הלקוח מתעניין, בלשונו
@@ -71,7 +75,7 @@ class State:
 
     def snapshot(self) -> dict:
         """לתיעוד ב-JSON, בלי אובייקטים."""
-        d = {k: v for k, v in self.__dict__.items() if k not in ("slots", "booked", "declined_slots", "pref")}
+        d = {k: v for k, v in self.__dict__.items() if k not in ("slots", "booked", "declined_slots", "pref", "told", "moving")}
         d["slots"] = [s.key for s in self.slots]
         d["booked"] = self.booked.key if self.booked else None
         return d

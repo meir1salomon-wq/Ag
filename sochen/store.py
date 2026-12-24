@@ -161,6 +161,12 @@ class Store:
     def taken(self, business: str) -> list[str]:
         return [r["slot"] for r in self.rows("select slot from bookings where business=? and status='scheduled'", (business,))]
 
+    def next_booking(self, business: str, phone: str, now: datetime) -> dict | None:
+        """המועד הקרוב של הלקוח הזה, אם קבע."""
+        r = self.rows("select * from bookings where business=? and phone=? and status='scheduled' and slot>=? order by slot limit 1",
+                      (business, phone, now.isoformat(timespec="minutes")))
+        return r[0] if r else None
+
     def bookings(self, business: str | None = None) -> list[dict]:
         where, args = ("where business=?", (business,)) if business else ("", ())
         return self.rows(f"select * from bookings {where} order by slot", args)

@@ -102,7 +102,7 @@ def test_the_model_picks_between_the_close_options_and_the_plan_changes(studio):
 
 def test_a_word_that_adds_nothing_keeps_the_answer(studio):
     c = studio("[סיפור] איזה בלגן, ועוד על הספה.")
-    assert "איזה בלגן" in c.say("הכלב שלי אכל את הספה אתמול ואני מותשת") and len(c.llm.calls) == 1
+    assert "איזה בלגן" in c.say("הכלב שלי אכל לנו את הספה אתמול") and len(c.llm.calls) == 1
 
 
 def test_when_the_model_is_down_the_best_guess_is_used(studio):

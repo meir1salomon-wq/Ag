@@ -96,14 +96,14 @@ def test_the_customer_gets_something_to_tell_at_home(studio):
 # ---- לא מגיבים פעמיים, לא חוזרים פעמיים
 
 def test_one_reaction_is_enough(studio):
-    c = studio("אוי, זה באמת מתיש. זה תופס אותך בבוקר, או בסוף היום?")
-    said = c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
-    assert says(said, "lead_pain") and "מתיש" not in said and said.endswith("או בסוף היום?")
+    c = studio("אוי, זה באמת מתיש. ומה הכי בא לך לעשות עכשיו?")
+    said = c.say("פיטרו אותי אתמול, אז יש לי פתאום זמן לעצמי")
+    assert says(said, "lead_hard") and "מתיש" not in said and said.endswith("לעשות עכשיו?") and "לא לנחם" in c.note
 
 
 def test_a_reaction_about_what_was_told_is_kept(studio):
-    c = studio("עשר שעות מול מחשב, לא פלא. זה תופס אותך בבוקר?")
-    assert "לא פלא" in c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
+    c = studio("אחרי מכה כזאת, לא פלא שבא לך לזוז. ומה הכי חסר לך?")
+    assert "לא פלא" in c.say("פיטרו אותי אתמול, אז יש לי פתאום זמן לעצמי")
 
 
 def test_an_objection_asked_as_a_question_is_answered(studio):

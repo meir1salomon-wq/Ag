@@ -14,9 +14,9 @@ from sochen.hebrew.register import parrots, robotic
 # ---- מגיבים למה שהלקוח סיפר
 
 def test_good_news_come_before_business(studio):
-    c = studio("שלושה חודשים זה עוד ממש טרי. איך הגוף מרגיש לך בינתיים?")
+    c = studio()
     first = c.say("היי, ילדתי לפני שלושה חודשים ואני רוצה לחזור לעצמי")
-    assert says(first[:25], "lead_birth") and first.endswith("בינתיים?") and "לא לברך" in c.note
+    assert says(first[:25], "lead_birth") and first.endswith("בינתיים?") and not c.llm.calls
     assert not says(c.say("כן, ילדתי לא מזמן. כמה זה עולה?"), "lead_birth")          # מברכים פעם אחת
     assert says(c.say("תודה, ביי"), "bye_birth")                                      # וזוכרים בסוף
 
@@ -36,15 +36,15 @@ def test_nobody_is_sold_to_in_mourning(studio):
 
 
 def test_the_follow_up_is_about_what_the_customer_told(studio):
-    c = studio("הישיבה הזאת הורסת. זה תופס אותך בבוקר, או בסוף היום?")
-    said = c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
-    assert said.endswith("זה תופס אותך בבוקר, או בסוף היום?") and "ושאלה אחת קצרה בסוף" in c.note
+    c = studio("קירות, איזה אומץ. ואיך הידיים אחרי זה?")
+    said = c.say("אני מטפסת על קירות, זה התחביב הכי גדול שלי")
+    assert said.endswith("ואיך הידיים אחרי זה?") and "ושאלה אחת קצרה בסוף" in c.note
 
 
 # ---- לא כל משפט נגמר בשאלה
 
 def test_after_two_questions_the_agent_gives_something_and_leaves_room(studio):
-    c = studio("עשר שעות זה המון. זה תופס אותך בבוקר, או בסוף היום?", "סוף היום זה הכי מעצבן.")
+    c = studio("סוף היום זה הכי מעצבן.")
     c.say("היי, מה אתם מציעים?")
     c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
     said = c.say("בעיקר בסוף היום")
@@ -240,22 +240,22 @@ def test_repeating_the_customer_is_not_listening():
 
 
 def test_a_robotic_sentence_is_never_spoken_and_gets_one_more_try(studio):
-    c = studio("אני מבינה שאת מתוסכלת מהמצב.", "שנה בלי לזוז, זה מוכר.")
-    said = c.say("כבר שנה אני לא זזה ולא עושה שום דבר עם עצמי")
-    assert "מתוסכלת" not in said and said.startswith("שנה בלי לזוז") and "כמו הודעה מוקלטת" in c.note
+    c = studio("אני מבינה שאת מתוסכלת מהמצב.", "מגיל שש, איזו התמדה.")
+    said = c.say("אני אוספת בולים מגיל שש ולא מוותרת על אף אחד")
+    assert "מתוסכלת" not in said and said.startswith("מגיל שש") and "כמו הודעה מוקלטת" in c.note
 
 
 def test_the_same_opener_is_not_used_twice(studio):
-    c = studio("וואו, עשר שעות זה המון. זה תופס אותך בבוקר?", "וואו, סוף היום זה הכי מעצבן.")
-    assert c.say("הגב שלי תפוס, אני עשר שעות ביום מול מחשב").count("וואו") == 1
-    assert "וואו" not in c.say("בעיקר בסוף היום, כשאני חוזרת הביתה")
+    c = studio("וואו, קירות זה אומץ. ואיך הידיים אחרי זה?", "וואו, בקיץ זה הכי כיף.")
+    assert c.say("אני מטפסת על קירות, זה התחביב הכי גדול שלי").count("וואו") == 1
+    assert "וואו" not in c.say("בעיקר בקיץ, כשכל הקירות יבשים")
     assert "לא לפתוח ב" in c.note
 
 
 def test_the_model_does_not_ask_what_the_code_is_about_to_ask(studio):
     c = studio("נעים לשמוע. כמה זמן את כבר חושבת על זה?")
     c.say("היי, מה אתם מציעים?")
-    said = c.say("סתם, חברה שלי המליצה")
+    said = c.say("סתם, אני מטפסת על קירות")
     assert "נעים לשמוע" in said and "חושבת על זה" not in said and said.count("?") == 1
 
 
@@ -270,8 +270,8 @@ def test_examples_fit_the_moment_and_do_not_repeat():
 
 
 def test_the_model_sees_an_example_only_when_it_helps(studio):
-    c = studio("הישיבה הזאת הורסת.")
-    c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
+    c = studio("קירות, איזה אומץ.")
+    c.say("אני מטפסת על קירות, זה התחביב הכי גדול שלי")
     assert "ככה נשמעת תשובה טובה ברגע דומה" in c.note
     c = studio("כן, יש.")
     c.say("אפשר להתאמן אצלכם אחרי ניתוח ברך, או שזה מסוכן?")

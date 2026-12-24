@@ -122,12 +122,16 @@ class Details:
 
     def _collect_phone(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
+        if s.phone and s.visit:
+            return self._visit_go(text)
         if s.phone:
             return self._confirm_phone()
         if "name" in self._given and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:      # ביקשנו מספר, וקיבלנו שם. גם זה פרט
             return self._ask("phone", self.line("got_name", name=self._first_name()))
         if "question" in sig and not signals.is_echo_question(text):
             return self._answer_then(text, sig)
+        if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
+            return self._visit_lost(sure=True)                  # "אין לי מספר אחר"
         if "no" in sig or s.tries.get("phone", 0) >= 3:
             return self._after_details(skip_phone=True)
         if any(k.startswith("obj:") for k in sig):
@@ -223,6 +227,10 @@ class Details:
             tail = self._after_details().scripted
         if answer := self._known_answer(text, sig):
             return Plan(scripted=f"{answer} {tail}")
+        if "what_now" in sig:                                   # "כן נכון, מה עכשיו?". הסיכום עצמו הוא התשובה
+            return Plan(scripted=tail)
+        if self.b.goal != "book" and self._when_is_it(text, sig):
+            return Plan(scripted=f"{self.line('when_by_phone')} {tail}")
         return self._llm(Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע."], words=20), text, sig, suffix=tail)
 
     # ---- מה עכשיו
@@ -285,7 +293,7 @@ class Details:
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
         s, now, cal = self.s, self.now(), self.calendar()
         fresh = find_when(text, now, bare=s.waiting == "slot" or "when" in sig)
-        if "when" in sig and not fresh and not s.slots and not signals.is_question(text):
+        if "when" in sig and "vacancy" not in sig and not fresh and not s.slots and not signals.is_question(text):
             s.waiting = "slot"                                  # "אחרי שבעלי חוזר": לא מנחשים מתי זה, שואלים
             return Plan(scripted=self._when())
         when = self._prefer(fresh)
@@ -348,6 +356,9 @@ class Details:
         if when:
             return self._offer_slots(text, sig)
         if any(k.startswith("obj:") for k in sig):
+            if self.settle():                                   # "אני אבדוק ואחזור אליכם": בינתיים המועד הקודם נשאר
+                s.stage, s.visit, s.slots = "wrap", "", []
+                return Plan(scripted=f"{self.line('visit_stays', slot=phrase(s.booked, now))} {self.line('anything_else')}")
             s.waiting = None
             return None
         if "when" in sig:
@@ -373,22 +384,28 @@ class Details:
 
     def _book(self, slot: Slot) -> Plan:
         s, cal = self.s, self.calendar()
-        s.booking_id = self.store.book(self.b.id, slot.key, cal.what, self.call_id, self.now(), s.name, s.phone)
-        s.booked, s.waiting, s.outcome, s.slots, s.stage = slot, None, "booked", [], "close"
+        if s.moving:                                            # אותו תור, בזמן אחר
+            self.store.update_booking(s.booking_id, slot=slot.key)
+        else:
+            s.booking_id = self.store.book(self.b.id, slot.key, cal.what, self.call_id, self.now(), s.name, s.phone)
+        s.booked, s.moving, s.waiting, s.outcome, s.slots, s.stage = slot, None, None, "booked", [], "close"
+        if s.visit:
+            self.act("visit_moved", slot=slot.key)
+            s.visit, s.stage, s.tries["more"] = "", "wrap", 1
+            return Plan(scripted=f"{self.line('visit_moved', slot=confirm_phrase(slot, self.now()))} {self.line('anything_else')}")
         self.act("book", slot=slot.key, what=cal.what)
         if s.name and s.phone:
             return self._after_details()
         return self._ask("phone" if s.name else "name", self.line("slot_saved", a=phrase(slot, self.now())))
 
     def _rebook(self, when: When | None) -> Plan:
-        """הלקוח התחרט על המועד. משחררים את הקודם ומציעים אחר."""
+        """הלקוח רוצה מועד אחר. הקודם נשאר שמור עד שבוחרים."""
         s = self.s
-        if s.booking_id:
-            self.store.update_booking(s.booking_id, status="cancelled")
         s.actions = [a for a in s.actions if a["kind"] != "book"]
         if when and when.hour is not None and not (when.day or when.days or when.week_offset or when.said):
             when.day = s.booked.start.date()                    # "בעצם בשש": באותו יום
-        s.booked = s.booking_id = s.pref = None
+        s.moving, s.booked, s.pref = s.booked, None, None
+        s.declined_slots |= {s.moving.key}
         s.waiting, s.outcome = "slot", None
         s.tries["slot"] = 1
         self._prefer(when)

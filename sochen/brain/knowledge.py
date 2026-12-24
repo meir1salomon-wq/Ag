@@ -33,6 +33,9 @@ def stem(word: str) -> str:
     return w
 
 
+_LIGHT = {stem(w) for w in "מקום במקום נוח נוחה באזור בסביבה לגבי בנושא בעניין קל קרוב בערך מסודר טובה".split()}      # "יש חניה נוחה במקום?" היא "יש חניה?"
+
+
 def tokens(text: str) -> list[str]:
     words = re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}|\d+", text.lower())
     return [stem(w) for w in words if w not in _STOP and not (w[0] in "ושכ" and w[1:] in _STOP)]
@@ -54,6 +57,7 @@ class Knowledge:
     def answer(self, question: str) -> str:
         """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה: רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
         asked = set(tokens(question))
+        asked = asked - _LIGHT or asked
         best, top = "", 0.0
         for q, a, text in self.faq:
             if not asked or not q or not asked & q:

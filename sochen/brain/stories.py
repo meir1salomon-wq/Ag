@@ -1,0 +1,39 @@
+"""מה הלקוח סיפר על עצמו, ואיך מגיבים לזה כמו בן אדם.
+
+מודל קטן שמתבקש "להגיב" לסיפור ממציא לפעמים תגובה שלא קשורה. לכן לסיפורים הנפוצים (חברה המליצה, אין לי כוח, זו
+מתנה, פעם ראשונה שלי) יש תגובות ושאלות המשך כתובות, ב-stories.yaml, והן נאמרות מיד. לזיהוי לומדים מהדוגמאות שם,
+כמו ב-said.py, ולכן גם ניסוח שאף אחד לא כתב מוכר. סיפור שלא מוכר עובר למודל, יחד עם הדוגמאות הכי קרובות.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import cache
+
+from .playbook import STORIES
+from .said import Said
+
+# במשפטים שהמאגר לא הכיר, 93% ממה שעבר את הסף זוהה נכון
+_SURE, _LIKELY, _GAP = 0.3, 0.18, 0.1
+
+
+@cache
+def _told() -> Said:
+    return Said({k: v["heard"] for k, v in STORIES.items() if v.get("heard")})
+
+
+def theme(text: str) -> str:
+    """על מה הסיפור, או ריק כשלא בטוחים. במשפט ארוך מספיק שחלק אחד ברור."""
+    parts = [p for p in re.split(r"[.,!?]", text) if len(p.split()) > 1]
+    best, sure = "", 0.0
+    for part in dict.fromkeys([text, *parts]):
+        (key, score), (_, second) = _told().rank(part)[:2]
+        if score > sure and (score >= _SURE or score >= _LIKELY and score - second >= _GAP):
+            best, sure = key, score
+    return best if STORIES.get(best, {}).keys() - {"heard"} else ""          # הערת אגב מוכרת, ואין לה תגובה כתובה
+
+
+def like(text: str, n: int = 2) -> list[tuple[str, dict]]:
+    """הסיפורים הכי קרובים, עם משפט לדוגמה מכל אחד. משמש כדוגמת סגנון למודל."""
+    close = [key for key, _ in _told().rank(text) if STORIES[key].get("say")]
+    return [(_told().like(text, key, 1)[0], STORIES[key]) for key in close[:n]]

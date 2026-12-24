@@ -36,4 +36,5 @@ class Note:
     facts: list[str] = field(default_factory=list)
     avoid: str = ""
     words: int = 24
+    story: bool = False         # הלקוח סיפר משהו, והמודל רק מגיב לזה
     asks: bool = False          # המודל עצמו שואל. בדרך כלל השאלה כתובה מראש, והקוד אומר אותה אחרי המודל

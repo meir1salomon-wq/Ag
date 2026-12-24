@@ -80,7 +80,7 @@ class Conversation:
         self.started = now()
         self.director = Director(business, store, self.id, direction, mode, now, seed)
         self.guard = Guard(business)
-        self.state.phone = phone
+        self.state.phone = self.director.caller = phone
         self.state.phone_confirmed = bool(phone)
         if name:
             self.state.name, self.state.gender = name, name_gender(name)
@@ -281,7 +281,7 @@ class Conversation:
                         break
                     if not said and (m := _STOCK.match(sentence)) and m[1] in openers:
                         sentence = sentence[m.end():]
-                    if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent):
+                    if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent) or self._told_next(sentence, plan.suffix):
                         continue
                     if _asks(sentence, customer) and not plan.free and (more or said):      # את השאלה שואל הקוד, או שאין צורך בשאלה
                         return
@@ -324,8 +324,8 @@ class Conversation:
                 corrected = True
                 already = f"\nכבר אמרת: \"{' '.join(self._pending)}\". להמשיך משם." if self._pending else ""
                 note = f"{plan.note}\nתיקון חשוב: {violation.fix}{already}"
-            elif said or more and plan.brief:
-                return
+            elif said or more and plan.brief and (not sounds or robot or deadline and clock() > deadline - self.think_within / 2):
+                return                                       # יש מה לומר גם בלי תגובה. מנסים שוב רק אם היא נשמעה מוקלטת, ויש עוד זמן
             elif sounds and not robot:                       # ניסיון אחד לומר את זה כמו בן אדם, ואז מסתפקים במה שיש
                 robot = sounds
                 note = f"{plan.note}\nלא לומר: \"{sounds}\" זה נשמע כמו הודעה מוקלטת. לומר את זה בפשטות, כמו שמדברים עם חבר."
@@ -354,6 +354,12 @@ class Conversation:
                 if p and len(w & p) / len(w | p) > 0.8:
                     return True
         return False
+
+    @staticmethod
+    def _told_next(sentence: str, suffix: str) -> bool:
+        """המשפט אומר מראש את מה שהקוד עומד לומר: "שיעור ניסיון עולה 60..." רגע לפני ההמלצה על שיעור ניסיון."""
+        w = set(tokens(sentence))
+        return len(w) >= 3 and len(w & set(tokens(suffix))) / len(w) > 0.6
 
     def _observe(self, reply: str, customer: str) -> None:
         """לומד ממה שהמודל אמר: אילו פרטים ביקש, אם הציע להתקדם, ואם לא ידע לענות."""
@@ -482,6 +488,7 @@ class Conversation:
     async def finish(self, summarize: bool = True) -> dict:
         s = self.state
         s.ended = True
+        self.director.settle()
         if not s.outcome:
             refused = s.refusals and s.objections.keys() & {"not_interested", "no_need"}
             s.outcome = "no_answer" if not s.turn else "not_interested" if refused else "info"
@@ -527,7 +534,7 @@ class Conversation:
         return " ".join(bits) or "הלקוח לא אמר מה הוא צריך."
 
 
-_DONE = {"cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "הזמין, וצריך לשלוח לו קישור לתשלום.",
+_DONE = {"visit_moved": "העביר את המועד שלו.", "visit_cancelled": "ביטל את המועד שקבע.", "cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "הזמין, וצריך לשלוח לו קישור לתשלום.",
          "send_info": "ביקש פרטים בהודעה.", "ticket": "נפתחה פנייה לטיפול.", "solved": "התקלה נפתרה בשיחה.",
          "transfer": "הועבר לנציג.", "do_not_call": "ביקש שלא יתקשרו אליו."}
 

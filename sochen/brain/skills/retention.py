@@ -17,7 +17,7 @@ _REASONS = {
     "moving": rx(rf"(?:עובר(?:ת|ים)?|עברתי|עברנו) (?:עכשיו |בקרוב |השבוע |החודש )?(?:לגור|עיר|כתובת|ל?{_PLACES})|מעבר דירה|רחוק"),
     "unhappy": rx(r"לא (?:מרוצה|מרוצים|עובד|טוב(?! לי המחיר)|אהבתי|נהנית|נהנה|משהו)|שירות גרוע|תקלות|מאוכזב|בעיות|איטי|מתנתק|גרוע"),
     "competitor": rx(r"הצעה|מתחר|(?:חברה|ספק|סטודיו|מקום|מכון|רשת) אחרת?|(?:עובר(?:ת|ים)?|עברתי|עברנו) ל|מצאתי|נפתח(?:ה)? (?:לי |לנו |אצלי )?(?:ליד|מתחת|קרוב|סטודיו|מכון)|מציעים לי"),
-    "not_using": rx(r"לא (?:כל כך |ממש |באמת )?(?:משתמש|מגיע|מנצל|מספיק|הולך|הולכת|באה|בא )|אין לי זמן|לא יוצא לי|בקושי|עמוס|לא צריכ|לא צריך|יושב שם"),
+    "not_using": rx(r"לא (?:כל כך |ממש |באמת )?(?:משתמש|מגיע|מנצל|מספיקה?(?= (?:להגיע|לבוא|ללכת|לנצל|להתאמן|להשתמש))|הולך|הולכת|באה|בא )|אין לי זמן|לא יוצא לי|בקושי|עמוס|לא צריכ|לא צריך|יושב שם"),
     "price": rx(r"יקר|מחיר|כסף|תקציב|זול|הוצאות|התייקר|העל(?:יתם|ו) (?:לי )?(?:את )?(?:ה)?מחיר|לשלם|משלמת? (?:יותר מדי|המון|סתם)"),
 }
 _INSISTS = rx(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?(?:את זה |את המנוי |בבקשה )?(?:ו)?(?:זהו|כבר|עכשיו|ודי|וזהו)|בטל[יו]? (?:ו)?(?:זהו|די|כבר|עכשיו)|"
@@ -36,7 +36,11 @@ class Retention:
             return self._chat(text, sig)
         if s.stage == "process" or _INSISTS.search(text) or "firm_no" in sig:
             return self._cancel()
-        reason = next((k for k, pattern in _REASONS.items() if pattern.search(text)), None) or next((r for k, r in _SENSED.items() if k in sig), None)
+        reasons = [k for k, pattern in _REASONS.items() if pattern.search(text)] or [r for k, r in _SENSED.items() if k in sig]
+        if sig & {"cheapest", "discount"} and "price" not in reasons:
+            reasons.append("price")
+        # כמה סיבות במשפט אחד: קודם זו שיש לנו מה להציע עליה
+        reason = next((r for r in reasons if r != s.cancel_reason and self._answers(r)), None) or next(iter(reasons), None)
         short = len(text.split()) <= 12 and "question" not in sig and not sig & {"mood:angry", "mood:sad"}
 
         if s.stage == "reason":
@@ -53,10 +57,16 @@ class Retention:
             return Plan(scripted=self.line("retention_activate"))
         out = "cancel" in sig or bool(_OUT.search(text)) and not _STAY.search(text)
         wants_out = out or "no" in sig
+        if sig & {"discount", "cheapest"} and s.offers_used and not out and not self._answers("price"):      # "אין משהו יותר זול?"
+            s.stage = "decide"
+            return Plan(scripted=f"{self.line('retention_no_more')} {self.line('retention_decide')}")
         if (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
             return self._keep()
-        if "question" in sig and not wants_out:
+        if "question" in sig and not wants_out and "cheapest" not in sig:
             return self._terms(text, sig)
+        if reason and reason != s.cancel_reason and self._answers(reason) and len(s.offers_used) < 2 and not out:      # "וזה גם יקר לי", אחרי שסיפר על הצעה אחרת
+            s.cancel_reason, s.stage = reason, "offer"
+            return self._offer(text, sig, short)
         if s.stage == "decide":
             return self._cancel() if wants_out or s.tries.get("decide", 0) > 1 else self._decide()
         if reason and reason != s.cancel_reason and len(s.offers_used) < 2 and not out:
@@ -67,6 +77,10 @@ class Retention:
         plan = self._probe() if not s.tries.get("probe") and "no" not in sig else self._decide()
         plan.sense = self._unclear(sig)
         return plan
+
+    def _answers(self, reason: str) -> bool:
+        """האם יש לעסק הטבה שעוד לא הוצעה, ומתאימה לסיבה הזאת."""
+        return any(reason in o.reasons and o.id not in self.s.offers_used for o in self.b.offers)
 
     def _terms(self, text: str, sig: set[str]) -> Plan:
         """שאלה על ההצעה היא סימן טוב. את התנאים אומר הקוד, במילים שהעסק אישר, והמודל לא מנסח אותם."""

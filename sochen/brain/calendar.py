@@ -26,6 +26,10 @@ class Slot:
     def key(self) -> str:
         return self.start.isoformat(timespec="minutes")
 
+    @classmethod
+    def at(cls, key: str, minutes: int = 60) -> Slot:
+        return cls(datetime.fromisoformat(key), minutes)
+
 
 def day_phrase(d: date, today: date) -> str:
     delta = (d - today).days
