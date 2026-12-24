@@ -3,6 +3,7 @@
 import pytest
 
 from sochen.brain.plan import Plan
+from sochen.brain.playbook import LINES
 from voice_kit import VoiceCall
 
 
@@ -422,7 +423,7 @@ def test_long_story_gets_a_listening_sound(studio):
         await c.agent_done()
         c.session.hangup()
     c = studio("כל הכבוד על ההחלטה.").play(customer)
-    nods = [t for t, *_ in c.mouth.said if t in ("אהה.", "כן.", "הבנתי.")]
+    nods = [t for t, *_ in c.mouth.said if t in LINES["nod"]]
     assert 1 <= len(nods) <= 3 and len(c.customer) == 1 and not any("אהה" in x for x in c.said)
 
 

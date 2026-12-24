@@ -1,5 +1,6 @@
 import pytest
 
+from sochen.brain.knowledge import stem
 from sochen.brain.signals import detect, fixed
 
 HAS = [
@@ -47,3 +48,16 @@ def test_not_expensive_is_not_an_objection():
                                            ("כבר עשיתי את זה", False), ("איפה הכפתור הזה?", None)])
 def test_fixed(text, expected):
     assert fixed(text) == expected
+
+
+# ---- מילה אחת בכל הצורות שלה
+
+@pytest.mark.parametrize("a,b", [("משלוח", "משלוחים"), ("מידה", "מידות"), ("הנחה", "הנחות"), ("משפחה", "משפחות"), ("שולחן", "שולחנות"), ("שן", "שיניים"), ("מנה", "מנות"),
+                                 ("מכנסיים", "במכנסיים"), ("השנה", "לשנה"), ("רשת", "ברשת"), ("בית", "הבית"), ("כרטיסייה", "כרטיסיה"), ("תשלומים", "ובתשלומים")])
+def test_the_same_word(a, b):
+    assert stem(a) == stem(b)
+
+
+@pytest.mark.parametrize("a,b", [("פעמיים", "פעמים"), ("שנתיים", "שנים"), ("אחרית", "אחריות"), ("לאחר", "אחר")])
+def test_not_the_same_word(a, b):
+    assert stem(a) != stem(b)

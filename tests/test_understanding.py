@@ -94,7 +94,7 @@ def test_the_model_picks_between_the_close_options_and_the_plan_changes(studio):
     c.say("כמה זה עולה?")
     c.say("מה זה כולל?")
     calls = len(c.llm.calls)
-    said_ = c.say("בבית אצלנו מחליטים על דברים כאלה ביחד")
+    said_ = c.say("בבית יש עוד מישהו שצריך להסכים")
     assert "consult" in c.s.objections and len(c.llm.calls) == calls + 1 and "[" not in said_
     asked = c.llm.calls[-1][-1]["content"]
     assert "[להתייעץ]" in asked and "[סיפור]" in asked

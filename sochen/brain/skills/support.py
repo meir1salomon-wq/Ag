@@ -44,7 +44,7 @@ _RHETORICAL = rx(r"(?:תגיד[יו]?(?: לי)? )?(?:מה|איך|ככה) (?:את
 _WHATS_WITH = rx(r"מה (?:קורה|המצב|נסגר|קרה|יש) עם ה([א-ת]+)(?: ה[א-ת]+)?(?: שלי| שלנו| אצלי| אצלנו)?(?![א-ת])")
 _URGENT = rx(r"לא (?:יכולה?|יכולים|אוכל) לחכות|(?:זה|לי|לנו) (?:מאוד |ממש |ממש ממש )?דחוף|דחוף (?:לי|לנו|מאוד)|(?:צריכה?|חייבת?|צריכים) את זה (?:היום|עכשיו|דחוף|מהר)|(?:אני )?עובדת? מהבית|(?:יותר מדי|המון) זמן(?![א-ת])")
 _UNCLEAR = rx(r"לא (?:מבינה?|ברור)|(?:מה|על מה) (?:זה|ה)|לא יודעת? (?:מה|על מה|למה)")
-_ABOUT = {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
+_ABOUT = {"billing": "בירור חיוב", "return": "החזרה או החלפה", "status": "לקוח שואל אם זה מוכן", "again": "חזר עם בעיה אחרי טיפול אצלנו", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
           "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "group": "קבוצה גדולה. לתאם מועד", "account": "לבדוק בחשבון של הלקוח", "price": "לקוח קיים מבקש לבדוק את המחיר שלו", "lost_item": "שכח אצלנו משהו"}
 
 
@@ -236,7 +236,7 @@ class Support:
             return Plan(scripted=" ".join(f"{self.line('support_solved')} {self.fill(problem.solved)} {self.line('anything_else')}".split()))
         i = problem.index(target) if target and target != "escalate" else s.step + 1
         if target == "escalate" or i is None or i >= len(problem.steps) or i in s.visited:
-            return self._escalate(problem, first="support_all_done")
+            return self._escalate(problem, first="support_all_done" if any(problem.steps[i].do for i in s.visited) else "")
         s.step, s.part = i, 0
         s.visited.append(i)
         return Plan(scripted=f"{self.line(say)} {self.fill(problem.steps[i].parts[0])}")

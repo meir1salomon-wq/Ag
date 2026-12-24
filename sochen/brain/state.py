@@ -73,6 +73,7 @@ class State:
     used_needs: list[str] = field(default_factory=list)
     priced: list[str] = field(default_factory=list)                # מוצרים שהמחיר שלהם כבר נאמר
     told: set[str] = field(default_factory=set)                    # המילים שכבר אמרנו, כדי ש"ספרי לי עוד" יקבל משהו חדש
+    spoken: list[str] = field(default_factory=list)                # המשפטים שאמרנו, כדי לא לומר אותם שוב מילה במילה
     themes: list[str] = field(default_factory=list)                # סיפורים שכבר הגבנו להם (stories.yaml)
     moments: list[str] = field(default_factory=list)               # מה הלקוח סיפר על חייו: לידה, מעבר, כאב. מגיבים פעם אחת, וזוכרים בפרידה
     promise: str = ""                 # מה הבטחנו, במילים שנאמרו: "טכנאי יתקשר אליך היום"
@@ -90,7 +91,7 @@ class State:
 
     def snapshot(self) -> dict:
         """לתיעוד ב-JSON, בלי אובייקטים."""
-        d = {k: v for k, v in self.__dict__.items() if k not in ("slots", "booked", "declined_slots", "pref", "told", "moving")}
+        d = {k: v for k, v in self.__dict__.items() if k not in ("slots", "booked", "declined_slots", "pref", "told", "moving", "spoken")}
         d["slots"] = [s.key for s in self.slots]
         d["booked"] = self.booked.key if self.booked else None
         return d

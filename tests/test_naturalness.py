@@ -161,7 +161,7 @@ def test_the_same_price_is_never_recited_twice(studio):
     assert c.say("כמה אמרת?").startswith("שיעור ניסיון עולה 60 ₪, ופעמיים בשבוע זה 420 ₪")
 
 
-@pytest.mark.parametrize("text,price", [("ואם אני רוצה פעמיים בשבוע?", "420"), ("ושלוש פעמים?", "540"), ("ומה עם הכרטיסייה?", "650"), ("ואם אני לא אוהבת את השיעור?", "")])
+@pytest.mark.parametrize("text,price", [("ואם אני רוצה פעמיים בשבוע?", "420"), ("ושלוש פעמים?", "540"), ("ומה עם הכרטיסייה?", "650"), ("ואם אני מביאה איתי כלב?", "")])
 def test_and_what_if_is_still_about_the_price(studio, text, price):
     c = studio()
     c.say("כמה זה עולה?")
@@ -329,6 +329,6 @@ def test_details_are_not_collected_like_a_form(studio):
 def test_a_request_without_a_question_mark_is_still_waiting_for_an_answer(studio):
     c = studio()
     c.say("אני רוצה לקבוע שיעור ניסיון")
-    c.s.asks_in_row = 2
+    c.s.asks_in_row, c.s.gender = 2, "f"                     # "תגידי לי רק את השם."
     said = c.say("הראשון")
     assert says(said, "ask_name") and not said.endswith("?") and c.c.patience == 6.5

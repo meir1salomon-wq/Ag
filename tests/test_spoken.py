@@ -158,7 +158,7 @@ def test_an_existing_customer_is_not_sold_what_he_has(isp):
     c = isp()
     c.say("כן שלום אני לקוח שלכם אני עובר דירה בחודש הבא")
     said = c.say("אני רוצה להעביר את האינטרנט לכתובת החדשה")
-    assert says(said, "offer_on") and c.s.waiting == "name" and "להעביר את הקו לכתובת החדשה" in c.store.tickets("galnet")[0]["details"]
+    assert says(said, "move_on") and c.s.waiting == "name" and "להעביר את הקו לכתובת החדשה" in c.store.tickets("galnet")[0]["details"]
     assert says(c.say("בחודש הבא"), "noted_too") and "בחודש הבא" in c.store.tickets("galnet")[0]["details"]
 
 

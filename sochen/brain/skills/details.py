@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ...hebrew.numbers import spell_digits
-from ...hebrew.parse import When, find_phone, find_when
+from ...hebrew.parse import When, find_phone, find_when, number_words
 from ...hebrew.patterns import rx
 from ...hebrew.turns import is_hello
 from .. import signals
@@ -16,6 +16,10 @@ from ..plan import Note, Plan
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
 # "תחזרו אליי אחרי החגים", "תתקשרי מחר". בלי "מתי תחזרו אליי?", שהיא תלונה ולא בקשה
 _CALL_ME = rx(r"(?<!מתי )(?<!למה )(?:ת?חזרו|ת?חזרי|תחזור|תתקשרו|תתקשרי|תתקשר|התקשרו|תצלצלו|תצלצלי|צלצלו|ת?דברו|ת?דברי|תנסו|תנסי|תתפסו|תתפסי|להתקשר|לחזור)(?: שוב)?(?P<me> (?:אליי?|איתי|לי|אותי))?(?![א-ת])|(?<![א-ת])נדבר(?![א-ת])")
+_CALL_BACK_ASKED = rx(r"(?:רוצה|רוצים|צריכה?|מבקשת?|בקש|תבקש[יו]?|אשמח|דורשת?|תדאג[יו]?) ש(?:מישהו |הם |הוא |היא )?(?:יחזרו|יתקשרו|יחזור|יתקשר|תחזרו|תתקשרו)(?! ל(?!י|נו))")
+_EXACT_WHEN = rx(r"(?:תאריך|יום|שעה|מועד|זמן|תשובה)(?: ו?(?:תאריך|יום|שעה|מועד))? (?:מדויק|מדויקת|ברור|ברורה|סופי|סופית|קבוע|קבועה|ודאי)(?![א-ת])|מתי (?:בדיוק |כבר |סוף סוף )?(?:מישהו |הטכנאי |השליח |הוא |היא |זה |הם )?(?:יבוא|יבואו|יגיע|יגיעו|תבואו|תגיעו|תגיע|מגיע|מגיעים|יקרה|יטופל|יסתדר|יתוקן)")
+# "אתם יודעים מי אני", אחרי שאמר את השם: לא שאלה
+_KNOWS_ME = rx(r"(?:אתם|את|אתה|הרי) (?:כבר |בטח )?(?:יודעים|יודעת|יודע|מכירים|מכירה|מכיר) (?:מי אני|אותי|את הפרטים)|יש לכם (?:כבר )?(?:את )?(?:כל )?(?:הפרטים|המספר|הכול)(?: שלי)?")
 _WHEN_CALL = rx(r"(?:מתי|באיזו שעה|איזה יום) (?:את|אתה|אתם|אפשר|נוח לך|נוח לכם|תוכל[ויי]?|אוכל)(?: תוכל[ויי]?| יכול(?:ה|ים|ות)?| פנוי(?:ה|ים|ות)?)? ?(?:להתקשר|לחזור אליי?|שנדבר|לדבר|לתפוס אותך)(?! עם)(?: אליי?| איתי| שוב| הפעם| בפעם הבאה)*")
 BUSY = rx(r"לא (?:ממש |כל כך |בדיוק )*(?:עכשיו|כרגע)(?! (?:לא|רוצה|צריכ|מתאים לי ה))|(?<!לא )(?:אני |קצת |ממש |מאוד |די |נורא |כל כך )+(?:עמוסה?|לחוצה?|עסוקה?)(?![א-ת])")
 _NO_IDEA = rx(r"^(?:אה+|אממ*|האמת)?[, ]*(?:ש?אני )?(?:לא יודעת?|אין לי מושג|לא בטוחה?|קשה לי להגיד|תלוי)[א-ת ]{0,12}[\s.!]*$")
@@ -24,6 +28,7 @@ _WANTS_ELSE = rx(r"(?:רוצה|רציתי|צריכה?|מעניין אותי|תג
 _SEND_ONE = rx(r"(?:תשלח[יו]?|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה) (?:לי |כבר |כאן |פה |פשוט )*(?:מישהו|טכנאי)")
 _PROMISED_WHEN = re.compile(r"(?<![א-ת])(?:היום|מחר|תוך (?:שעה|שעתיים|יום|יומיים|[א-ת\d]+ (?:שעות|ימים|ימי עסקים|דקות)))(?![א-ת])")
 _THANKS_ONLY = rx(r"^(?:אוקיי|טוב|סבבה|יופי|מעולה|אחלה|וואו|אה)?[,. ]*תודה(?: רבה| לך)?(?: רבה| לך)?[\s.!]*$")
+_BEFORE = rx(r"(?<![א-ת])לפני ה?(?:מעבר|כניסה|אירוע|נסיעה|טיסה|חתונה|חג|חגים|מסיבה|יום הולדת|יום ההולדת|לידה|חופש)(?: שלי| שלנו)?(?![א-ת])")
 _BY = rx(r"(?<![א-ת])עד (?:ל)?(?:יום |סוף |ה?שבוע|ה?חודש|מחר|מחרתיים|ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת|ה)|(?:יהיה|יגיע|תספיקו|להספיק|מוכן|מוכנה)(?![א-ת])")
 # "דודי חזן. ותדאגו שזה באמת יקרה!": אחרי השם באה בקשה, והיא לא חלק מהשם
 AND_SO = rx(r"^[\s,.!]*ו?(?:תדאג|תדאגי|תדאגו|תגיד|תגידי|תגידו|תבטיח|תבטיחי|תבטיחו|תוודא|תוודאי|תוודאו|תעשו|תמהרו|תזדרזו|תשתדלו|תנסו|שיבוא|שיבואו|שיתקשר|שיתקשרו|שזה|שמישהו|בבקשה|אני (?:מחכה|מצפה|סומכת?|מקווה)|מקווה|רק ש)(?![א-ת])")
@@ -152,7 +157,7 @@ class Details:
 
     def _collect_name(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
-        asks = "question" in sig and not signals.is_echo_question(text)
+        asks = "question" in sig and not signals.is_echo_question(text) and not (s.name and _KNOWS_ME.search(text))
         if s.name:
             return self._answer_then(text, sig) if asks else self._after_details()
         if "what_now" in sig:
@@ -235,6 +240,8 @@ class Details:
             return None
         s.tries["phone"] = s.tries.get("phone", 0) + 1
         missing = bool(re.search(r"\d", text))
+        if not missing and not number_words(text):              # "תתקנו את זה!": הוא בכלל לא אמר מספר, אז אין מה "לא לתפוס"
+            return Plan(scripted=self.line("need_phone"), sense=self._unclear(sig))
         return Plan(scripted=self.line("ask_phone_missing" if missing else "ask_phone_again"), sense=not missing and self._unclear(sig))
 
     def _collect_phone_ok(self, text: str, sig: set[str]) -> Plan | None:
@@ -258,6 +265,9 @@ class Details:
         """הלקוח מבקש שנתקשר בזמן אחר. לא מנסים להשאיר אותו על הקו: רושמים מתי."""
         s = self.s
         m, when = _CALL_ME.search(text), _WHEN_CALL.search(text)
+        asked = not m and _CALL_BACK_ASKED.search(text)       # "אני רוצה שיחזרו לי היום"
+        if asked and s.did("ticket"):
+            return self._sooner(text)
         if not (m or when) or s.callback or s.waiting in ("callback", "who") or s.booked or "opt_out" in sig:
             return None
         if when and not find_when(text, self.now()):             # "מתי את יכולה להתקשר שוב?"
@@ -273,10 +283,18 @@ class Details:
         s.waiting = "callback"
         return self._collect_callback(text, {"yes"})
 
+    def _sooner(self, text: str) -> Plan:
+        """הפנייה כבר פתוחה, והוא רוצה שיתקשרו מהר יותר. זה נרשם באמת, ואז מבקשים את מה שעוד חסר."""
+        s = self.s
+        self.store.add_to_ticket(self.call_id, "", f'דחוף ללקוח: "{text}"')
+        what = "name" if not s.name and s.tries.get("name", 0) < 3 else "phone" if not s.phone and s.tries.get("phone", 0) < 3 else ""
+        return self._ask(what, self.line("they_know")) if what else Plan(scripted=self.line("they_know"), open=True)
+
     def _when_back(self, text: str, sig: set[str]) -> Plan | None:
         """"מתי יחזרו אליי?" אנחנו לא יודעים מתי, ולא ממציאים. אומרים מתי הצוות עובד, ורושמים מתי נוח לו."""
         s = self.s
-        if "when_back" not in sig or s.waiting in ("callback", "who") or not (s.promised or s.owed or s.callback or s.did("ticket") or s.outcome):
+        exact = s.did("ticket") and s.mode in ("service", "support") and _EXACT_WHEN.search(text)      # "אני צריכה תאריך ושעה ברורה!"
+        if "when_back" not in sig and not exact or s.waiting in ("callback", "who") and not exact or not (s.promised or s.owed or s.callback or s.did("ticket") or s.outcome):
             return None
         if s.waiting == "phone_ok" and "no" not in sig:         # "כן, נכון. אז מתי תהיה לי תשובה?"
             s.phone_confirmed, s.waiting = True, None
@@ -286,6 +304,12 @@ class Details:
         if s.promise and (known := _PROMISED_WHEN.search(s.promise)):      # "טכנאי יתקשר אליך היום". "מתי?"
             s.tries["back_from"], s.waiting, s.callback_ok = s.waiting or "", "callback", True
             return Plan(scripted=self.line("when_back_known", when=f"עוד {known[0]}" if known[0] == "היום" else known[0]))
+        s.tries["when_back"] = s.tries.get("when_back", 0) + 1
+        if s.tries["when_back"] > 1 and s.did("ticket"):       # כבר אמרנו מתי הצוות חוזר. לא חוזרים על זה, ולא ממציאים שעה
+            self.store.add_to_ticket(self.call_id, "", f'דחוף ללקוח: "{text}"')
+            s.waiting = None if s.waiting == "callback" else s.waiting
+            said = self.line("when_back_honest" if s.tries["when_back"] == 2 else "they_know")
+            return self._ask(s.waiting, said) if s.waiting in ("name", "phone") else Plan(scripted=said, open=True)
         back = next_open(self.b.handoff["hours"], self.now()) if self.b.handoff.get("hours") and not self._handoff_open() else ""
         hours = f"הצוות חוזר {back}" if back else str(self.b.handoff.get("hours_text", ""))
         s.tries["back_from"] = s.waiting or ""                # את מה שביקשנו לפני כן עוד צריך
@@ -365,8 +389,10 @@ class Details:
             return Plan(scripted=f"{answer} {tail}")
         if sig & {"what_now", "buy"}:                           # "כן נכון, מה עכשיו?", "איך קונים?". הסיכום עצמו הוא התשובה
             return Plan(scripted=f"{self.line('ticket_next')} {tail}" if nxt and s.did("ticket") else tail)
+        if s.offers_used and (free := self._offer_free(text)):      # "אז כל זה בחינם?", כשכבר אוספים פרטים
+            return Plan(scripted=f"{free} {tail}")
         if self.b.goal != "book" and self._when_is_it(text, sig):
-            return Plan(scripted=f"{self.line('when_by_phone')} {tail}")
+            return Plan(scripted=self.line("phone_for_when") if nxt == "phone" else f"{self.line('when_by_phone')} {tail}")
         return self._llm(Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע."], words=20), text, sig, suffix=tail)
 
     def _add(self, text: str) -> None:
@@ -376,10 +402,11 @@ class Details:
 
     def _deadline(self, text: str) -> str:
         """"וזה יהיה מוכן עד יום חמישי?" אנחנו לא יודעים, ולא מבטיחים. רושמים לצוות, והם יגידו."""
-        if not (self.s.did("ticket") and _BY.search(text) and (when := find_when(text, self.now()))):
+        before = _BEFORE.search(text)                         # "זה יהיה מוכן לפני המעבר?"
+        if not (self.s.did("ticket") and _BY.search(text) and (before or (when := find_when(text, self.now())))):
             return ""
         self._add(text)
-        return self.line("deadline_noted", when=when_phrase(when, self.now()))
+        return self.line("deadline_noted", when=before[0] if before else when_phrase(when, self.now()))
 
     def _told_more(self, text: str) -> Plan:
         """הפנייה כבר רשומה, והוא מספר עוד. מקשיבים ומוסיפים."""
@@ -431,6 +458,8 @@ class Details:
             if s.did(kind):
                 if status:
                     self._lead(status)
+                if kind in ("ticket", "send_info") and not s.phone:      # לא מבטיחים שיחזרו למי שלא השאיר לאן
+                    return self.line("done_no_phone")
                 return self.line("done_noted" if kind == "ticket" and s.promised else key)
         self._lead("ליד חדש")
         s.outcome = s.outcome or "lead"
@@ -483,7 +512,8 @@ class Details:
         elif missed and not cal.starts(now, fresh):
             return Plan(scripted=f"{self.line('slot_near', when=when_phrase(fresh, now))} {self._options(heard=When(day=fresh.day))}")
         else:
-            lead = self.line("slot_missed" if missed else "slot_open" if s.tries["slot"] == 1 else "slot_again")
+            calm = s.tries.get("risk") or "pain" in s.moments or "life:pain" in sig      # "כואבת לי השן". "מעולה, יש לי פנוי..." זה לא הטון
+            lead = self.line("slot_missed" if missed else ("slot_open_calm" if calm else "slot_open") if s.tries["slot"] == 1 else "slot_again")
         return Plan(scripted=f"{lead} {self._options()}")
 
     def _when(self) -> str:
@@ -562,6 +592,9 @@ class Details:
             if answer := self._known_answer(text, sig):
                 return Plan(scripted=f"{answer} {back}")
             return self._llm(Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע."], words=20), text, sig, suffix=back)
+        if s.slots and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):      # "כואבת לי השן כבר שבוע", באמצע בחירת שעה
+            s.used_needs.append(need)
+            return Plan(scripted=f"{self.fill(need)} {self._options('slot_which')}")
         s.tries["slot"] = s.tries.get("slot", 0) + 1
         if s.tries["slot"] > 4:
             return self._ask("callback", self.line("slot_later"))
@@ -581,7 +614,8 @@ class Details:
         self.act("book", slot=slot.key, what=cal.what)
         if s.name and s.phone:
             return self._after_details()
-        return self._ask("phone" if s.name else "name", self.line("slot_saved", a=phrase(slot, self.now())))
+        what = f"{self._what()}, " if s.people > 1 else ""      # "שולחן לחמישה, היום בשמונה": אומרים את המספר, כדי שיוכלו לתקן
+        return self._ask("phone" if s.name else "name", self.line("slot_saved_for" if what else "slot_saved", a=f"{what}{phrase(slot, self.now())}"))
 
     def _rebook(self, when: When | None) -> Plan:
         """הלקוח רוצה מועד אחר. הקודם נשאר שמור עד שבוחרים."""

@@ -124,17 +124,24 @@ def hours_answer(config: dict, question: str, now: datetime) -> str:
         return re.sub(r"^כן, ", "", said) if _WHICH_HOUR.search(question) else said
     m = re.search(r"(?<![א-ת])ב?(?:יום )?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)(?![א-ת])", question)
     day = m.group(1) if m else None
-    if not day and (r := re.search(r"היום|עכשיו|מחר", question)):
-        day = DAY_NAMES[(now.date() + timedelta(days=r.group(0) == "מחר")).weekday()]
+    near_day = ""
+    if not day and (r := re.search(r"היום|עכשיו|מחר(?!תיים)", question)):
+        day, near_day = DAY_NAMES[(now.date() + timedelta(days=r.group(0) == "מחר")).weekday()], "מחר" if r.group(0) == "מחר" else "היום"
+        if r.group(0) == "עכשיו" and day in hours:            # "אתם פתוחים עכשיו?"
+            a, b = hours[day]
+            if a <= now.time() < b:
+                return f"כן, אנחנו פתוחים עד {clock(b.hour, b.minute)}."
+            if now.time() < a:
+                return f"עוד לא, פותחים היום ב{clock(a.hour, a.minute)}."
     if day in hours and len(question.split()) <= 8 and (edge := _EDGE.match(question)):       # "עד מתי?", אחרי שכבר שמע את השעות של היום הזה
         t = hours[day][0 if edge[1] else 1]
         return f"{'מ' if edge[1] else 'עד '}{clock(t.hour, t.minute)}."
     if day in hours:
-        return f"{_on(day)} אנחנו פתוחים {_span(hours[day])}."
+        return f"{near_day or _on(day)} אנחנו פתוחים {_span(hours[day])}."
     if day:                                                    # סגור. במקום כל השעות, היום הכי קרוב שכן פתוח
         order = _WEEK[_WEEK.index(day) + 1:] + _WEEK[:_WEEK.index(day)]
         near = "שישי" if day == "שבת" and "שישי" in hours else next(d for d in order if d in hours)
-        return f"{_on(day)} אנחנו סגורים, ו{_on(near)} פתוחים {_span(hours[near])}."
+        return f"{near_day or _on(day)} אנחנו סגורים, ו{_on(near)} פתוחים {_span(hours[near])}."
     return hours_text(hours)
 
 

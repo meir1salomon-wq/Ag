@@ -8,6 +8,16 @@ from ..plan import Plan
 from .money import MY_CASE, figures
 
 _COMPLAIN = rx(r"להתלונן|תלונה|מתלוננת?")
+# "השירות היה נוראי": עוד לא סיפר מה קרה. "חיכינו שעה לאוכל": כבר סיפר
+_VAGUE = rx(r"(?:שירות|יחס|ביקור|חוויה|אירוח|אוכל|ארוחה|טיפול)(?: [א-ת]+){0,2} (?:נוראי?ת?|נוראה|גרועה?|גרוע|על הפנים|מזעזעת?|איום|איומה|מתחת לכל ביקורת|מביישת?|מאכזבת?)|מאוכזב|התאכזב|אכזבתם")
+_WHAT_HAPPENED = rx(r"חיכי|המתנ|התעלמ|צעק|שבור|קרוע|פגום|מלוכלך|קר(?![א-ת])|שרוף|מצאתי|שברתם|הרסתם|לא (?:הגיע|קיבלתי|חזרו|ענו)|אמרו לי|אמרה לי|אמר לי")
+_PICK_UP = rx(r"מתי (?:אפשר |אני יכולה? |נוכל |אוכל )(?:לבוא )?(?:לאסוף|לקחת) (?:את ה|אות)")      # מי ששואל מתי לאסוף כבר השאיר אצלנו משהו
+_COVER = rx(r"אחריות(?! (?:של הלקוח|הלקוח|המזמין))")
+_BY_US = rx(r"(?<![א-ת])(?:אצלכם|מכם|שלכם|תיקנתם|טיפלתם|התקנתם|החלפתם|עשיתם|הרכבתם|צבעתם|ניקיתם|סידרתם)(?![א-ת])")
+_WRONG_SINCE = rx(r"(?<![א-ת])ו?(?:עכשיו|מאז|שוב|עדיין|היום|אתמול|אחרי (?:יום|יומיים|שבוע|חודש)|אבל|כבר)(?: [א-ת]+){0,4}? (?:עוש(?:ה|ים) רעש|מרעיש(?:ה|ים)?|כואב(?:ת|ים|ות)?|נשבר(?:ה|ו)?|התקלקל(?:ה|ו)?|דולפ?ת?|נוזלת?|נופלת?|נפל(?:ה|ו)?|רועדת?|מצפצפת?|מהבהבת?|נדלק(?:ה|ת)?|"
+                  r"התנפח(?:ה)?|נפוח(?:ה)?|מדממת?|מתקלפת?|התקלפה?|נסדקה?|לא (?:עובדת?|מניע|נדלקת?|נסגרת?|מחזיקה?|בסדר|טובה?|תקינ?ה?|יוצאת?)|יש (?:לי |לו |לה |שם )?(?:בעיה|רעש|רעשים|נזילה|נפיחות|כאבים|כאב|סדק)|אותה (?:בעיה|תקלה)|אותו (?:דבר|רעש)|חזר(?:ה|ו)?)(?![א-ת])")
+_READY = rx(r"(?:ה[א-ת]+|הוא|היא|הם|הן|זה)(?: שלי| שלנו)? (?:כבר )?(?:מוכנה?|מוכנים|מוכנות)[\s?.!]*$|מתי (?:אפשר |אני יכולה? |נוכל )?(?:לאסוף|לבוא לקחת|לקחת אות|יהיה מוכן|תהיה מוכנה|יהיו מוכנים|זה יהיה מוכן|הוא יהיה מוכן|היא תהיה מוכנה)")
+_RETURNS = rx(r"להחזיר|מחזירים|החזרה|החזר|להחליף|מחליפים|החלפה|בחזרה")
 _ELSEWHERE = rx(r"(?<![א-ת])ה?קודמ?(?:ת|ים)?(?![א-ת])|אצל(?!כם)|(?:מקום|סטודיו|ספק|חברה|מכון) אחרת?")
 _MOVING = rx(r"(?<![א-ת])(?:עובר(?:ת|ים)?|עברתי|עברנו|לעבור) (?:עכשיו |בקרוב |החודש |השבוע |בחודש הבא )*(?:דירה|בית|כתובת|לגור)|מעבר דירה|כתובת חדשה|(?:החלפתי|החלפנו|לשנות|לעדכן) (?:את ה)?כתובת")
 _WHAT_TO_DO = rx(r"מה (?:עושים|קורה|אני עושה|צריך לעשות|עליי לעשות)|איך (?:מעבירים|אני מעבירה?|עושים|זה עובד)|(?:אפשר|צריכה?|רוצה|רציתי) (?:להעביר|לעדכן|לשנות|להזיז)")
@@ -35,7 +45,7 @@ class Service:
     def _client_call(self, text: str, sig: set[str]) -> Plan | None:
         if sig & {"cancel", "bye", "want_human", "visit_cancel", "visit_move"}:
             return None
-        return self._complain(text, sig) or self._nobody_came(text, sig) or self._better(text, sig) or self._choose(text, sig) or self._errand(text, sig)
+        return self._came_undone(text, sig) or self._complain(text, sig) or self._nobody_came(text, sig) or self._better(text, sig) or self._choose(text, sig) or self._errand(text, sig)
 
     # ---- משהו אצלנו לא היה בסדר
 
@@ -47,11 +57,29 @@ class Service:
                 or s.mode == "sales" and not _COMPLAIN.search(text) or _ELSEWHERE.search(text) or "billing" in sig or "question" in sig and not told:
             return None
         s.mode, s.client = "service", True
-        if not told and len(text.split()) <= 6 and _COMPLAIN.search(text):
+        if not told and (len(text.split()) <= 6 and _COMPLAIN.search(text) or _VAGUE.search(text) and not _WHAT_HAPPENED.search(text)):
             s.tries["complaint"] = s.turn
             return Plan(scripted=self.line("complaint_open"))
         s.topic = ". ".join(self.said[-2:] if told else [text])[:200]
         return self._escalate(None, "complaint")
+
+    def _came_undone(self, text: str, sig: set[str]) -> Plan | None:
+        """"עשיתי אצלכם טיפול לפני שבוע, ועכשיו האוטו עושה רעש". לא מוכרים לו עוד טיפול: מתנצלים, מזכירים את האחריות, ומעבירים."""
+        s = self.s
+        if s.did("ticket") or not (_BY_US.search(text) and _WRONG_SINCE.search(text)) or self._find_problem(text) or sig & {"cancel", "billing", "return_item"}:
+            return None
+        s.mode, s.client, s.topic = "service", True, text[:200]
+        cover = next((self.fill(x) for x in self.b.policies if _COVER.search(x)), "")
+        return self._escalate(None, "again", lead=f"{self.line('sorry_again')} {cover.rstrip('.')}{'.' if cover else ''}".strip())
+
+    def _apologise(self, text: str, sig: set[str]) -> Plan | None:
+        """"אני צריכה התנצלות אמיתית". אומרים סליחה, פשוט ובלי להסביר."""
+        s = self.s
+        if "sorry" not in sig or not (s.client or s.did("ticket") or s.tries.get("calm")) or s.tries.get("sorry"):
+            return None
+        s.tries["sorry"] = 1
+        rest = self._question(s.waiting) if s.waiting in ("name", "phone") else ""
+        return Plan(scripted=f"{self.line('sorry_truly')} {rest}".strip(), open=not rest)
 
     def _nobody_came(self, text: str, sig: set[str]) -> Plan | None:
         """"הטכנאי לא הגיע", "אף אחד לא חזר אליי". לא חוקרים אותו: מתנצלים ומטפלים."""
@@ -197,6 +225,10 @@ class Service:
         if bigger:
             alike = [p for p in choices if not now or p.per == now.per]      # "מנוי גדול יותר" הוא לא כרטיסייה
             p = next((p for p in alike if now and p.price > now.price), alike[-1])
+            if p is one:                                     # כבר על הכי גדול, והוא מבקש עוד יותר
+                s = self.s
+                s.waiting = "choice"
+                return Plan(scripted=self.line("choice_no_bigger"))
             most = p is alike[-1]
         else:
             p, most = choices[0], True
@@ -273,6 +305,13 @@ class Service:
         if _WHERE_IS.search(text) and not self.b.calendar.get("what"):      # "מה קורה עם הטכנאי?". אנחנו לא רואים איפה הוא, וזה מה שצריך לומר
             s.mode, s.client, s.topic = "service", True, text[:200]
             return self._escalate(None, "no_show", first="where_is")
+        if "return_item" in sig and not ("question" in sig and not s.client and "existing" not in sig):      # "אני רוצה להחזיר את המזרן, הוא קשה לי"
+            rule = next((self.fill(x) for x in (self.know.answer(text), *self.b.policies) if x and _RETURNS.search(x)), "")
+            s.mode, s.client, s.topic = "service", True, text[:200]
+            return self._escalate(None, "return", lead=rule if not rule or rule.endswith((".", "!")) else f"{rule}.")
+        if _READY.search(text) and "question" in sig and (_PICK_UP.search(text) or s.client or "existing" in sig or _BY_US.search(text)) and not self.know.answer(text):      # "האוטו שלי אצלכם מאתמול, הוא מוכן?"
+            s.mode, s.client, s.topic = "service", True, text[:200]
+            return self._escalate(None, "status")
         if s.tries.get("lost_item") == s.turn - 1:
             s.topic = ". ".join(self.said[-2:])[:200]
             return self._escalate(None, "lost_item")

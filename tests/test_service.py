@@ -63,8 +63,8 @@ def test_but_he_may_decide_to(isp):
 def test_moving_house(isp):
     c = isp()
     said = c.say("אהלן אני עובר דירה מה עושים עם האינטרנט")
-    assert "להעביר את הקו לכתובת החדשה" in said and says(said, "retention_activate")
-    assert says(c.say("לרמת גן"), "offer_on") and "לרמת גן" in tickets(c)[0]["details"]
+    assert "להעביר את הקו לכתובת החדשה" in said and says(said, "moving_when")
+    assert says(c.say("לרמת גן"), "move_on") and "לרמת גן" in tickets(c)[0]["details"]
 
 
 def test_whoever_moves_and_looks_for_internet_is_a_buyer(isp):
@@ -198,7 +198,7 @@ def test_a_gift_is_chosen_and_not_scheduled(studio):
 def test_are_you_open_is_not_an_opening_for_an_interview(studio):
     c = studio()
     said = c.say("היי אתם עובדים מחר")
-    assert "ביום חמישי אנחנו פתוחים" in said and says(said, "book_after_hours") and "פילאטיס" not in said
+    assert "מחר אנחנו פתוחים" in said and says(said, "book_after_hours") and "פילאטיס" not in said
     assert "בערב חג אנחנו פתוחים משמונה בבוקר עד אחת" in c.say("ובערב חג")
     c.say("אה אוקיי תודה")
     assert c.s.mode == "service" and not c.s.pitched

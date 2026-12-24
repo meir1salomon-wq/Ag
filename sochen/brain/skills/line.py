@@ -51,10 +51,10 @@ class Line:
             s.waiting, self.last_reply = s.tries.pop("line_from", "") or None, str(s.tries.get("line_said", ""))
         if _SLOWER.search(text):
             s.pace = 0.86 if s.pace == 1.0 else 0.78
-            return Plan(scripted=f"{self.line('slower_ok')} {self._again()}")
+            return Plan(scripted=f"{self.line('slower_ok')} {self._again()}", again=True)
         if _LOUDER.search(text):
             s.loud = 1.6 if s.loud < 1.6 else 2.0
-            return Plan(scripted=f"{self.line('louder_ok')} {self._again()}")
+            return Plan(scripted=f"{self.line('louder_ok')} {self._again()}", again=True)
         if _CANT_HEAR.search(text):
             s.loud, s.tries["line"] = max(s.loud, 1.4), s.tries.get("line", 0) + 1
             if s.waiting == "who":
@@ -63,17 +63,17 @@ class Line:
                 s.tries |= {"line_from": s.waiting or "", "line_said": self._again()}
                 s.waiting = "line"
                 return Plan(scripted=self.line("line_bad"))
-            return Plan(scripted=f"{self.line('line_sorry')} {self._again()}")
+            return Plan(scripted=f"{self.line('line_sorry')} {self._again()}", again=True)
         if s.waiting == "who":
             return None
         if s.turn > 1 and _HEAR_ME.search(text):
-            return Plan(scripted=f"{self.line('hear_you')} {self._again(ask=True)}")
+            return Plan(scripted=f"{self.line('hear_you')} {self._again(ask=True)}", again=True)
         if _HEAR_OK.search(text):
-            return Plan(scripted=f"{self.line('ack')} {self._again(ask=True)}")
+            return Plan(scripted=f"{self.line('ack')} {self._again(ask=True)}", again=True)
         if "?" not in text and _AGAIN.search(text):
-            return Plan(scripted=f"{self.line('say_again')} {self._again()}")
+            return Plan(scripted=f"{self.line('say_again')} {self._again()}", again=True)
         if _CONFUSED.search(text) and s.mode != "support":
-            return Plan(scripted=f"{self.line('say_again')} {self._again()}") if s.waiting else self._in_other_words(text, sig)
+            return Plan(scripted=f"{self.line('say_again')} {self._again()}", again=True) if s.waiting else self._in_other_words(text, sig)
         return None
 
     def _again(self, ask: bool = False) -> str:
@@ -98,7 +98,7 @@ class Line:
             return self._collect_callback(text, set())
         if "no" in sig or _HEAR_OK.search(text):
             s.waiting = s.tries.pop("line_from", "") or None
-            return Plan(scripted=f"{self.line('line_go_on')} {s.tries.get('line_said', '')}".strip())
+            return Plan(scripted=f"{self.line('line_go_on')} {s.tries.get('line_said', '')}".strip(), again=True)
         if not about_line(text):
             s.waiting = s.tries.pop("line_from", "") or None
         return None
