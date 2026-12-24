@@ -31,7 +31,7 @@ export default async function setup(root) {
       now.problem ? h("div", { class: "note bad" }, icon("circle-alert"), h("span", {}, now.problem)) : null,
       now.error ? h("div", { class: "note bad", role: "alert" }, icon("circle-alert"), h("span", {}, now.error)) : null,
       over && h("section", { class: "card pad stack tight" }, h("h2", {}, "הסוכן מוכן"),
-        h("p", {}, `אומדן זמן העיבוד המקומי הוא ${now.speed.wait}. ${now.speed.verdict}`),
+        h("p", {}, `לפי הבדיקה, תשובה חדשה מוכנה תוך ${now.speed.wait}. ${now.speed.verdict}`),
         h("p", { class: "small soft" }, `הקשבה ${fmt.num(now.speed.hear)} שנ׳, חשיבה ${fmt.num(now.speed.think)} שנ׳, דיבור ${fmt.num(now.speed.speak)} שנ׳. משפטים קבועים מוקלטים מראש ונשמעים מיד.`),
         !now.speed.clear && h("div", { class: "note warn" }, icon("triangle-alert"), h("span", {}, `כשהסוכן הקשיב לעצמו הוא שמע "${now.speed.heard}". ייתכן שיש בעיה בקול או בתמלול.`)),
         h("p", {}, h("a", { class: "btn primary", href: "#/talk" }, icon("phone"), "לשיחה ראשונה"))),

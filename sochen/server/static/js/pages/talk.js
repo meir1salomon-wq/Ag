@@ -72,7 +72,7 @@ export default function talk(root) {
       if (e.heard) { reply.words.textContent = `${e.heard}...`; reply.extra.append("הלקוח נכנס לדברים"); } else { reply.el.remove(); merged = on.lastCustomer; }
       reply = null;
     },
-    timing: (e) => { reply?.extra.append(h("span", { class: "num", title: `קול ראשון ${e.wait} · תמלול ${e.stt ?? "?"} · טקסט ${e.text ?? "?"} · קול ${e.voice ?? "?"}` }, e.answer == null ? `קול ראשון תוך ${fmt.num(e.wait)} שנ׳` : `תשובה תוך ${fmt.num(e.answer)} שנ׳`)); },
+    timing: (e) => { reply?.extra.append(h("span", { class: "num", title: `תגובה ראשונה ${e.wait} · תמלול ${e.stt ?? "?"} · טקסט ${e.text ?? "?"} · קול ${e.voice ?? "?"}` }, e.answer == null ? `תגובה תוך ${fmt.num(e.wait)} שנ׳` : `תשובה תוך ${fmt.num(e.answer)} שנ׳`)); },
     card,
     transfer: (e) => { log.append(h("p", { class: "event" }, "השיחה מועברת לנציג אנושי ", phone(e.to))); bottom(); },
     ended() { /* הצ'אט הסתיים. הסיכום מגיע אחרי הסגירה */ },

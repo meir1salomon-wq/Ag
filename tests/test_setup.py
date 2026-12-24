@@ -198,7 +198,7 @@ def test_whole_installation(tmp_path, fake, monkeypatch):
     assert (tmp_path / "models/whisper-he/model.bin").exists() and (tmp_path / "models/blue/onnx/a.onnx").exists() and not s.missing()
     cfg = load_config(tmp_path)
     assert cfg.llm.model == "gemma4:12b" and cfg.stt.device == "cuda" and cfg.stt.precision == "int8_float16"
-    assert s.snapshot()["speed"]["total"] == 0.9 and "טבעית" in s.snapshot()["speed"]["verdict"]
+    assert s.snapshot()["speed"]["total"] == 0.9 and "זה מהיר" in s.snapshot()["speed"]["verdict"]
 
 
 def test_slow_machine_gets_the_smaller_model(tmp_path, fake, monkeypatch):

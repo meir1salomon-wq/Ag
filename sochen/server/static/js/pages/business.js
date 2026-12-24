@@ -7,7 +7,7 @@ import { app, heading, reload } from "../main.js";
 const drafts = {};                 // שינויים שעוד לא נשמרו נשארים גם כשעוברים למסך אחר
 let view = "form";
 
-const GOALS = [["lead", "להשאיר פרטים"], ["book", "לקבוע פגישה או תור"], ["order", "בקשת הזמנה לצוות"]];
+const GOALS = [["lead", "להשאיר פרטים"], ["book", "לקבוע פגישה או תור"], ["order", "לקבל הזמנה"]];
 const REASONS = [["price", "מחיר"], ["not_using", "לא משתמשים"], ["moving", "מעבר דירה"], ["unhappy", "לא מרוצים"], ["competitor", "הצעה אחרת"], ["pause", "הפסקה זמנית"]];
 const VOICES = { noa: "נועה", maya: "מאיה", lily: "לילי", tamar: "תמר", shira: "שירה", yael: "יעל", emma: "אמה", sara: "שרה", adam: "אדם", daniel: "דניאל", david: "דוד", jonathan: "יונתן", ethan: "איתן", michael: "מיכאל", ariel: "אריאל" };
 

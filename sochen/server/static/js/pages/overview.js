@@ -23,14 +23,15 @@ export default async function overview(root) {
       fill(body, h("div", { class: "card" }, empty("עוד לא היו שיחות", "אחרי השיחה הראשונה יופיעו כאן התוצאות, ההתנגדויות של הלקוחות ומהירות התגובה.", h("a", { class: "btn primary", href: "#/talk" }, "לשיחה ראשונה"))));
       return;
     }
+    const answer = st.answer_wait ?? st.wait;                 // בשיחות ישנות נמדד רק הזמן עד הקול הראשון
     const rate = (x) => (x.talks ? Math.round((100 * x.won) / x.talks) : 0), was = st.before;
     const kpi = (label, value, delta) => h("div", { class: "kpi" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value), h("div", { class: "delta" }, delta));
     fill(body,
       h("section", { class: "card kpis", "aria-label": "מספרים עיקריים" },
         kpi("שיחות עם לקוחות", fmt.num(st.talks), change(st.talks, was.talks)),
         kpi("הגיעו למטרה", fmt.percent(st.won, st.talks), was.talks ? change(rate(st), rate(was), (n) => `${n} נקודות`) : `${fmt.num(st.won)} שיחות`),
-        kpi("זמן עד תשובה", st.answer_wait == null ? "אין נתונים" : [fmt.num(st.answer_wait), h("small", {}, " שניות")],
-          st.wait == null ? "חציון, מסוף דברי הלקוח" : `חציון · קול ראשון תוך ${fmt.num(st.wait)} שנ׳`),
+        kpi("זמן עד תשובה", answer == null ? "אין נתונים" : [fmt.num(answer), h("small", {}, " שניות")],
+          st.answer_wait == null || st.wait == null ? "ברוב השיחות, מהרגע שהלקוח סיים" : `ותגובה ראשונה תוך ${fmt.num(st.wait)} שנ׳`),
         kpi("זמן שיחה", [fmt.num(Math.round(st.seconds / 60)), h("small", {}, " דקות")], st.talks ? `${fmt.length(st.seconds / st.talks)} בממוצע` : "")),
       chart("שיחות לפי יום", () => daily(st.daily), ["יום", "שיחות", "הגיעו למטרה"], st.daily.filter((d) => d[1]).reverse().map(([d, c, w]) => [fmt.day(d), c, w])),
       h("div", { class: "two" },
