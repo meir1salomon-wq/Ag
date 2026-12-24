@@ -86,6 +86,10 @@ _SURE = 0.4
 _SURER = {"bye": 0.55, "opt_out": 0.65, "cancel": 0.5, "refuse": 0.5, "human": 0.5, "problem": 0.5}        # כאן טעות עולה ביוקר
 _LIKELY = 0.27                                   # מספיק טוב כשהמודל לא הספיק לענות
 
+# "להתייעץ" במשפט שאין בו אף אדם אחר היא כמעט תמיד טעות: "אני אבדוק את השעות, תודה"
+_SOMEONE = re.compile(r"אי?שתי|(?<![א-ת])ה?אי?שה|בעל|שות[פף]|הורים|אי?מא|אבא|בוס|מנהל|חבר|הזוג|משפחה|יחד|אית[והם]|(?<![א-ת])ו?(?:הוא|היא|הם|לו|לה|אותו|אותה)(?![א-ת])|בבית|מישה|אחות|"
+                      r"(?<![א-ת])אח(?:י|ים)?(?![א-ת])|ילד|(?<![א-ת])ה(?:בן|בת)(?![א-ת])|יעץ|יועץ|רופא|רואה חשבון|עורך דין|מנכ|ישיבה|ועד|הנהל|אישור|לבד|שנינו|שתינו|לא רק|שמחליט|מטפל|סבתא|צוות")
+
 _TAG = re.compile(r"^\s*\[\s*([^\]\n]{1,20}?)\s*\]\s*[:,.]?\s*")
 
 
@@ -105,6 +109,7 @@ def clear(sig: set[str]) -> bool:
 def read(text: str, mode: str, sig: set[str] = frozenset(), n: int = 4) -> Reading:
     """משווה את המשפט למאגר."""
     ranked = said().rank(text, tuple(f"{_ALWAYS} {_BY_MODE.get(mode, _BY_MODE['service'])}".split()))
+    ranked = [x for x in ranked if x[0] != "consult" or _SOMEONE.search(text)]
     key, score = ranked[0]
     if score >= _SURER.get(key, _SURE) and (key not in _SURER or " " in text.strip()):          # "תודה" לבד היא לא פרידה
         return Reading(sure=MOVES[key])

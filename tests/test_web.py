@@ -167,6 +167,7 @@ def test_export_is_safe_to_open_in_excel(web):
     r = c.get("/api/export/leads.csv")
     rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
     assert rows[0]["phone"] == "050-1234567" and rows[0]["name"].startswith("'=") and rows[0]["interest"] == "סיב, 1000 \"מגה\""
+    assert "people" in c.get("/api/export/bookings.csv").text.splitlines()[0]
     assert c.get("/api/export/calls.csv").status_code == 404
 
 

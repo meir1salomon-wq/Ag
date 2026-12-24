@@ -41,6 +41,7 @@ def figures(text: str, bare: bool = False) -> dict[str, int]:
         elif n and bare:
             out.setdefault("pays", n)
     return out
+MY_CASE = rx(r"(?:ש?יתחשבו|להתחשב|ש?יבדקו|ש?תבדקו|לבדוק|ש?יסתכלו|ש?ישקלו) (?:[א-ת]+ )?(?:ב?מקרה שלי|אצלי|עליי|אותי|בי|את המחיר שלי|את החשבון שלי)|ה?מקרה שלי(?![א-ת])")
 
 
 class Money:
@@ -101,6 +102,9 @@ class Money:
                 return Plan(scripted=f"{said} {ask}")
             s.tries["pays"] = s.turn
             return Plan(scripted=self.line("what_you_pay"))
+        if not ours and offer.more and ("question" in sig or "נכון" in text) and _SAVES.search(text):      # "זה פחות ממה שאני משלם, נכון?" על הצעה שאין לה מחיר חודשי
+            s.tries["terms"] = 1
+            return Plan(scripted=f"{self.fill(offer.more)} {ask}")
         if _MY_BILL.search(text):
             s.tries["pays"] = s.turn
             return Plan(scripted=self.line("cant_see_bill"))

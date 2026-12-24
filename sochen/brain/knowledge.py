@@ -19,7 +19,7 @@ _STOP = set("""
 """.split())
 _SYN = {"עולה": "מחיר", "עלות": "מחיר", "תעריף": "מחיר", "מחירון": "מחיר", "עולים": "מחיר", "לבטל": "ביטול",
         "מבטלים": "ביטול", "לעזוב": "ביטול", "כתובת": "מיקום", "נמצאים": "מיקום", "ממוקמים": "מיקום", "איפה": "מיקום", "היכן": "מיקום",
-        "פתוחים": "שעות", "פתוח": "שעות", "סגורים": "שעות", "פריסה": "תשלומים", "אשראי": "תשלומים", "היריון": "הריון", "בהיריון": "הריון", "חנייה": "חניה", "חונים": "חניה",
+        "פתוחים": "שעות", "פתוח": "שעות", "סגורים": "שעות", "תשלומים": "פריסה", "לפרוס": "פריסה", "אשראי": "תשלום", "לשלם": "תשלום", "משלמים": "תשלום", "מזומן": "תשלום", "היריון": "הריון", "בהיריון": "הריון", "חנייה": "חניה", "חונים": "חניה",
         "לחנות": "חניה", "מחנים": "חניה", "ראוטר": "נתב", "מודם": "נתב",
         "מראש": "קודם", "החזרים": "החזר",      # "לבטל מראש" לא מדבר על הראש
         "שתי": "שני", "שתיים": "שני", "שתים": "שני", "חמישה": "חמש", "שישה": "שש", "אחת": "אחד",
@@ -31,7 +31,7 @@ def stem(word: str) -> str:
     w = _SYN.get(word, word)
     while len(w) > 3 and w[0] in "והבלכמש":
         w = _SYN.get(w[1:], w[1:])
-    w = w.translate(_FIN)
+    w = re.sub("ייה$", "יה", w.translate(_FIN))              # "כרטיסייה" ו"כרטיסיה". "פעמיים" ו"פעמים" הן לא אותו דבר
     for suf in ("יות", "ות", "ימ", "ית", "ה", "ת", "י"):
         if w.endswith(suf) and len(w) - len(suf) >= 3:
             return w[: -len(suf)]
@@ -41,6 +41,7 @@ def stem(word: str) -> str:
 _LIGHT = {stem(w) for w in "מקום במקום נוח נוחה באזור בסביבה לגבי בנושא בעניין קל קרוב בערך מסודר טובה תוכנית מעשי דברים פרטים מידע".split()}      # "יש חניה נוחה במקום?" היא "יש חניה?"
 
 
+_MAYBE_ONE_DAY = {stem(w) for w in "קורה יקרה נגיד נניח פתאום ארצה נרצה אצטרך אחליט באמצע פעם יום אחד סתם".split()}
 _DIGIT = {"1": "אחד", "2": "שני", "3": "שלוש", "4": "ארבע", "5": "חמש", "6": "שש", "7": "שבע", "8": "שמונה", "9": "תשע", "10": "עשר"}      # "אנחנו 4" הוא "ארבעה"
 
 
@@ -62,7 +63,8 @@ _WHAT_IS = re.compile(r"(?:^|[^א-ת])מה ז(?:ה|את|ו|אומרת) (?!כול
 
 
 class Knowledge:
-    def __init__(self, facts: list[str], faq: list[tuple[str, str]] = ()):
+    def __init__(self, facts: list[str], faq: list[tuple[str, str]] = (), rules: list[str] = ()):
+        self.rules = [(set(tokens(r)), r) for r in rules]
         self.facts, self.own = facts, " ".join(facts)
         self.faq = [(set(tokens(x)), set(tokens(a)), a) for q, a in faq for x in q.split("?") if x.strip()]      # כמה ניסוחים של אותה שאלה, בשורה אחת
         self.docs = [Counter(tokens(f)) for f in facts]
@@ -72,7 +74,7 @@ class Knowledge:
         n = len(facts)
         self.idf = {t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()}
 
-        self.rare = max(self.idf.values(), default=1.0)
+        self.common, self.rare = df, max(self.idf.values(), default=1.0)
 
     def answer(self, question: str) -> str:
         """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה: רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
@@ -80,14 +82,20 @@ class Knowledge:
         asked = set(tokens(_ASIDE.sub(" ", there)))
         asked = asked - (_LIGHT if there == question else _LIGHT - {"אזור"}) or asked
         best, top = "", 0.0
+
+        def w(words: set[str]) -> float:
+            return sum(self.idf.get(t, self.rare) for t in words)      # מילה שלא מוכרת לעסק היא סימן לשאלה אחרת
         what_is = _WHAT_IS.search(question)                  # "מה זה נתב?" מבקש הסבר, ולא את מה שכתוב על הנתב
         for q, a, text in self.faq:
             if not asked or not q or not asked & q or what_is and len(asked) == 1:
                 continue
-            w = lambda ts: sum(self.idf.get(t, self.rare) for t in ts)      # מילה שלא מוכרת לעסק היא סימן לשאלה אחרת
             ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)
             if ours >= 0.5 and theirs >= 0.62 and ours + theirs > top:
                 best, top = text, ours + theirs
+        if not best and not what_is:                         # "אפשר לשלם באשראי?", "ואם ארצה להקפיא?": כתוב בכללים של העסק
+            asked = asked - _LIGHT - _MAYBE_ONE_DAY or asked
+            fit = [(w(asked & words) / w(asked), r) for words, r in self.rules if any(self.common[t] <= 2 for t in asked & words)]      # "המנוי" לבד מופיע בכל מקום
+            top, best = max((x for x in fit if x[0] >= 0.8), default=(0.0, ""))
         if not best and (m := _SUCH_AS.search(question)):    # "ומה לגבי משהו מעשי, כמו חניה?"
             return self.answer(m[1])
         return best

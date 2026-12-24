@@ -8,6 +8,7 @@ from __future__ import annotations
 from ...hebrew.patterns import rx
 from ..business import Offer
 from ..plan import Plan
+from .money import MY_CASE
 
 _PLACES = (r"(?:ה?צפון|ה?דרום|ה?מרכז|ה?שרון|ה?גליל|ה?נגב|אילת|חיפה|ירושלים|תל אביב|באר שבע|אשדוד|אשקלון|נתניה|חולון|בת ים|ראשון|רחובות|פתח תקווה|רמת גן|גבעתיים|הרצליה|רעננה|כפר סבא|"
            r"הוד השרון|מודיעין|חדרה|עפולה|נהריה|עכו|טבריה|צפת|קריי?ת [א-ת]+|קיבוץ|מושב|יישוב|חו\"ל|אמריקה|אירופה|הורים|דירה|בית)")
@@ -117,6 +118,9 @@ class Retention:
                 return self._in_writing()
             if no or sig & {"obj:think", "obj:later", "obj:consult", "mood:happy"}:
                 return self._leave_open()
+        if s.offers_used and not s.leaving and not wants_out and MY_CASE.search(text):      # "שיתחשבו במקרה שלי": לקוח שלא ביקש לעזוב, ורוצה תשובה מהצוות
+            s.mode = "service"
+            return self._escalate(None, "price", first="my_case")
         if s.offers_used and undecided and s.tries.get("thinking"):      # כבר הצענו לשלוח בכתב, והוא עדיין חושב. לא לוחצים, ושום דבר לא מתבטל
             return self._leave_open()
         if s.offers_used and not wants_out and "question" not in sig and not s.tries.get("thinking") and (undecided and _NEED_TIME.search(text) or _WITH_SOMEONE.search(text) or "obj:consult" in sig or s.tries.get("probe") and _THINK.search(text)):

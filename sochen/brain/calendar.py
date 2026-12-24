@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -95,10 +96,12 @@ def when_due(w: When, now: datetime) -> datetime:
 
 
 _WEEK = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
-_HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|שלכם)|(?:מתי|עד מתי|ממתי|באיזה שעות|באילו שעות) (?:אתם |אתן |הסטודיו |החנות |המקום |המשרד |זה )?(?:פתוח(?:ים|ות|ה)?|סגור(?:ים|ות|ה)?|פותח(?:ים|ות|ת)?|סוגר(?:ים|ות|ת)?|עובד(?:ים|ות)|זמינ(?:ים|ות)|פנוי(?:ים|ות))(?! ל(?:דבר|שיחה))|"
+_HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|שלכם|שלהם)|(?:לגבי|מה(?: עם)?|מהן|על) ה?שעות(?: שלכם| שלהם| אצלכם)?\s*(?:[?.!,]|$)|באיז[וה] שעה (?:בבוקר |בערב |בדרך כלל )?(?:אתם |אתן )?(?:פתוחים|פותחים|נפתחים|מתחילים|סוגרים|מסיימים|עובדים)|(?:מתי|עד מתי|ממתי|באיזה שעות|באילו שעות) (?:אתם |אתן |הסטודיו |החנות |המקום |המשרד |זה )?(?:פתוח(?:ים|ות|ה)?|סגור(?:ים|ות|ה)?|פותח(?:ים|ות|ת)?|סוגר(?:ים|ות|ת)?|עובד(?:ים|ות)|זמינ(?:ים|ות)|פנוי(?:ים|ות))(?! ל(?:דבר|שיחה))|"
                       r"(?:פתוחים|פתוחות|סגורים|סגורות|עובדים|עובדות) (?:גם )?(?:ב|היום|מחר|עכשיו)|(?:יש|אפשר) (?:לכם )?(?:גם )?(?:שיעור|שיעורים|תורים|תור|אימונים|פגישות|להגיע|לבוא)(?: לכם| אצלכם| גם)* (?:ב)?(?:יום )?(?:שבת|בשבת|שישי|בשישי)")
 
 
+_WHICH_HOUR = re.compile(r"(?<![א-ת])(?:איז[וה] שע(?:ה|ות)|מתי|כמה)(?![א-ת])|(?<![א-ת])ב?איז[וה] שע")
+_EDGE = re.compile(r"^(?:ו|אז |אוקיי,? )*(?:עד (?:מתי|איז[וה] שעה)|מתי (?:סוגרים|נסגר)|(ממתי|מאיז[וה] שעה|מתי (?:פותחים|נפתח)))")
 _PART = re.compile(r"(?<![א-ת])ב(בוקר|צהריים|אחר הצהריים|ערב|לילה)(?![א-ת])")
 _PARTS = {"בוקר": (0, 11), "צהריים": (12, 15), "אחר הצהריים": (14, 18), "ערב": (18, 23), "לילה": (21, 24)}
 _PART_Q = re.compile(r"(?:יש|אפשר|פתוחים|עובדים|קיימים|מתקיימים)(?: לכם| אצלכם| גם)* (?:שיעור|שיעורים|אימון|אימונים|תורים|תור|פגישות|טיפולים|קבוצות|חוגים|קבלה|להגיע|לבוא)?(?: לכם| אצלכם| גם)* ?ב(?:בוקר|צהריים|אחר הצהריים|ערב|לילה)(?![א-ת])")
@@ -117,15 +120,32 @@ def hours_answer(config: dict, question: str, now: datetime) -> str:
         eve_of = hours.get("שישי") or next(iter(hours.values()))
         return f"בערב חג אנחנו פתוחים {_span((eve_of[0], min(eve_of[1], time(13))))}." if feast[1] else "בחג אנחנו סגורים."
     if part := _PART.search(question):
-        return _part_answer(hours, part[1])
+        said = _part_answer(hours, part[1])
+        return re.sub(r"^כן, ", "", said) if _WHICH_HOUR.search(question) else said
     m = re.search(r"(?<![א-ת])ב?(?:יום )?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)(?![א-ת])", question)
     day = m.group(1) if m else None
     if not day and (r := re.search(r"היום|עכשיו|מחר", question)):
         day = DAY_NAMES[(now.date() + timedelta(days=r.group(0) == "מחר")).weekday()]
-    if day:
-        when = "בשבת" if day == "שבת" else f"ביום {day}"
-        return f"{when} אנחנו פתוחים {_span(hours[day])}." if day in hours else f"{when} אנחנו סגורים. {hours_text(hours)}"
+    if day in hours and len(question.split()) <= 8 and (edge := _EDGE.match(question)):       # "עד מתי?", אחרי שכבר שמע את השעות של היום הזה
+        t = hours[day][0 if edge[1] else 1]
+        return f"{'מ' if edge[1] else 'עד '}{clock(t.hour, t.minute)}."
+    if day in hours:
+        return f"{_on(day)} אנחנו פתוחים {_span(hours[day])}."
+    if day:                                                    # סגור. במקום כל השעות, היום הכי קרוב שכן פתוח
+        order = _WEEK[_WEEK.index(day) + 1:] + _WEEK[:_WEEK.index(day)]
+        near = "שישי" if day == "שבת" and "שישי" in hours else next(d for d in order if d in hours)
+        return f"{_on(day)} אנחנו סגורים, ו{_on(near)} פתוחים {_span(hours[near])}."
     return hours_text(hours)
+
+
+def _on(day: str) -> str:
+    return "בשבת" if day == "שבת" else f"ביום {day}"
+
+
+def _till(r: tuple[time, time], usual: tuple[time, time]) -> str:
+    """רק מה ששונה מהיום הרגיל: "עד אחת בצהריים"."""
+    end = clock(r[1].hour, r[1].minute, with_part=day_part(r[1].hour) != day_part(usual[1].hour))
+    return f"עד {end}" if r[0] == usual[0] else _span(r)
 
 
 def _part_answer(hours: dict[str, tuple[time, time]], part: str) -> str:
@@ -150,7 +170,13 @@ def _part_answer(hours: dict[str, tuple[time, time]], part: str) -> str:
 
 
 def hours_text(hours: dict[str, tuple[time, time]]) -> str:
-    """"פתוחים בימים ראשון עד רביעי משמונה בבוקר עד תשע בערב, ובשישי משמונה בבוקר עד אחת בצהריים"."""
+    """כמו שאומרים בטלפון: "משמונה בבוקר עד תשע בערב, בחמישי עד שמונה, ובשישי עד אחת בצהריים"."""
+    if all(d in hours for d in _WEEK[:5]):
+        week = [hours[d] for d in _WEEK[:5]]
+        usual = max(week, key=week.count)
+        apart = [f"{_on(d).replace('ביום ', 'ב')} {_till(hours[d], usual)}" for d in _WEEK if d in hours and hours[d] != usual]
+        if len(apart) <= 3:
+            return "אנחנו פתוחים " + f"{_span(usual)}{'' if not apart else ', ' + ', '.join(apart[:-1]) + (', ' if len(apart) > 1 else '') + 'ו' + apart[-1]}."
     groups: list[list[str]] = []
     for d in _WEEK:
         if d not in hours:
@@ -200,7 +226,8 @@ def next_open(hours: dict[str, str], now: datetime) -> str:
 class Calendar:
     """שעות פעילות מתוך business.yaml, פחות מה שכבר נקבע."""
 
-    def __init__(self, config: dict, taken: set[str] | None = None):
+    def __init__(self, config: dict, taken: Iterable[str] = (), need: int = 1):
+        self.need = need                                      # כמה מקומות צריך באותה שעה
         self.what = str(config.get("what", "פגישה"))
         self.minutes = int(config.get("minutes", 60))
         self.lead = timedelta(hours=float(config.get("lead_hours", 3)))
@@ -212,6 +239,14 @@ class Calendar:
         self.taken: dict[str, int] = {}
         for k in taken or ():
             self.taken[k] = self.taken.get(k, 0) + 1
+
+    def likely(self, when: When | None) -> When | None:
+        """"מחר בשמונה" במסעדה שנפתחת בצהריים הוא שמונה בערב."""
+        if when and when.hour is not None and when.hour < 12 and not when.part:
+            days = [r for name, r in self.hours.items() if not when.day or DAY_NAMES[when.day.weekday()] == name]
+            if not any(a.hour <= when.hour < b.hour for a, b in days) and any(a.hour <= when.hour + 12 < b.hour for a, b in days):
+                when.hour += 12
+        return when
 
     def covers(self, now: datetime, when: When) -> bool:
         """האם אנחנו בכלל עובדים בזמן הזה. "כבר תפוס" ו"אנחנו סגורים" הן שתי תשובות שונות."""
@@ -232,7 +267,7 @@ class Calendar:
             t, end = datetime.combine(d, rng[0]), datetime.combine(d, rng[1])
             while t + timedelta(minutes=self.minutes) <= end:
                 s = Slot(t, self.minutes)
-                if full or t >= first and self.taken.get(s.key, 0) < self.capacity:
+                if full or t >= first and self.taken.get(s.key, 0) + self.need <= self.capacity:
                     out.append(s)
                 t += timedelta(minutes=self.minutes)
         return out

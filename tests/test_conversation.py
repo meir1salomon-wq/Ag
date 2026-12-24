@@ -62,11 +62,14 @@ def test_refund_is_not_promised_or_denied(studio):
     assert c.store.gaps("studio-liba")
 
 
-@pytest.mark.parametrize("q", ["רגע, את רובוט?", "אני מדבר עם בן אדם אמיתי?", "זו בינה מלאכותית?"])
-def test_never_denies_being_a_bot(studio, q):
+@pytest.mark.parametrize("q,starts", [("רגע, את רובוט?", "כן, אני נציגה דיגיטלית"), ("זו בינה מלאכותית?", "כן, אני נציגה דיגיטלית"),
+                                      ("אני מדבר עם בן אדם אמיתי?", "לא, אני נציגה דיגיטלית"),      # "כן" כאן היה אומר בדיוק את ההפך
+                                      ("את בן אדם או רובוט?", "אני נציגה דיגיטלית"), ("אז את לא בן אדם?", "אני נציגה דיגיטלית")])
+def test_never_denies_being_a_bot(studio, q, starts):
     c = studio("לא, אני נועה, נציגת הסטודיו.")
     reply = c.say(q)
-    assert reply.startswith("כן, אני נציגה דיגיטלית") and "לא בן אדם" in reply and not c.llm.calls
+    assert reply.startswith(starts) and not c.llm.calls
+    assert c.say(q).split()[0] == ("ממש" if starts.startswith("כן") and "ממש" in c.c.director.last_reply else starts.split()[0] if starts[:2] in ("כן", "לא") else "לגמרי")
 
 
 def test_bot_question_returns_to_the_open_question(studio):

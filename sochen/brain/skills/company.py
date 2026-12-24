@@ -1,0 +1,154 @@
+"""לא באים לבד: "אפשר לבוא עם חברה?", "אני ואשתי רוצים להתחיל", "שולחן לארבעה, מחר בשמונה".
+
+שומרים מקום לכולם ביומן האמיתי, ומציעים רק שעות שיש בהן מקום לכולם.
+"""
+
+from __future__ import annotations
+
+from ...hebrew.parse import find_when, number_words
+from ...hebrew.patterns import rx
+from ..calendar import phrase
+from ..plan import Plan
+
+_NUM = {"שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2, "זוג": 2, "שנינו": 2, "שתינו": 2, "שלושה": 3, "שלוש": 3, "שלושת": 3, "שלושתנו": 3,
+        "ארבעה": 4, "ארבע": 4, "ארבעתנו": 4, "חמישה": 5, "חמש": 5, "חמישתנו": 5, "שישה": 6, "שש": 6, "שבעה": 7, "שבע": 7, "שמונה": 8,
+        "תשעה": 9, "תשע": 9, "עשרה": 10, "עשר": 10}
+_N = rf"(?:{'|'.join(sorted(_NUM, key=len, reverse=True))}|\d{{1,3}})"
+_WHO = r"(?:אנשים|מקומות|נשים|בנות|חברות|חברים|סועדים|אורחים|משתתפים|מבוגרים|משתתפות|חבר'ה)"
+_LENGTH = r"(?! (?:שעות|ימים|שבועות|חודשים|שנים|דקות|פעמים|ילדים|וחצי|בערב|בבוקר|בצהריים))"
+_SEATS = rx(rf"(?<![א-ת])(?P<a>{_N}) {_WHO}|(?<![א-ת])(?:שולחן|מקום|מקומות|שיעור|תור|כרטיסים|חדר|צימר)(?: אחד)? ל(?:-)?(?P<b>{_N})(?![א-ת\d:]){_LENGTH}|"
+            rf"(?<![א-ת])(?:אנחנו|נהיה|נבוא|נגיע|באים|באות|מגיעים|מגיעות) (?:בערך |רק |כבר )?(?P<c>{_N})(?![א-ת\d:]){_LENGTH}|(?<![א-ת])ל?(?P<d>שנינו|שתינו|שלושתנו|ארבעתנו|חמישתנו)")
+_FRIEND = r"(?:אי?מא|סבתא|אי?שתי|אחותי|חמותי|חברה|בת הזוג|כלתי|הדודה|אבא|סבא|בעלי|אח שלי|אחי|חבר|בן הזוג|חתני|הבת|הבן|בת שלי|בן שלי|מישהי|מישהו)"
+_GO = r"(?:לבוא|להגיע|להצטרף|להתאמן|להירשם|אבוא|אגיע|אצטרף|נבוא|באה|בא|מגיעה|מגיע|להתחיל|להיכנס|יחד|ביחד)"
+_NOT_HERS = r"(?! (?:אחרת|מתחרה|גדולה|קטנה|כמוכם|כמו))"          # "עם חברה אחרת" היא חברה עסקית
+_WITH = rx(rf"(?<![א-ת]){_GO}(?: [א-ת]+){{0,2}}? עם (?:עוד )?(?:(?P<more>{_N}) (?:חברות|חברים|אנשים)|{_FRIEND}(?: שלי| מהעבודה| טובה?)?){_NOT_HERS}(?![א-ת])|"
+           rf"(?<![א-ת])(?:להביא|אביא|מביאה?) (?:איתי )?(?:את )?(?:גם )?(?:עוד )?{_FRIEND}{_NOT_HERS}(?![א-ת])")
+_US = rx(rf"(?<![א-ת])אני ו(?:גם )?{_FRIEND}(?: שלי| מהעבודה| טובה?)? (?:[א-ת]+ )?(?:רוצים|רוצות|נבוא|באים|באות|מתעניינים|מתעניינות|מעוניינים|מעוניינות|נרשם|נשמח|חושבים|חושבות|מחפשים|מחפשות|נגיע|מגיעים|מגיעות|צריכים|צריכות)(?![א-ת])")
+_WITH_THEM = rx(r"(?<![א-ת])(?:אבוא|לבוא|נבוא|להגיע|אצטרף|להצטרף|להתאמן|להיכנס) (?:גם )?(?:איתה|איתו|יחד|ביחד)(?![א-ת])")
+_START = rx(r"(?<![א-ת])(?:להתחיל|לנסות|לקבוע|להירשם|לבוא|להגיע|להצטרף|נבוא|נגיע|להזמין)(?![א-ת])")
+_ALONE = rx(r"(?<![א-ת])(?:לבד|רק אני|רק לי|אחד|אחת|אדם אחד)(?![א-ת])")
+_PLACES = {2: "שני", 3: "שלושה", 4: "ארבעה", 5: "חמישה", 6: "שישה", 7: "שבעה", 8: "שמונה", 9: "תשעה", 10: "עשרה"}
+_ONE_FOR_ALL = ("שולחן", "חדר", "צימר", "מגרש", "סיור", "סדנה", "אולם")      # "שולחן לארבעה", ולא "ארבעה מקומות לשולחן"
+
+
+def how_many(text: str) -> int:
+    """כמה באים, כולל מי שמדבר. 0 כשלא נאמר."""
+    m = _WITH.search(text)
+    if m and (more := m["more"]):                            # "עם שתי חברות": היא, ועוד שתיים
+        return 1 + (int(more) if more.isdigit() else _NUM[more])
+    if s := _SEATS.search(text):
+        word = next(x for x in (s["a"], s["b"], s["c"], s["d"]) if x)
+        return int(word) if word.isdigit() else _NUM[word]
+    if m:
+        return 2
+    return 2 if _US.search(text) else 0
+
+
+def seats(n: int) -> str:
+    return f"{_PLACES.get(n, n)} מקומות" if n > 1 else "מקום אחד"
+
+
+class Company:
+    def _what(self) -> str:
+        """על מה קבענו: "שיעור ניסיון", "שני מקומות לשיעור ניסיון", "שולחן לארבעה"."""
+        what, n = self.calendar().what, self.s.people
+        if n < 2:
+            return what
+        return f"{what} ל{'שניים' if n == 2 else _PLACES.get(n, f'-{n}')}" if self._one_for_all() else f"{seats(n)} ל{what}"
+
+    def _company(self, text: str, sig: set[str]) -> Plan | None:
+        """הלקוח אמר עם מי הוא בא. מי ששואל אם אפשר ביחד מקבל "בטח" ושעות עם מקום לכולם."""
+        s = self.s
+        if self.b.goal != "book" or "sales" not in self.b.modes or s.mode not in ("", "sales", "service") or s.leaving or s.visit or s.waiting == "people":
+            return None
+        n = how_many(text) or (2 if s.other and _WITH_THEM.search(text) else 0)
+        if not n or n == s.people:
+            return None
+        room, most = self.calendar().capacity, self._most()
+        if n > most > 1:                                         # יותר ממה שנכנס בפעם אחת
+            s.tries["group"], s.mode = n, "sales"
+            return self._escalate(None, "group")
+        if room == 1 and not self._one_for_all():                    # תור לאדם אחד, כמו תספורת. השני נקבע צמוד אליו, וזה כבר עניין לצוות
+            if s.tries.get("pair"):
+                return None
+            s.tries["pair"] = n
+            self.store.open_ticket(self.b.id, "callback", f"לתאם תורים צמודים ל-{n} אנשים", text, self.call_id, self.now(), s.name, s.phone)
+            if s.booked:
+                return Plan(scripted=f"{self.line('one_each')} {self._go_on()}")
+            s.mode = "sales"
+            plan = self._close(text, sig | {"buy"})
+            plan.lead = self.line("one_each")
+            return plan
+        if s.booked and s.booking_id:
+            return self._one_more(n)
+        s.people = n
+        if s.waiting == "slot":
+            if find_when(text, self.now(), bare=True) or self._given:
+                return None
+            open_now = {x.key for x in self.calendar().free(self.now())}
+            s.slots = [x for x in s.slots if x.key in open_now]
+            if s.slots:
+                return Plan(scripted=f"{self.line('seats_ok', seats=seats(n))} {self._options('slot_which')}")
+            plan = self._offer_slots(text, sig)
+            plan.lead = self.line("seats_ok", seats=seats(n))
+            return plan
+        if s.waiting or sig & {"price_question", "whats_in", "fees", "compare", "discount", "what_offer"} or any(k.startswith("obj:") for k in sig):
+            return None                                          # שאל משהו אחר, והמספר רק נרשם
+        when = find_when(text, self.now())
+        if not (when or sig & {"buy", "when", "vacancy"} or _US.search(text) and _START.search(text) or "question" in sig and (_WITH.search(text) or _WITH_THEM.search(text) or _SEATS.search(text))):
+            return None
+        s.mode = "sales"
+        plan = self._close(text, sig | {"buy"})
+        if not when and "question" in sig:
+            plan.lead = self.line("together", seats=seats(n))
+        elif not s.booked and s.waiting != "people":
+            plan.lead = self.line("seats_ok", seats=seats(n))
+        return plan
+
+    def _one_for_all(self) -> bool:
+        """שולחן אחד לכולם, ולא מקום לכל אחד."""
+        return str(self.b.calendar.get("what", "")).split(" ")[0] in _ONE_FOR_ALL
+
+    def _most(self) -> int:
+        """כמה אנשים אפשר לקבוע בטלפון. יותר מזה, הצוות מתאם."""
+        return int(self.b.calendar.get("max_people") or (0 if self._one_for_all() else self.calendar().capacity))
+
+    def _one_more(self, n: int) -> Plan:
+        """כבר קבע, ועכשיו מצטרף עוד מישהו: באותה שעה אם יש מקום, ואם אין אז בשעה אחרת."""
+        s, cal = self.s, self.calendar()
+        left = cal.capacity - cal.taken.get(s.booked.key, 0) + s.people
+        s.people = n
+        if n <= left or self._one_for_all():
+            self.store.update_booking(s.booking_id, people=n)
+            told = self.line("seats_added", seats=seats(n), slot=phrase(s.booked, self.now()))
+            return Plan(scripted=f"{told} {self._go_on()}")
+        plan = self._rebook(None)
+        if s.slots:
+            plan.scripted = f"{self.line('seats_full')} {self._options()}"
+        return plan
+
+    def _go_on(self) -> str:
+        """מה שחסר כדי לסיים, או "עוד משהו?"."""
+        s = self.s
+        if not s.name:
+            return self._ask("name").scripted
+        if s.waiting in ("phone", "phone_ok") or not s.phone:
+            return self._after_details().scripted
+        return self.line("anything_else")
+
+    def _collect_people(self, text: str, sig: set[str]) -> Plan | None:
+        """"לכמה אנשים?" """
+        s = self.s
+        n = how_many(text) or next((int(x) for x in number_words(text) if 1 <= x <= 300), 0) or (1 if _ALONE.search(text) else 0)
+        if not n:
+            if "question" in sig or s.tries.get("people", 0) > 1:
+                s.waiting = None
+                return None
+            s.tries["people"] = s.tries.get("people", 0) + 1
+            return Plan(scripted=self.line("ask_people"))
+        s.waiting = None
+        if n > self._most() > 1:
+            s.tries["group"] = n
+            return self._escalate(None, "group")
+        s.people = n
+        return self._offer_slots("" if len(text.split()) <= 3 else text, set())

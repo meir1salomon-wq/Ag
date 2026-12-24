@@ -22,7 +22,7 @@ create table if not exists leads(
 create unique index if not exists leads_phone on leads(business, phone) where phone is not null;
 create table if not exists bookings(
   id integer primary key, business text not null, slot text not null, what text, name text, phone text, call_id text,
-  status text default 'scheduled', created text);
+  status text default 'scheduled', created text, people integer default 1);
 create table if not exists tickets(
   id integer primary key, business text not null, kind text, title text, details text, name text, phone text, call_id text,
   status text default 'open', created text, due text);
@@ -150,16 +150,18 @@ class Store:
         return self.rows(f"select * from leads {where} order by updated desc", args)
 
     def book(self, business: str, slot: str, what: str, call_id: str, at: datetime, name: str | None = None,
-             phone: str | None = None) -> int:
-        return self._run("insert into bookings(business,slot,what,name,phone,call_id,created) values(?,?,?,?,?,?,?)",
-                         (business, slot, what, name, phone, call_id, at.isoformat(timespec="seconds"))).lastrowid
+             phone: str | None = None, people: int = 1) -> int:
+        return self._run("insert into bookings(business,slot,what,name,phone,call_id,created,people) values(?,?,?,?,?,?,?,?)",
+                         (business, slot, what, name, phone, call_id, at.isoformat(timespec="seconds"), people)).lastrowid
 
     def update_booking(self, booking_id: int, **fields: Any) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)
         self._run(f"update bookings set {cols} where id=?", (*fields.values(), booking_id))
 
-    def taken(self, business: str) -> list[str]:
-        return [r["slot"] for r in self.rows("select slot from bookings where business=? and status='scheduled'", (business,))]
+    def taken(self, business: str, heads: bool = True) -> list[str]:
+        """השעות התפוסות, פעם אחת על כל מקום. ``heads``: סופרים אנשים. בלי זה סופרים הזמנות, כמו שולחנות."""
+        rows = self.rows("select slot, people from bookings where business=? and status='scheduled'", (business,))
+        return [r["slot"] for r in rows for _ in range(max(1, r["people"] or 1) if heads else 1)]
 
     def next_booking(self, business: str, phone: str, now: datetime) -> dict | None:
         """המועד הקרוב של הלקוח הזה, אם קבע."""
@@ -183,7 +185,10 @@ class Store:
             self._run(f"update {table} set name=coalesce(name,?), phone=coalesce(phone,?) where call_id=?", (name, phone, call_id))
 
     def add_to_ticket(self, call_id: str, kind: str, text: str) -> None:
-        """הלקוח הוסיף משהו על פנייה שכבר נפתחה בשיחה הזאת."""
+        """הלקוח הוסיף משהו על פנייה שכבר נפתחה בשיחה הזאת. בלי ``kind``: על האחרונה."""
+        if not kind:
+            self._run("update tickets set details=trim(coalesce(details,'') || char(10) || ?, char(10)) where id=(select max(id) from tickets where call_id=?)", (text, call_id))
+            return
         self._run("update tickets set details=trim(coalesce(details,'') || char(10) || ?, char(10)) where call_id=? and kind=?", (text, call_id, kind))
 
     def close_ticket(self, ticket_id: int, status: str = "done") -> None:

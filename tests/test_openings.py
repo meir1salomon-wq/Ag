@@ -66,10 +66,10 @@ def test_another_place_is_not_confirmed(studio):
     assert not says(c.say("הגעתי למרפאת שיניים?"), "right_place")
 
 
-@pytest.mark.parametrize("text", ["הלו, אני מדבר עם בן אדם בכלל?", "אני מדברת עם מישהי אמיתית?", "את מוקלטת?", "זאת הקלטה?"])
-def test_am_i_talking_to_a_person(studio, text):
+@pytest.mark.parametrize("text,key", [("הלו, אני מדבר עם בן אדם בכלל?", "bot_no"), ("אני מדברת עם מישהי אמיתית?", "bot_no"), ("את מוקלטת?", "bot_yes"), ("זאת הקלטה?", "bot_yes")])
+def test_am_i_talking_to_a_person(studio, text, key):
     c = studio()
-    assert says(c.say(text), "bot_yes") and not c.s.did("ticket")
+    assert says(c.say(text), key) and not c.s.did("ticket")
 
 
 @pytest.mark.parametrize("text", ["אפשר לדבר עם בן אדם?", "אני רוצה לדבר עם בן אדם אמיתי", "תני לי נציג אנושי"])

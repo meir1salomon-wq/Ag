@@ -36,6 +36,7 @@ products:
     price: 15
     per: לחודש
     addon: true
+    details: הוא מחזק את הקליטה בחדרים שרחוקים מהנתב.
     fits: בית גדול או קליטה חלשה בחדרים
 
 discovery:

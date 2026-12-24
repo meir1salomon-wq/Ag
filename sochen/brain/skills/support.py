@@ -45,7 +45,7 @@ _WHATS_WITH = rx(r"מה (?:קורה|המצב|נסגר|קרה|יש) עם ה([א-�
 _URGENT = rx(r"לא (?:יכולה?|יכולים|אוכל) לחכות|(?:זה|לי|לנו) (?:מאוד |ממש |ממש ממש )?דחוף|דחוף (?:לי|לנו|מאוד)|(?:צריכה?|חייבת?|צריכים) את זה (?:היום|עכשיו|דחוף|מהר)|(?:אני )?עובדת? מהבית|(?:יותר מדי|המון) זמן(?![א-ת])")
 _UNCLEAR = rx(r"לא (?:מבינה?|ברור)|(?:מה|על מה) (?:זה|ה)|לא יודעת? (?:מה|על מה|למה)")
 _ABOUT = {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
-          "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "account": "לבדוק בחשבון של הלקוח", "price": "לקוח קיים מבקש לבדוק את המחיר שלו", "lost_item": "שכח אצלנו משהו"}
+          "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "group": "קבוצה גדולה. לתאם מועד", "account": "לבדוק בחשבון של הלקוח", "price": "לקוח קיים מבקש לבדוק את המחיר שלו", "lost_item": "שכח אצלנו משהו"}
 
 
 class Support:
@@ -257,7 +257,7 @@ class Support:
             self.act("ticket", problem=problem.id if problem else None)
             tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []
             said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
-            self.store.open_ticket(self.b.id, {"complaint": "complaint", "no_show": "complaint", "upgrade": "callback", "go_on": "callback", "gift": "callback"}.get(about, "support"),
+            self.store.open_ticket(self.b.id, {"complaint": "complaint", "no_show": "complaint", "upgrade": "callback", "go_on": "callback", "gift": "callback", "group": "callback"}.get(about, "support"),
                                    problem.name if problem else _ABOUT.get(about, "פנייה לתמיכה"),
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")
@@ -266,7 +266,7 @@ class Support:
         s.promise = text
         if first or lead:
             text = f"{lead or self.line(first)} {text}"
-        if about in ("upgrade", "go_on", "gift"):
+        if about in ("upgrade", "go_on", "gift", "group"):
             s.outcome = "lead"
         if s.name and s.phone:
             s.stage = "wrap"

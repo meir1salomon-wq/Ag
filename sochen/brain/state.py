@@ -40,6 +40,7 @@ class State:
     declined_slots: set[str] = field(default_factory=set)
     booking_id: int | None = None
     booked: Slot | None = None
+    people: int = 1                   # כמה באים, כולל מי שמדבר
     moving: Slot | None = None        # המועד הישן, בזמן שמחפשים אחר במקומו. הוא תקף עד שנקבע חדש
     visit_said: str = ""              # מה ביקש, לפני ששאלנו לאיזה מספר זה רשום: "אפשר להזיז ליום ראשון?"
     visit: str = ""                   # מה לעשות עם מועד שכבר נקבע: move | cancel | when

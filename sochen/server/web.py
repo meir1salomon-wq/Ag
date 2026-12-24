@@ -221,7 +221,7 @@ def create(core: App) -> FastAPI:
     @web.get("/api/export/{what}.csv")
     async def export(what: str, business: str = ""):
         tables = {"leads": (core.store.leads, ("name", "phone", "email", "status", "interest", "notes", "updated", "business")),
-                  "bookings": (core.store.bookings, ("slot", "what", "name", "phone", "status", "business")),
+                  "bookings": (core.store.bookings, ("slot", "what", "people", "name", "phone", "status", "business")),
                   "tickets": (core.store.tickets, ("kind", "title", "details", "name", "phone", "status", "due", "created", "business"))}
         if what not in tables:
             raise HTTPException(404, "אין טבלה כזאת.")

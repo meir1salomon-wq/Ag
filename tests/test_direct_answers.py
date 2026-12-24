@@ -140,7 +140,8 @@ def test_a_day_and_an_hour_is_a_booking(studio):
 @pytest.mark.parametrize("text", ["תגידי, מתי אתן פנויות בדרך כלל?", "מתי הסטודיו פתוח", "עד מתי אתם פתוחים היום", "באילו שעות אתן עובדות"])
 def test_when_are_you_open(studio, text):
     c = studio()
-    assert "פתוחים" in quiet(c, text) and c.s.tries["hours"] == 1
+    said = quiet(c, text)
+    assert ("פתוחים" in said or said.startswith("עד ")) and c.s.tries["hours"] == 1
 
 
 def test_when_are_you_free_to_talk_is_about_the_call():

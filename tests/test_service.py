@@ -259,7 +259,7 @@ def test_it_is_not_fair(isp):
 @pytest.mark.parametrize("text", ["אני לא רוצה פחות שיעורים", "אז מה כן אפשר לעשות?", "אין משהו אחר?"])
 def test_the_offer_does_not_fit_so_the_team_checks(studio, text):
     c = studio()
-    c.say("היי, אני לקוח שלכם כבר שלוש שנים, ואני משלם יותר ממי שמצטרף עכשיו")
+    c.say("היי, אני לקוח שלכם, והמנוי יקר לי")
     said = c.say(text)
     assert says(said, "support_price") and not c.llm.calls
     assert "המחיר" in c.store.tickets("studio-liba")[0]["title"] and not c.s.did("cancel")
@@ -267,7 +267,7 @@ def test_the_offer_does_not_fit_so_the_team_checks(studio, text):
 
 def test_a_polite_no_to_the_offer(studio):
     c = studio()
-    c.say("היי, אני לקוח שלכם כבר שלוש שנים, ואני משלם יותר ממי שמצטרף עכשיו")
+    c.say("היי, אני לקוח שלכם, והמנוי יקר לי")
     assert says(c.say("לא, תודה"), "offer_declined") and not c.store.tickets("studio-liba")
 
 

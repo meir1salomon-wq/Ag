@@ -394,4 +394,5 @@ def test_whoever_does_not_want_it_in_writing_gets_it_now(isp):
     c.talk("כמה זה עולה", "ומה כלול בזה")
     assert "אין דמי חיבור" in c.say("מה אני מקבל בכלל בתמורה לזה")         # בפעם השנייה מוסיפים מה שלא נאמר
     c.say("אני רוצה לדעת בדיוק מה זה כולל")
-    assert says(c.say("לא תגידו לי את זה עכשיו בטלפון"), "inside_which")
+    said = c.say("לא תגידו לי את זה עכשיו בטלפון")          # לא שואלים אותו "על מה?", פשוט מספרים את כל מה שעוד לא נאמר
+    assert says(said, "explain_lead") and "חמישה ימי עסקים" in said and not c.llm.calls

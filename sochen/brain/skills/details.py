@@ -32,6 +32,7 @@ _ANYONE = rx(r"(?:יש|אין|יהיה|נמצא|עונה)(?: [א-ת]+){0,2} (?:�
 _WASTED = rx(r"(?:לקחתי|הפסדתי|ביזבזתי|בזבזתי|חיכיתי|ישבתי|נשארתי|ביטלתי) (?:[א-ת]+ ){0,3}(?:יום|בוקר|שעות|שעה|שעתיים|עבודה|מהעבודה|צהריים|ערב|תור|פגישה|בבית)(?![א-ת])")
 _ADDS = rx(r"^(?:זה|היא|הוא|על|של|עם|בגלל|כי) ")
 _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
+_DIARY = rx(r"(?<![א-ת])(?:אבדוק|לבדוק|נבדוק|אסתכל|להסתכל|אראה|לראות)(?: [א-ת]+){0,2}? (?:ביומן|ב?לו\"ז|את ה?יומן|את ה?לו\"ז|את ה?(?:שעות|זמנים|ימים|תאריכים)|מה יש לי|אם אני (?:פנויה?|יכולה?)|אם זה מסתדר(?: לי)?|(?:את ה)?משמרות|(?:את )?סידור ה?עבודה|עם העבודה)(?![א-ת])")
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
 _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
@@ -44,6 +45,8 @@ _ME = rx(r"^(?:כן|מדברת?|בדיבור|בעצמו|בעצמה|אני(?! ל)
 _WHO = rx(r"מי (?:זה|זאת|זו|מדברת?|אתה|את|אתם|רוצה|שואלת?|מבקשת?)(?![א-ת])|מאיפה|מטעם מי|במה מדובר|על מה מדובר|מה (?:הנושא|העניין)|באיזה (?:נושא|עניין)|מה (?:אתם )?רוצים")
 _REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחקי?ו?|למחוק")
 _FORGET_IT = rx(r"(?<![א-ת])(?:עזוב|עזבי|תעזוב|תעזבי|תשכחי?(?: מזה)?|לא משנה|לא צריך(?: כבר)?|ירד לי|התחרטתי)(?![א-ת])")
+_WILL_SEND = rx(r"(?<![א-ת])(?:אשלח|נשלח|אכתוב|אעביר|אסמס|אסמסס)(?: לכם| לך)?(?![א-ת])")      # "אני אשלח לכם את מספר הטלפון". הוא על הקו עכשיו
+WILL_RETURN = rx(r"(?:אחזור|נחזור|אתקשר|נתקשר) (?:אליכם|אלייך|אליך|לכם)(?![א-ת])")
 _GIVING = rx(r"(?<![א-ת])(?:לתת|להשאיר|למסור|אשאיר|אתן|אמסור|נשאיר) (?:לך |לכם )?(?:את )?ה?(?:מספר|טלפון|נייד|פרטים)")
 _CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 
@@ -214,6 +217,12 @@ class Details:
         if _GIVING.search(text) and "no" not in sig and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:
             s.tries["phone"] = s.tries.get("phone", 0) + 1
             return Plan(scripted=self.line("phone_go"))
+        if _WILL_SEND.search(text) and not re.search(r"\d", text) and not s.tries.get("will_send"):
+            s.tries["will_send"] = 1
+            return Plan(scripted=self.line("phone_here"))
+        if WILL_RETURN.search(text) and not s.booked and not s.did("ticket") and not s.did("send_info") and "question" not in sig:      # "אדבר איתו ואחזור אליכם": הם יתקשרו, ולא אנחנו
+            s.waiting, s.callback = None, None
+            return Plan(scripted=self.line("will_return"), end=True)
         if "question" in sig and not signals.is_echo_question(text):
             return self._answer_then(text, sig)
         if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
@@ -257,6 +266,9 @@ class Details:
             return None
         if not m["me"] and not find_when(text, self.now()):       # "נדבר", "להתקשר" לבד הם לא בקשה
             return None
+        if s.did("ticket") and s.phone and s.name and not find_when(text, self.now()):      # "תתקשרו אליי בקרוב, אני מחכה": כבר הבטחנו, ועכשיו זה גם דחוף
+            self.store.add_to_ticket(self.call_id, "", f'דחוף ללקוח: "{text}"')
+            return Plan(scripted=self.line("they_know"), open=True)
         s.waiting = "callback"
         return self._collect_callback(text, {"yes"})
 
@@ -265,6 +277,8 @@ class Details:
         s = self.s
         if "when_back" not in sig or s.waiting in ("callback", "who") or not (s.promised or s.owed or s.callback or s.did("ticket") or s.outcome):
             return None
+        if s.waiting == "phone_ok" and "no" not in sig:         # "כן, נכון. אז מתי תהיה לי תשובה?"
+            s.phone_confirmed, s.waiting = True, None
         if s.callback:
             rest = self._question(s.waiting) if s.waiting in ("name", "phone") else ""
             return Plan(scripted=f"{self.line('callback_set', when=s.callback)} {rest}".strip())
@@ -409,7 +423,7 @@ class Details:
             self.store.update_booking(s.booking_id, name=s.name, phone=s.phone)
             self._lead("נקבעה פגישה")
             remind = self.line("reminder") if s.phone and self.b.calendar.get("reminder") else ""
-            return self.line("done_booking", what=self.calendar().what, slot=confirm_phrase(s.booked, self.now()), reminder=remind)
+            return self.line("done_booking", what=self._what(), slot=confirm_phrase(s.booked, self.now()), reminder=remind)
         for kind, key, status in (("cancel", "done_cancel", ""), ("payment_link", "done_payment", "הזמנה"),
                                   ("ticket", "done_ticket", ""), ("send_info", "done_info", "נשלחו פרטים")):
             if s.did(kind):
@@ -440,11 +454,14 @@ class Details:
 
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
         s, now, cal = self.s, self.now(), self.calendar()
-        fresh = find_when(text, now, bare=s.waiting == "slot" or "when" in sig)
+        fresh = cal.likely(find_when(text, now, bare=s.waiting == "slot" or "when" in sig))
         if "when" in sig and "vacancy" not in sig and not fresh and not s.slots and not signals.is_question(text):
             s.waiting = "slot"                                  # "אחרי שבעלי חוזר": לא מנחשים מתי זה, שואלים
             return Plan(scripted=self._when())
         when = self._prefer(fresh)
+        if self.b.calendar.get("people") and s.people == 1 and not s.tries.get("people"):      # מסעדה, סדנה: בלי זה אי אפשר לדעת איפה יש מקום
+            s.tries["people"], s.waiting = 1, "people"
+            return Plan(scripted=self.line("ask_people"))
         if when.day and when.hour is not None and (exact := [x for x in cal.free(now) if when.matches(x.start)]):
             return self._book(exact[0])                         # הלקוח כבר נקב במועד מדויק
         if fresh and self._too_far():
@@ -481,7 +498,7 @@ class Details:
         s, now = self.s, self.now()
         if self._given and s.slots and not find_when(text, now) and not (len(s.slots) == 1 and s.name and s.phone):      # מסר פרטים לפני שבחר שעה. שומרים, וחוזרים לשעות
             return Plan(scripted=f"{self._noted()} {self._options('slot_which')}")
-        when = find_when(text, now, bare=True)
+        when = self.calendar().likely(find_when(text, now, bare=True))
         chosen: Slot | None = None
         if when:
             hits = [x for x in s.slots if when.matches(x.start)]
@@ -506,6 +523,11 @@ class Details:
             return self._book(chosen)
         if when:
             return self._offer_slots(text, sig)
+        if s.slots and "question" not in sig and not s.tries.get("hold") and _DIARY.search(text) and not s.moving:      # "אני אבדוק את השעות, תודה": שומרים בינתיים, בלי שום סיכון מצידו
+            s.tries["hold"], s.slots, hours = s.turn, s.slots[-1:], self.b.calendar.get("cancel_hours")
+            return Plan(scripted=self.line("slot_hold" if hours else "slot_hold_plain", a=phrase(s.slots[0], now), hours=f"{float(hours or 0):g}"))
+        if s.tries.get("hold") == s.turn - 1 and not sig & {"yes", "buy"} and ("no" in sig or any(k.startswith("obj:") for k in sig) or _DIARY.search(text)):
+            return self._ask("callback", self.line("slot_later"))
         if any(k.startswith("obj:") for k in sig):
             if self.settle():                                   # "אני אבדוק ואחזור אליכם": בינתיים המועד הקודם נשאר
                 s.stage, s.visit, s.slots = "wrap", "", []
@@ -538,7 +560,7 @@ class Details:
         if s.moving:                                            # אותו תור, בזמן אחר
             self.store.update_booking(s.booking_id, slot=slot.key)
         else:
-            s.booking_id = self.store.book(self.b.id, slot.key, cal.what, self.call_id, self.now(), s.name, s.phone)
+            s.booking_id = self.store.book(self.b.id, slot.key, cal.what, self.call_id, self.now(), s.name, s.phone, s.people)
         s.booked, s.moving, s.waiting, s.outcome, s.slots, s.stage = slot, None, None, "booked", [], "close"
         if s.visit:
             self.act("visit_moved", slot=slot.key)

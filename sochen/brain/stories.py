@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from functools import cache
 
+from ..hebrew.patterns import rx
 from .playbook import STORIES
 from .said import Said
 
@@ -17,6 +18,8 @@ from .said import Said
 _SURE, _LIKELY, _GAP = 0.3, 0.18, 0.1
 
 
+# "אנחנו שלושה בבית, בערך" דומה ל"איזה שלוש שנים בערך", ואין בו שום זמן
+_NEEDS = {"long": rx(r"שנ(?:ה|ים|תיים|ות)|חוד(?:ש|שים|שיים)|שבוע(?:ות|יים)?|ימים|זמן|תקופה|גיל|מאז|תמיד|פעם|נצח|צבא|תיכון|ילדות|ילדה?|חורף|קיץ|אביב|סתיו|קורונה|חגים|לידה|תמול|מזמן|נולדתי")}
 _FLIPS = {"friend", "sent", "ad", "knows", "compliment", "decided", "better", "gift", "timing", "good", "curious"}
 _DIDNT = re.compile(r"^(?:אבל |כי |ו)?(?:אני |אנחנו )?(?:אף פעם )?לא [א-ת]+(?:תי|נו)(?![א-ת])")
 
@@ -38,6 +41,8 @@ def theme(text: str, strict: bool = False) -> str:
         if score > sure and (score >= _SURE or not strict and score >= _LIKELY and score - second >= _GAP):
             best, sure = key, score
     if best in _FLIPS and _DIDNT.match(text):                # "לא שמעתי עליכם" הוא לא "שמעתי עליכם מחברה"
+        return ""
+    if best in _NEEDS and not _NEEDS[best].search(text):
         return ""
     return best if STORIES.get(best, {}).keys() - {"heard"} else ""          # הערת אגב מוכרת, ואין לה תגובה כתובה
 

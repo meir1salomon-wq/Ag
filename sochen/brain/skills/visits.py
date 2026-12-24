@@ -70,7 +70,7 @@ class Visits:
                 return Plan(scripted=self.line("visit_name"))
             if s.waiting == "visit_name" and not self._same_name(found["name"], text):
                 return self._visit_lost(sure=True)
-            s.booking_id, s.name = found["id"], s.name or found["name"]
+            s.booking_id, s.name, s.people = found["id"], s.name or found["name"], found["people"] or 1
             s.booked = Slot.at(found["slot"], self.calendar().minutes)
         s.waiting, s.phone_confirmed = None, True
         return getattr(self, f"_visit_{s.visit}")(text if find_when(text, self.now()) else s.visit_said or text)
@@ -106,7 +106,7 @@ class Visits:
         s = self.s
         s.tries["visit_told"] = 1
         s.waiting, s.outcome = "visit_ok", s.outcome or "booked"
-        return Plan(scripted=self.line("visit_when", what=self.calendar().what, slot=confirm_phrase(s.booked, self.now())))
+        return Plan(scripted=self.line("visit_when", what=self._what(), slot=confirm_phrase(s.booked, self.now())))
 
     def _visit_move(self, text: str) -> Plan:
         """כשכבר נאמר מתי נוח, מציעים מיד. אחרת אומרים מה מצאנו ושואלים."""
@@ -120,7 +120,7 @@ class Visits:
             s.declined_slots |= {old.key}
             plan = Plan(scripted=self.line("visit_to_when"))
         if new:
-            plan.lead = f"{self.line('visit_found', what=self.calendar().what, slot=phrase(old, self.now()))} {plan.lead}".strip()
+            plan.lead = f"{self.line('visit_found', what=self._what(), slot=phrase(old, self.now()))} {plan.lead}".strip()
         return plan
 
     def _visit_cancel(self, text: str) -> Plan:
@@ -128,7 +128,7 @@ class Visits:
         s.waiting = "drop"
         if not self._first_mention():
             return Plan(scripted=self.line("visit_drop_short"))
-        return Plan(scripted=self.line("visit_drop", what=self.calendar().what, slot=phrase(s.booked, self.now())))
+        return Plan(scripted=self.line("visit_drop", what=self._what(), slot=phrase(s.booked, self.now())))
 
     def _collect_visit_name(self, text: str, sig: set[str]) -> Plan:
         return self._visit_go(text)
