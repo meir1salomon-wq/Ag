@@ -10,6 +10,8 @@ import math
 import re
 from collections import Counter
 
+from ..hebrew.places import unplaced
+
 _STOP = set("""
 של את על עם אם כי או גם זה זאת זו הוא היא הם אני אתם אתה אנחנו יש אין לא כן מה מי איך כמה מתי למה האם לי לך לו
 לנו לכם שלי שלך שלכם שלנו אז רק עוד כל יותר אפשר רוצה צריך צריכה היה להיות עכשיו פה שם אבל אליי אליך תגידי תגיד בעצם
@@ -54,9 +56,12 @@ def roots(text: str) -> set[str]:
 _ASIDE = re.compile(r"(?<![א-ת])(?:ש(?:מגיעה?|תגיע|יגיע|אקבל|נקבל|יש) (?:לי|לנו)|(?:שאתם|שאתן) (?:נותנים|מציעים|מוכרים|עושים|מספקים)|ה?מדויקת?|בדיוק|בערך)(?![א-ת])")      # "מה המהירות המדויקת שמגיעה לי?" היא "מה המהירות?"
 
 
+_WHAT_IS = re.compile(r"(?:^|[^א-ת])מה ז(?:ה|את|ו|אומרת) (?!כולל|עולה|אומר|נותן|בדיוק|בעצם)[א-ת]+\s*\??\s*$")
+
+
 class Knowledge:
     def __init__(self, facts: list[str], faq: list[tuple[str, str]] = ()):
-        self.facts = facts
+        self.facts, self.own = facts, " ".join(facts)
         self.faq = [(set(tokens(x)), set(tokens(a)), a) for q, a in faq for x in q.split("?") if x.strip()]      # כמה ניסוחים של אותה שאלה, בשורה אחת
         self.docs = [Counter(tokens(f)) for f in facts]
         self.lens = [sum(d.values()) for d in self.docs]
@@ -69,11 +74,13 @@ class Knowledge:
 
     def answer(self, question: str) -> str:
         """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה: רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
-        asked = set(tokens(_ASIDE.sub(" ", question)))
-        asked = asked - _LIGHT or asked
+        there = unplaced(question, self.own)                 # "יש סיבים בפתח תקווה?" היא "יש סיבים באזור שלי?"
+        asked = set(tokens(_ASIDE.sub(" ", there)))
+        asked = asked - (_LIGHT if there == question else _LIGHT - {"אזור"}) or asked
         best, top = "", 0.0
+        what_is = _WHAT_IS.search(question)                  # "מה זה נתב?" מבקש הסבר, ולא את מה שכתוב על הנתב
         for q, a, text in self.faq:
-            if not asked or not q or not asked & q:
+            if not asked or not q or not asked & q or what_is and len(asked) == 1:
                 continue
             w = lambda ts: sum(self.idf.get(t, self.rare) for t in ts)      # מילה שלא מוכרת לעסק היא סימן לשאלה אחרת
             ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)

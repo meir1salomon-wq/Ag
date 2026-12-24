@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ...hebrew.parse import find_when, number_words
 from ...hebrew.patterns import rx
 from .. import signals, stories
@@ -22,6 +24,8 @@ _ORDER = ("not_interested", "settled", "gone", "pressure", "bad_experience", "ti
           "not_for_me", "cheaper", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
 # "כמה אנשים אתם בבית?" כשהוא כבר אמר "אנחנו שניים". אין דבר שנשמע יותר כמו טופס
 _HOW_MANY = rx(r"כמה (?:אנשים|נפשות|אתם|תהיו|סועדים|אורחים|משתתפים)(?![א-ת])")
+_NOTHING = rx(r"^(?:(?:כן|לא|אה+|אוקיי|אוקי|טוב|בסדר|נו|מממ*|אממ*|הבנתי|סבבה|הלו)[\s,.!?]*)+$")      # מילה שלא עונה על "כמה" או על "מה"
+_OPEN_Q = rx(r"(?:^|, )(?:ו|אז |ורק |רק )?(?:ל|ב|מ)?(?:כמה|מה|איך|איפה|מתי|איזה|איזו|מי)(?![א-ת])")
 _YES_NO = rx(r"^(?:אה+[, ]*)?(?:כן|לא|אין|יש)(?![א-ת])(?! (?:יודעת?|בטוחה?))")
 _N = r"(?:שני|שתי|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|\d+)"
 _PEOPLE = rx(rf"(?:אנחנו|אנו|נהיה|נבוא|היינו) (?:רק |בערך |כבר )?(?:זוג|שנינו|שתינו|{_N})(?![א-ת])|(?<![א-ת])(?:זוג|לבד|משפחה של)(?![א-ת])|(?<![א-ת]){_N} (?:אנשים|נפשות|ילדים|סועדים|אורחים|שותפים|מבוגרים)|רק אני(?![א-ת])")
@@ -30,7 +34,7 @@ _FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:�
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
 _RIGHT_NOW = rx(r"(?<![א-ת])(?:עכשיו|כבר היום|מיד|על המקום)(?![א-ת])")
 _ASKS_WHEN = rx(r"(?<![א-ת])(?:מתי|תוך כמה|כמה זמן|כמה מהר|באיזה יום|באיזו שעה|איזה (?:ימים|שעות))(?![א-ת])")
-ARRIVAL = rx(r"(?<![א-ת])(?:ל|ה|ש|מ)?(?:התקין|התקנה|מתקינים|תתקינו|יתקינו|טכנאי|שליח|משלוח|הגיע|מגיעים|יגיעו?|תגיעו|יבואו?|תבואו|תשלחו|שולחים|מתחילים|התחיל|מתחברים|התחבר|יחברו|תחברו)(?![א-ת])")
+ARRIVAL = rx(r"(?<![א-ת])(?:ל|ש?ה|ש|מ|כשה)?(?:התקין|התקנה|מתקינים|תתקינו|יתקינו|טכנאי|שליח|משלוח|הגיע|מגיעים|יגיעו?|תגיעו|יבואו?|תבואו|תשלחו|שולחים|מתחילים|התחיל|מתחברים|התחבר|יחברו|תחברו)(?![א-ת])")
 _LETS_GO = ("not_interested", "no_need", "gone", "settled")          # שאלה אחת לכל היותר, ואז נפרדים
 _LACKING = rx(r"לא (?:כל כך|ממש|משהו|הכי)|ככה ככה|יש (?:קצת )?(?:בעיות|תקלות)|איטי|נתקע|יקר|חסר לי|הייתי רוצה|האמת ש(?:לא|יש)|מתחרטת?|חבל")
 # תשובה במילה על "מה מפריע לך בזה?"
@@ -55,7 +59,12 @@ class Sales:
             return self._refused()
         if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
             return self._answered(confirmed, text)
+        if s.stage == "discover" and _NOTHING.match(text) and not s.tries.get("ask_again") and _OPEN_Q.search(asked := re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]):
+            s.tries["ask_again"] = 1                        # "כמה אנשים אתם בבית?" "כן"
+            return Plan(scripted=f"{self.line('ask_again')} {asked}")
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
+        if s.tries.get("send_offer") == s.turn - 1 and "no" in sig and kind in (None, "send_info", "no_need") and not s.objections.get("send_info"):      # "לא, תגידו לי את זה עכשיו"
+            return Plan(scripted=self.line("inside_which"))
         if s.tries.get("send_offer") == s.turn - 1 and "yes" in sig and not kind:      # "שאשלח לך את זה כתוב?" "כן"
             s.objections["send_info"] = 1
             return self._objection("send_info", text, sig)
@@ -147,6 +156,10 @@ class Sales:
         if s.asks_in_row >= 2 and (s.learned or need or s.tries.get("follow")):
             return None                                     # שאלנו פעמיים ברצף ויש עם מה לעבוד. עכשיו תורנו לתת משהו
         q = self._discovery(text)
+        if not q and s.other and not s.tries.get("follow"):   # "אני מחפשת משהו לבת שלי": שאלה אחת עליה, ואז ההמלצה
+            s.tries["follow"] = 1
+            say, more = self._story(text, sig)
+            return Plan(scripted=say, ask=more) if more else None
         if not q:
             return None
         first = told and not s.tries.get("follow") and s.asks_in_row < 2
@@ -179,6 +192,9 @@ class Sales:
         if key := self._moment(sig):                         # התגובה עצמה נאמרת ב-_react
             return "", self._story_line(key, "ask")
         answering = bool(_YES_NO.match(text)) and any(self.fill(q) in self.last_reply for q in self.b.discovery)
+        if s.other and "other" not in s.themes and "gift" not in s.themes:      # "אני מחפשת משהו לבת שלי"
+            s.themes.append("other")
+            return self._story_line("other", "say"), self._story_line("other", "ask")
         key = stories.theme(text, strict=answering) or ("fact" if answering and len(text.split()) <= 9 else "")
         if key in s.themes:                                  # הוא ממשיך באותו עניין. "נשמע מתיש" פעמיים כבר נשמע כמו הקלטה
             key = "fact"
@@ -241,7 +257,7 @@ class Sales:
     def _discovery(self, text: str) -> str:
         """שאלת הבירור הבאה, או ריק כשיודעים מספיק. שאלה שהלקוח כבר ענה עליה מעצמו לא נשאלת."""
         s = self.s
-        if "gift" in s.themes:                              # קונה למישהו אחר. "מה מביא אותך?" ו"יצא לך להתאמן?" הן לא שאלות אליו
+        if "gift" in s.themes or s.other:                   # קונה למישהו אחר. "מה מביא אותך?" ו"יצא לך להתאמן?" הן לא שאלות אליו
             return ""
         needed = min(2, len(self.b.discovery))
         if len(s.learned) >= needed or len(s.asked) > needed:
@@ -306,7 +322,7 @@ class Sales:
         price = f"{product.price:g} ₪ {product.per}".strip() if product.price else "ללא עלות"
         need = [x for x in self._needs(" . ".join(self.said)) if x not in self.s.used_needs][:1]
         self.s.used_needs += need
-        told = self._told(product.details)                    # שאל קודם "מה זה כולל?", ושמע
+        told = need or self._told(product.details)            # שאל קודם "מה זה כולל?", ושמע. ומי ששמע איך זה עוזר לו לא צריך באותה נשימה גם את הפרטים
         parts = [*need, self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price), "" if told else product.details]
         return self.fill(" ".join(x for x in parts if x))
 

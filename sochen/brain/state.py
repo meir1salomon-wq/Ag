@@ -56,6 +56,7 @@ class State:
     ended: bool = False
     disclosed_bot: int = 0
     off_record: bool = False          # הלקוח ביקש שלא נקליט, וההקלטה של השיחה לא נשמרת
+    other: bool = False               # מתקשר בשביל מישהו אחר: אמא, הבת, בעלי
     focus: str | None = None          # המוצר שמדברים עליו עכשיו, כדי ש"כמה זה עולה?" יקבל את המחיר הנכון
     used_needs: list[str] = field(default_factory=list)
     priced: list[str] = field(default_factory=list)                # מוצרים שהמחיר שלהם כבר נאמר

@@ -267,7 +267,7 @@ class Conversation:
         # תגובה היא תוספת יפה, ולא סיבה להשאיר את הלקוח מחכה. תשובה לשאלה שלו היא כן
         deadline = clock() + self.think_within if more and plan.brief and self.think_within else None
         for _ in range(3):
-            violation, words, sounds = None, 0, ""
+            violation, words, sounds, hanging = None, 0, "", False
             stream = SentenceStream(hurry=self.hurry)
             asked_for = f"{note}\n{sense.ask(self.director.heard.options, customer)}" if plan.sense else note
             raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
@@ -283,7 +283,7 @@ class Conversation:
                         sentence = sentence[m.end():]
                     if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent) or self._told_next(sentence, plan.suffix) or self._told_next(sentence, plan.lead):
                         continue
-                    if _asks(sentence, customer) and not plan.free and (more or said):      # את השאלה שואל הקוד, או שאין צורך בשאלה
+                    if _asks(sentence, customer) and not plan.free and (more or said) and not hanging:      # את השאלה שואל הקוד, או שאין צורך בשאלה
                         return
                     if doubled and not _asks(sentence, customer):
                         doubled = False
@@ -303,6 +303,7 @@ class Conversation:
                         yield plan.price                     # התחמק מהמחיר: אומרים אותו לפני השאלה
                     said += 1
                     words += len(sentence.split())
+                    hanging = sentence[-1] in ",;:–"         # המשפט נחתך בפסיק, וההמשך שלו חייב להיאמר
                     yield sentence
                     # שאלה אחת בלבד: אחריה מפסיקים ומקשיבים. תגובה היא משפט אחד
                     if _asks(sentence, customer) or words >= 45 or more and plan.brief and not plan.free and sentence[-1] in ".!" and words > 3:

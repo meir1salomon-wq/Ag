@@ -52,7 +52,7 @@ async def test_what_the_owner_learns(businesses):
     llm = FakeLLM("יש לכם הנחה לסטודנטים?", "ומה לגבי חניה?", "תודה, ביי [סוף]")
     talks = [t async for t in play_all(b, llm, [customer("asker")], now=lambda: NOW)]
     m = measure(talks)
-    assert m["calls"] == 1 and m["gaps"] == ["יש לכם הנחה לסטודנטים?"] and 0 < m["questions"] < 1 and m["words"] > 3
+    assert m["calls"] == 1 and m["gaps"] == ["יש לכם הנחה לסטודנטים?"] and 0 < m["questions"] < 1 and m["words"] > 3 and m["at_once"] == 1
 
 
 def test_measure_of_nothing():

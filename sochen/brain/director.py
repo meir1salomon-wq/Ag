@@ -231,6 +231,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
             sig.discard("repair")                            # "כבר ביקשתי לבטל לפני שבועיים": זה לא משהו שפספסנו בשיחה הזאת
         if s.mode in ("", "sales", "service") and "repair" not in sig:
             sig = signals.wish(text) or sig
+        s.other = s.other or "another" in sig and "obj:consult" not in sig
+        if "suits" in sig and not s.waiting and s.stage not in ("match", "close"):
+            sig.add("question")                              # "אמא שלי בת שבעים זה מתאים לה". אחרי המלצה, "זה מתאים לי" הוא הסכמה
         self.heard = self._read(text, sig)
         sig = sense.apply(self.heard.sure, sig)
         self._turn = text, sig, self.mark()
@@ -391,7 +394,7 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
             if nm != s.name:
                 self._given.add("name")
             s.name = nm
-            s.gender = s.gender or name_gender(nm)
+            s.gender = s.gender or (None if s.other else name_gender(nm))      # השם יכול להיות של מי שבשבילו מתקשרים
 
     def _must(self, text: str, sig: set[str]) -> Plan | None:
         """מצבים שבהם אין מקום לשיקול דעת של מודל."""
@@ -613,6 +616,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
         if not s.phone and s.tries.get("phone", 0) < 1 and (s.booked or s.owed):
             s.waiting, s.tries["phone"] = "phone", 1
             return Plan(scripted=self.line("ask_phone_owed" if not s.booked else "ask_phone_reminder" if self.b.calendar.get("reminder") else "ask_phone_contact"))
+        if not s.phone and s.waiting == "phone" and (s.callback or s.owed or s.outcome) and not s.tries.get("before_bye") and not sig & {"no", "mood:angry", "obj:not_interested"}:
+            s.tries["before_bye"] = 1                        # "תודה רבה על העזרה!", ועוד אין לאן לחזור
+            return Plan(scripted=self.line("ask_phone_before_bye"))
         if slot := self._unbooked(sig):
             return Plan(scripted=self.line("slot_before_bye", a=phrase(slot, self.now())))
         return Plan(scripted=self._farewell(), end=True)
@@ -735,6 +741,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
             return self.fill(_NO_FIRST.sub("כן, ", known) if _ALL_OF_IT.search(text) else known)      # "זה המחיר הסופי?" "כן"
         if "where" in sig and (place := self.know.answer("איפה אתם נמצאים")):
             return self._once(self.fill(place), text)
+        if "suits" in sig and (fits := self._suits(text)):
+            return fits
         if "cheapest" in sig and self.b.cheapest:
             return self.line("cheapest_is")
         if ("whats_in" in sig or _ABOUT.search(text) and self._named(text, sure=True)) and (inside := self._whats_in(text)):
@@ -872,6 +880,21 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
         more = self.line("price_next", next=min(after, key=lambda p: p.price).spoken) if after else f"{told[0].details.rstrip('.')}." if told[0].details and not self._told(told[0].details) else ""
         return f"{self.line('price_again', price=told[0].spoken)} {more}".strip()
 
+    def _suits(self, text: str) -> str:
+        """"זה מתאים לה?": מה שהעסק כתב על מצב כזה, ואם לא כתב אז מה שהוא אומר למי שחושש שזה לא בשבילו."""
+        s = self.s
+        if known := self._once(self.fill(self.know.answer(text)), text):
+            return known
+        if need := next((x for x in self._needs(" . ".join(self.said)) if x not in s.used_needs), ""):
+            s.used_needs.append(need)
+            return self.fill(need)
+        product = self._fit(sure=True)
+        if product and not s.pitched:
+            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
+            return self._recommendation(product)
+        anyone = self.fill(self.b.arguments.get("not_for_me", ""))
+        return "" if self._told(anyone) else anyone
+
     def _whats_in(self, text: str) -> str:
         """"מה אני מקבל ב-420 האלה?": מה כלול במוצר שמדברים עליו, וכמה יוצאת כל יחידה. רק מה שהעסק כתב, ופעם אחת לכל מוצר."""
         s, told = self.s, set(number_words(text))
@@ -887,8 +910,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support):
             return ""                                        # כבר שמע מה כלול, ועכשיו שואל על דבר אחד מתוכו: "ומה כולל הטכנאי?"
         times = times or self._told(inside)
         s.tries[f"inside_{p.id}"], s.focus = times + 1, p.id
-        if times:                                            # שואל שוב: אולי הוא מחפש אותיות קטנות. אומרים שזה הכול
-            return f"{self.line('inside_again')} {inside.rstrip('.')}."
+        if times:                                            # שואל שוב: אולי הוא מחפש אותיות קטנות. אומרים שזה הכול, ומוסיפים מה שכתוב על תשלומים
+            more = _NO_FIRST.sub("", next((a for q, a in self.b.faq if "fees" in signals.detect(q)), ""))
+            return f"{self.line('inside_again')} {inside.rstrip('.')}. {'' if self._told(more) else self.fill(more)}".strip()
         each = self.line("each_unit", price=_num(p.unit_price()), unit=p.unit) if p.details and p.unit_price() and p.unit else ""
         return f"{inside.rstrip('.')}. {each}".strip()
 

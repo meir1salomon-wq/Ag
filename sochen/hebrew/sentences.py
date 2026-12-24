@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 _END = re.compile(r"[.!?…]+[\"')]*(?=\s|$)|\n+")
 _SOFT = re.compile(r"[,;:–](?=\s)")
+_ASKING = re.compile(r"(?<![א-ת])(?:ו|אז )?(?:מה|כמה|איך|מתי|איפה|למה|איזה|איזו|האם|מי)(?![א-ת])(?! ש)")
 _NOT_END = re.compile(r"(?:\b\d+\.|ד\"ר\.|וכו'\.)$")
 
 
@@ -54,7 +55,10 @@ class SentenceStream:
                 return m.end()
         if self.first or _SOFT.search(self.buf) and self.hurry():
             for m in _SOFT.finditer(self.buf):
-                if len(self.buf[:m.start()].split()) >= self.min_first:
+                head = self.buf[:m.start()]
+                if _ASKING.search(head):
+                    return None                # שאלה נבדקת בשלמותה: "מה הכי חשוב לך בבית," בלי ההמשך נשמע כמו קו שנקטע
+                if len(head.split()) >= self.min_first:
                     return m.end()
         return None
 

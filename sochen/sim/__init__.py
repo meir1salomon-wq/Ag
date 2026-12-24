@@ -32,6 +32,8 @@ class Talk:
     outcome: str = ""
     gaps: list[str] = field(default_factory=list)                    # שאלות שלא הייתה עליהן תשובה
     blocked: list[dict] = field(default_factory=list)                # משפטים של המודל שלא נאמרו
+    turns: int = 0
+    at_once: int = 0                                                 # תשובות שנאמרו מיד, בלי לחכות למודל
 
     @property
     def good(self) -> bool:
@@ -63,6 +65,8 @@ async def play(business: Business, llm: LLM, customer: Customer, turns: int = 14
         if said:
             add("customer", said)
             add("agent", " ".join([s.text async for s in conv.reply(said)]))
+            talk.turns += 1
+            talk.at_once += bool(conv.last_plan and not conv.last_plan.note)
         if conv._gave_room() and not over and rng.random() < 0.4:            # הלקוח חושב רגע, והסוכן ממשיך לבד
             add("agent", conv.silence().text)
         if conv.ended or over:
@@ -87,4 +91,5 @@ def measure(talks: list[Talk]) -> dict:
     n = max(1, len(said))
     return {"calls": len(talks), "good": sum(t.good for t in talks), "turns": len(said), "questions": sum(x.rstrip().endswith("?") for x in said) / n,
             "short": sum(w <= 3 for w in words) / n, "words": statistics.median(words) if words else 0, "opener": top[0], "opener_share": top[1] / n,
+            "at_once": sum(t.at_once for t in talks) / max(1, sum(t.turns for t in talks)),
             "gaps": [q for q, _ in Counter(g for t in talks for g in t.gaps).most_common()], "blocked": sum(len(t.blocked) for t in talks)}

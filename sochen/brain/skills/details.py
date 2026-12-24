@@ -29,6 +29,7 @@ _ME = rx(r"^(?:כן|מדברת?|בדיבור|בעצמו|בעצמה|אני(?! ל)
 _WHO = rx(r"מי (?:זה|זאת|זו|מדברת?|אתה|את|אתם|רוצה|שואלת?|מבקשת?)(?![א-ת])|מאיפה|מטעם מי|במה מדובר|על מה מדובר|מה (?:הנושא|העניין)|באיזה (?:נושא|עניין)|מה (?:אתם )?רוצים")
 _REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחקי?ו?|למחוק")
 _FORGET_IT = rx(r"(?<![א-ת])(?:עזוב|עזבי|תעזוב|תעזבי|תשכחי?(?: מזה)?|לא משנה|לא צריך(?: כבר)?|ירד לי|התחרטתי)(?![א-ת])")
+_GIVING = rx(r"(?<![א-ת])(?:לתת|להשאיר|למסור|אשאיר|אתן|אמסור|נשאיר) (?:לך |לכם )?(?:את )?ה?(?:מספר|טלפון|נייד|פרטים)")
 _CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 
 
@@ -40,7 +41,14 @@ class Details:
         key = f"ask_{what}"
         if what in ("name", "phone") and self.s.did("cancel"):
             key += "_cancel"
+        elif what == "name" and (self.s.other or "gift" in self.s.themes):
+            key += "_other"
         return self.line(key)
+
+    def _met(self) -> str:
+        """קיבלנו שם. "נעים מאוד" אומרים למי שמדבר, ולא לאמא שלו."""
+        s = self.s
+        return self.line("got_name_cancel" if s.did("cancel") else "got_name_other" if s.other else "got_name", name=self._first_name())
 
     def _ask(self, what: str, lead: str = "") -> Plan:
         s = self.s
@@ -136,7 +144,7 @@ class Details:
         self.store.add_to_ticket(self.call_id, "send_info", f"חשוב לו לקבל: {text.strip()}")
         if s.phone:
             return self._after_details()
-        return self._ask("phone", self.line("got_name", name=self._first_name()) if "name" in self._given else self.line("send_ok"))
+        return self._ask("phone", self._met() if "name" in self._given else self.line("send_ok"))
 
     def _collect_phone(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
@@ -145,7 +153,11 @@ class Details:
         if s.phone:
             return self._confirm_phone()
         if "name" in self._given and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:      # ביקשנו מספר, וקיבלנו שם. גם זה פרט
-            return self._ask("phone", self.line("got_name", name=self._first_name()))
+            return self._ask("phone", self._met())
+        # "אפשר להשאיר לכם מספר?"
+        if _GIVING.search(text) and "no" not in sig and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:
+            s.tries["phone"] = s.tries.get("phone", 0) + 1
+            return Plan(scripted=self.line("phone_go"))
         if "question" in sig and not signals.is_echo_question(text):
             return self._answer_then(text, sig)
         if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
@@ -264,7 +276,7 @@ class Details:
             return Plan(scripted=self.line("not_here_done" if s.tries.get("stranger") else "done_callback", when=s.callback), end=True)
         if not s.name and not skip_name and s.tries.get("name", 0) < 2:
             return self._ask("name", self.line("ack"))
-        met = self.line("got_name_cancel" if s.did("cancel") else "got_name", name=self._first_name()) if "name" in self._given else ""
+        met = self._met() if "name" in self._given else ""
         if not s.phone and not skip_phone and s.tries.get("phone", 0) < 3:
             return self._ask("phone", met)
         if s.phone and not s.phone_confirmed:

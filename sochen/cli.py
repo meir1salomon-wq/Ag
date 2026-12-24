@@ -259,6 +259,7 @@ def simulate(cfg: Config, business: str = "", only: str = "", brief: bool = Fals
         m = measure(talks)
         _say(f"{m['good']} מתוך {m['calls']} שיחות הגיעו למה שהלקוח רצה.")
         _say(f"הסוכן דיבר {m['turns']} פעמים, בדרך כלל {m['words']:g} מילים. {m['questions']:.0%} מהן נגמרו בשאלה.")
+        _say(f"{m['at_once']:.0%} מהתשובות נאמרו מיד, בלי לחכות למודל.")
         if m["gaps"]:
             _say("שאלות שלא הייתה לו עליהן תשובה. כדאי להוסיף אותן בלוח הבקרה, תחת \"העסק\":")
             for q in m["gaps"]:

@@ -9,6 +9,7 @@ from sochen.brain.signals import detect, is_question
 from sochen.brain.state import State
 from sochen.hebrew.parse import find_name
 from sochen.hebrew.patterns import rx
+from sochen.hebrew.places import unplaced
 
 # ------------------------------------------------------------ שאלות בלי סימן שאלה
 
@@ -309,3 +310,87 @@ def test_when_the_model_asks_when_to_call_the_answer_is_kept(isp):
 @pytest.mark.parametrize("bad", ["אני אבדוק מה יש במערכת בשעות האלה.", "כדי לבדוק מה אפשר להציע לך, אני צריך לדעת באיזו כתובת אתה נמצא.", "מה מספר הלקוח שלך?"])
 def test_the_model_does_not_invent_checks(businesses, bad):
     assert Guard(businesses["galnet"]).check(bad, State(mode="sales"))
+
+
+def test_a_question_of_the_model_is_never_cut_in_the_middle(isp):
+    """המודל שאל שאלה עם פסיק באמצע, והחצי השני נזרק. הלקוח שמע "מה הכי חשוב לך בבית," ושקט."""
+    c = isp("תגידו, מה הכי חשוב לך בבית, המהירות או היציבות?")
+    said = c.talk("אהלן", "זה יותר עניין של הקצב אתה יודע איך זה אצלנו עם כל הבלגן")
+    assert not said.rstrip().endswith(",")
+
+
+# ------------------------------------------------------------ מתקשרים בשביל מישהו אחר, ומאיפה
+
+
+def test_asking_for_mother(studio):
+    c = studio()
+    said = c.say("שלום אמא שלי בת שבעים זה מתאים לה")
+    assert "לא התאמן שנים" in said and "מביא אותך" not in said and c.s.other
+    assert says(c.say("אוקיי אז איך קובעים לה"), "slot_two", "slot_two_plain") or c.s.waiting == "slot"
+    assert says(c.say("הראשון טוב"), "ask_name_other")
+    named = c.say("רבקה כהן")
+    assert says(named, "got_name_other") and "נעים" not in named and c.s.gender is None
+
+
+def test_asking_for_a_daughter_gets_one_question_about_her(studio):
+    c = studio()
+    assert says(c.say("היי אני מחפשת משהו לבת שלי היא בת 16"), "beyond_that") is False and "במקרה הזה" in c.c.director.last_reply
+    said = c.say("היא רוקדת בלט ורוצה להתחזק")
+    assert "שיעור ניסיון" in said and "מביא אותך" not in said
+
+
+@pytest.mark.parametrize("text", ["יש לכם סיבים בפתח תקווה", "אתם מגיעים גם לחולון", "שלום אני גר ביישוב קטן ליד עפולה יש שם סיבים", "אתם מגיעים לקריית אתא"])
+def test_a_city_is_an_area(isp, text):
+    assert "רוב הערים" in isp().say(text)
+
+
+def test_the_town_of_the_business_itself(studio):
+    assert "ברחוב הראשי בגבעתיים" in studio().say("אתם נמצאים בגבעתיים?")
+
+
+@pytest.mark.parametrize("text, kept", [("אני קדימה", True), ("הלכתי ברחוב", True), ("יש לי תור ברחובות", False), ("אריאל מדבר", True), ("אנחנו גרים בחריש", False)])
+def test_words_that_are_also_towns(text, kept):
+    assert (unplaced(text) == text) is kept
+
+
+# ------------------------------------------------------------ תשובות שהן לא תשובה
+
+
+def test_yes_is_not_an_answer_to_how_many(isp):
+    c = isp()
+    c.say("אני רוצה לעבור אליכם")
+    assert says(c.say("כן"), "ask_again") and "כמה אנשים" in c.c.director.last_reply
+    assert "סיב" in c.say("אהה") and c.s.waiting is None                # פעם אחת בלבד, ואז ממשיכים
+
+
+def test_uh_huh_is_a_yes_and_never_a_name(isp):
+    c = isp()
+    c.talk("אני רוצה לעבור אליכם", "שניים")
+    assert says(c.say("אהה"), "close_lead") and c.s.waiting == "name"
+    c.say("אהה")
+    assert c.s.name is None and find_name("אהה", asked=True) is None
+
+
+def test_what_is_it_asks_for_an_explanation(isp):
+    c = isp()
+    assert "הנתב שלנו" in c.talk("כמה זה עולה", "אוקיי ומה עם הראוטר זה שלי") and "הנתב שלנו" not in isp().talk("אין לי אינטרנט", "מה זה נתב")
+
+
+# ------------------------------------------------------------ הפרטים שאפשר לפספס
+
+
+def test_nobody_leaves_a_callback_without_a_number(isp):
+    c = isp()
+    c.talk("היי רציתי לשמוע פרטים על מה שאתם מציעים", "שניים", "אני אבדוק את זה עם בעלי", "המחיר", "אולי מחר בצהריים")
+    assert c.s.waiting == "phone" and says(c.say("אפשר לתת לכם את מספר הטלפון שלי"), "phone_go")
+    assert says(c.say("תודה רבה על העזרה"), "ask_phone_before_bye") and not c.plan.end
+    c.talk("0521234567", "כן")
+    assert c.s.outcome == "callback" and c.s.phone == "0521234567"
+
+
+def test_whoever_does_not_want_it_in_writing_gets_it_now(isp):
+    c = isp()
+    c.talk("כמה זה עולה", "ומה כלול בזה")
+    assert "אין דמי חיבור" in c.say("מה אני מקבל בכלל בתמורה לזה")         # בפעם השנייה מוסיפים מה שלא נאמר
+    c.say("אני רוצה לדעת בדיוק מה זה כולל")
+    assert says(c.say("לא תגידו לי את זה עכשיו בטלפון"), "inside_which")
