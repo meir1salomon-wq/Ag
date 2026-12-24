@@ -38,6 +38,12 @@ def test_name(text, asked, expected):
     assert find_name(text, asked) == expected
 
 
+@pytest.mark.parametrize("text,name", [("אז אני טל", "טל"), ("טוב, תרשמי דנה כהן", "דנה כהן"), ("על שם רונית", "רונית"), ("תכתוב לי אבי", "אבי"), ("טוב", None), ("אז אני אחשוב", None),
+                                       ("אוקיי תודה", None), ("יאללה ביי", None)])
+def test_a_name_after_small_words(text, name):
+    assert find_name(text, asked=True) == name
+
+
 def test_email():
     assert find_email("המייל שלי dana@gmail.com") == "dana@gmail.com"
     assert find_email("dana שטרודל gmail נקודה com") == "dana@gmail.com"

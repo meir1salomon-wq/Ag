@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from conftest import says
 
 from sochen.store import Store
 
@@ -14,18 +15,18 @@ def test_greeting_discloses_bot_and_recording(studio):
 
 
 def test_full_sale_books_a_lesson(studio):
-    c = studio("גב תפוס זה באמת לא נעים.", "אז הגב תפוס, וזאת הפעם הראשונה.")
-    c.say("היי, הגב שלי הרוס מהישיבה מול המחשב")
-    pitch = c.say("לא, אף פעם לא התאמנתי")
-    assert "שיעור ניסיון" in pitch and "60 ₪" in pitch and pitch.endswith("?")
+    c = studio("הישיבה הזאת הורסת. זה תופס אותך בבוקר, או בסוף היום?", "סוף היום זה הכי מעצבן.")
+    assert c.say("היי, הגב שלי הרוס מהישיבה מול המחשב").endswith("זה תופס אותך בבוקר, או בסוף היום?")
+    pitch = c.say("בעיקר בסוף היום")
+    assert "שיעור ניסיון" in pitch and "60 ₪" in pitch and "מחזקים את השרירים" in pitch
     slots = c.say("נשמע טוב")
-    assert "יש לי מקום" in slots and c.s.waiting == "slot"
-    assert "שמרתי לך מחר" in c.say("מחר בבוקר")
+    assert says(slots, "slot_two") and c.s.waiting == "slot"
+    assert says(c.say("מחר בבוקר"), "slot_saved")
     assert "דנה" in c.say("דנה כהן")
     assert "אפס חמש ארבע, שבע שמונה תשע" in c.say("אפס חמש ארבע שבע שמונה תשע אחת שתיים שלוש ארבע")
     done = c.say("כן נכון")
-    assert "קבענו שיעור ניסיון" in done and "תזכורת" not in done          # אין תזכורות מוגדרות, אז לא מבטיחים
-    assert "נתראה" in c.say("לא תודה, ביי") and c.c.ended
+    assert says(done, "done_booking") and "תזכורת" not in done          # אין תזכורות מוגדרות, אז לא מבטיחים
+    assert says(c.say("לא תודה, ביי"), "goodbye_booked_with") and c.c.ended
     c.finish()
     booking = c.store.bookings("studio-liba")[0]
     assert (booking["name"], booking["phone"], booking["slot"]) == ("דנה כהן", "0547891234", "2026-12-24T08:00")
@@ -51,9 +52,9 @@ def test_invented_discount_never_leaves_the_mouth(studio):
 def test_refund_is_not_promised_or_denied(studio):
     c = studio("בטח, מקבלים את הכסף חזרה.", "לא מקבלים כסף חזרה.")
     reply = c.say("ואם אני לא אוהבת את זה אני מקבלת את הכסף חזרה או שזה הלך?")
-    assert "כסף" not in reply and ("לדייק" in reply or "להמציא" in reply)
+    assert "כסף" not in reply and says(reply, "fallback_unknown")
     c.say("טוב הבנתי")
-    assert "לאיזה מספר לחזור" in c.say("ביי")
+    assert says(c.say("ביי"), "ask_phone_owed")
     c.talk("0521112233", "כן")
     c.finish()
     assert [t for t in c.store.tickets() if t["kind"] == "question" and t["phone"] == "0521112233"]
@@ -70,7 +71,8 @@ def test_never_denies_being_a_bot(studio, q):
 def test_bot_question_returns_to_the_open_question(studio):
     c = studio()
     c.say("יאללה בואי נקבע")
-    assert "מה נוח לך יותר?" in c.say("רגע את רובוט?")
+    open_question = c.s.slots and c.c.director.last_reply.split(". ")[-1]
+    assert c.say("רגע את רובוט?").endswith(open_question)
 
 
 def test_opt_out_is_immediate_and_permanent(studio):
@@ -81,7 +83,7 @@ def test_opt_out_is_immediate_and_permanent(studio):
 
 def test_where_did_you_get_my_number(studio):
     c = studio(direction="outbound", phone="0501234567")
-    assert "להמשיך, או להסיר?" in c.say("מאיפה יש לכם את המספר שלי?")
+    assert says(c.say("מאיפה יש לכם את המספר שלי?"), "where_number")
     assert c.say("תסירו") and c.store.is_blocked("0501234567")
     c = studio(direction="outbound")
     c.say("מאיפה השגתם את המספר שלי?")
@@ -103,9 +105,9 @@ def test_unknown_discount_is_declined_honestly(studio):
 
 def test_cancel_is_registered_with_contact_details(studio):
     c = studio()
-    assert "אפשר לשאול מה קרה?" in c.say("אני רוצה לבטל את המנוי")
+    assert says(c.say("אני רוצה לבטל את המנוי"), "retention_reason")
     assert "להקפיא" in c.say("אני פשוט לא מגיעה, אין לי זמן")
-    assert "רשמתי עכשיו את בקשת הביטול" in c.say("לא, תבטלי בבקשה")
+    assert says(c.say("לא, תבטלי בבקשה"), "cancel_done")
     c.talk("מיכל לוי", "052-3334455", "כן")
     c.finish()
     t = c.store.tickets("studio-liba")[0]
@@ -115,7 +117,7 @@ def test_cancel_is_registered_with_contact_details(studio):
 
 def test_insisting_customer_is_never_blocked_from_leaving(isp):
     c = isp()
-    assert "רשמתי עכשיו את בקשת הביטול" in c.say("אני רוצה להתנתק, החלטתי, בלי הצעות")
+    assert says(c.say("אני רוצה להתנתק, החלטתי, בלי הצעות"), "cancel_done")
     assert c.s.did("cancel") and not c.s.offers_used
 
 
@@ -127,22 +129,26 @@ def test_retention_offer_accepted(isp):
     assert c.s.outcome == "retained" and c.store.tickets("galnet")[0]["kind"] == "retention"
 
 
-def test_retention_hesitation_gets_one_reason_and_a_free_choice(isp):
+def test_hesitation_is_not_a_cancellation(isp):
     c = isp()
     c.talk("אני רוצה להתנתק", "קיבלתי הצעה מחברה אחרת ב-70 שקל")
-    reply = c.say("לא יודע... 79 זה עדיין יותר")
-    assert "להשאיר ככה, או לבטל?" in reply and not c.s.did("cancel")
-    assert "רשמתי" in c.say("תבטל") and c.s.did("cancel")
+    probe = c.say("לא יודע...")
+    assert says(probe, "probe_competitor") and "לבטל" not in probe              # הסוכן לא מזכיר ביטול ראשון
+    choice = c.say("קשה לי להחליט")
+    assert says(choice, "retention_decide") and "המחיר קבוע לשנה" in choice and not c.s.did("cancel")
+    assert says(c.say("תבטל"), "cancel_done") and c.s.did("cancel")
 
 
 def test_troubleshooting_follows_the_tree_and_opens_a_ticket(isp):
-    c = isp("זה באמת מתסכל.")
+    c = isp()
     first = c.say("אין לי אינטרנט מהבוקר, פעם שלישית השבוע!")
-    assert first.startswith("זה באמת מתסכל.") and "באיזה צבע הנורה" in first
-    assert "לנתק אותו מהחשמל" in c.say("אדום מהבהב")
-    assert "על הקו" in c.say("רגע") and c.c.patience > 30
-    assert "הכבל הדק" in c.say("עשיתי, עדיין לא עובד")
-    assert "פתחתי קריאה דחופה" in c.say("הכבל מחובר טוב, אין שינוי")
+    assert says(first, "support_since") and first.endswith("הנורה הראשית דולקת?") and not c.llm.calls
+    assert "מנתקים את הנתב מהחשמל" in c.say("אדום מהבהב")
+    assert says(c.say("רגע"), "hold") and c.c.patience > 30
+    assert "עד שלושים" in c.say("כיביתי") and "יש אינטרנט?" in c.say("חיברתי")
+    assert "כבל דק" in c.say("עלה, אבל עדיין לא עובד")
+    assert "בצד של הנתב" in c.say("לחצתי")
+    assert "פתחתי קריאה דחופה" in c.say("אין שום שינוי")
     c.talk("יוסי", "0501234567", "כן")
     c.finish()
     t = c.store.tickets("galnet")[0]
@@ -152,7 +158,7 @@ def test_troubleshooting_follows_the_tree_and_opens_a_ticket(isp):
 def test_troubleshooting_branches_by_answer(isp):
     c = isp("אוקיי.")
     c.say("אין לי אינטרנט")
-    assert "שהשנאי תקוע טוב" in c.say("היא כבויה לגמרי")
+    assert "בשקע אחר" in c.say("היא כבויה לגמרי")
     assert "שתי דקות" in c.say("כן, נדלקה!")
     solved = c.say("יש, חזר")
     assert c.s.outcome == "solved" and "?" in solved
@@ -163,7 +169,7 @@ def test_support_turns_into_a_sale(isp):
     c.talk("האינטרנט איטי בטירוף", "רק בחדר של הילדים")
     assert "מגדיל טווח" in c.say("כן שם זה טס")
     assert "15 ₪" in c.say("כמה זה עולה?")
-    assert "על איזה שם" in c.say("כן תוסיפו לי")
+    assert says(c.say("כן תוסיפו לי"), "ask_name")
     c.talk("רוני", "0541112233", "נכון")
     c.finish()
     assert "מגדיל טווח" in c.store.leads("galnet")[0]["interest"]
@@ -171,8 +177,9 @@ def test_support_turns_into_a_sale(isp):
 
 def test_angry_customer_is_heard_first(isp):
     c = isp()
-    assert "אני שומע אותך" in c.say("תגיד מה זה השירות הזה, שעה אני מחכה על הקו!")
-    assert not c.llm.calls
+    waited = c.say("תגיד מה זה השירות הזה, שעה אני מחכה על הקו!")
+    assert says(waited, "lead_wait") and says(waited, "calm_wait") and not c.llm.calls
+    assert says(isp().say("נמאס לי מכם, איזה שירות גרוע"), "calm")
 
 
 def test_slot_negotiation_accumulates_preferences(studio):
@@ -180,8 +187,8 @@ def test_slot_negotiation_accumulates_preferences(studio):
     c.say("בואי נקבע שיעור ניסיון")
     assert "בערב" in c.say("רק בערב")
     reply = c.say("ראשון")
-    assert "ביום ראשון בשש, או בשבע בערב" in reply
-    assert "שמרתי לך ביום ראשון בשבע בערב" in c.say("שבע")
+    assert "ביום ראשון בשש" in reply and "בשבע בערב" in reply
+    assert says(saved := c.say("שבע"), "slot_saved") and "ביום ראשון בשבע בערב" in saved
 
 
 def test_customer_changes_the_slot_after_booking(studio):
@@ -198,21 +205,22 @@ def test_busy_slot_is_not_offered(studio, businesses):
         store.book("studio-liba", "2026-12-24T08:00", "שיעור ניסיון", "x", __import__("datetime").datetime(2026, 12, 23))
     c = studio(store=store)
     c.say("בואי נקבע")
-    assert "אין מקום" in c.say("מחר בשמונה בבוקר") and not c.s.booked
+    assert says(c.say("מחר בשמונה בבוקר"), "slot_missed") and not c.s.booked
 
 
 def test_name_and_phone_in_one_breath(studio):
     c = studio()
     c.talk("בואי נקבע", "מחר בעשר")
-    assert "רשמתי אפס חמש אפס" in c.say("אבי ביטון 0509998877") and c.s.name == "אבי ביטון"
+    reply = c.say("אבי ביטון 0509998877")
+    assert "אפס חמש אפס, תשע תשע תשע" in reply and says(reply, "confirm_phone") and c.s.name == "אבי ביטון"
 
 
 def test_question_in_the_middle_of_details(studio):
     c = studio()
     c.talk("בואי נקבע", "מחר בעשר")
     reply = c.say("רגע, יש לכם חניה?")
-    assert "חניון" in reply and reply.endswith("על איזה שם לרשום?")
-    assert "מספר הטלפון" in c.say("אז אני טל")
+    assert "חניון" in reply and says(reply, "ask_name")
+    assert says(met := c.say("אז אני טל"), "got_name") and says(met, "ask_phone")
 
 
 def test_callback_gets_a_due_time(studio):
@@ -309,23 +317,23 @@ def test_returning_customer_is_recognized(studio):
     c = studio(store=store, phone="0501234567")
     c.talk("קוראים לי דנה", "כמה זה עולה?")
     c.finish()
-    assert studio(store=store, phone="0501234567").greeting.startswith("היי דנה, טוב לשמוע אותך שוב")
+    assert says(studio(store=store, phone="0501234567").greeting, "greeting_returning")
 
 
 def test_customer_gender_is_learned_and_used(studio):
-    c = studio("אתה יכול להגיע מתי שנוח לך, תרצה לשמוע עוד?")
+    c = studio("אתה יכול להגיע מתי שנוח לך, גם מוקדם.")
     assert "את יכולה להגיע" in c.say("אני מחפשת משהו שיתאים לי לשעות הבוקר המוקדמות")
 
 
 def test_unknown_gender_gets_neutral_address(studio):
-    c = studio("אתה מחפש משהו מסוים?")
+    c = studio("אתה מחפש משהו רגוע, זה נשמע נכון.")
     assert "אתם מחפשים" in c.say("רוצים להתחיל עם משהו רגוע כזה ולא מסובך")
 
 
 def test_questions_become_an_opening_for_sales(studio):
     c = studio()
     reply = c.say("איפה אתם נמצאים?")
-    assert "גבעתיים" in reply and reply.endswith("?") and c.s.mode == "sales"
+    assert "גבעתיים" in reply and says(reply, "discovery_lead") and reply.endswith("?") and c.s.mode == "sales"
 
 
 def test_hours(studio):
@@ -348,7 +356,8 @@ def test_model_failure_does_not_leave_dead_air(studio):
         raise LLMError("נפל")
         yield ""
     c.llm.stream = broken
-    assert "אפשר לחזור על זה?" in c.say("עבר עליי שבוע לא פשוט ואני סתם רוצה לשמוע קול נעים")
+    assert says(c.say("תגידי, יש אצלכם גם ריקוד לילדים בשעות אחר הצהריים?"), "fallback_trouble")
+    assert c.say("אני עובדת מהבית ורוצה קצת לזוז")                   # תגובה היא תוספת. בלעדיה פשוט ממשיכים
 
 
 def test_stopping_mid_reply_records_what_was_ready(studio):
@@ -399,21 +408,22 @@ def test_how_a_call_without_a_result_is_filed(studio, lines, outcome):
 
 def recommended(studio, *replies):
     """שיחה שהגיעה להמלצה, ועכשיו תור הלקוח להגיב."""
-    c = studio("גב תפוס זה באמת לא נעים.", "אז הגב תפוס, וזאת הפעם הראשונה.", *replies)
-    c.talk("היי, הגב שלי הרוס מהישיבה מול המחשב", "לא, אף פעם לא התאמנתי")
+    c = studio("הישיבה הזאת הורסת. זה תופס אותך בבוקר, או בסוף היום?", "סוף היום זה הכי מעצבן.", *replies)
+    c.talk("היי, הגב שלי הרוס מהישיבה מול המחשב", "בעיקר בסוף היום")
+    assert "שיעור ניסיון" in c.c.director.last_reply
     return c
 
 
 @pytest.mark.parametrize("text,word,expect", [
-    ("תכניסי אותי לזה", "קדימה", "יש לי מקום"),
-    ("אני אריץ את זה עם השותף שלי", "להתייעץ", "?"),
-    ("חברה שלי הולכת למקום ברמת גן והיא מתה עליהם", "ספק", "?"),
-    ("תני לי מישהו שמבין", "נציג", "נציג אנושי"),
+    ("תכניסי אותי לזה", "קדימה", "slot_two"),
+    ("אני אריץ את זה עם השותף שלי", "להתייעץ", ""),
+    ("חברה שלי הולכת למקום ברמת גן והיא מתה עליהם", "ספק", ""),
+    ("תני לי מישהו שמבין", "נציג", "transfer_later"),
 ])
 def test_the_model_understands_what_the_rules_miss(studio, text, word, expect):
     c = recommended(studio, f"[{word}] תשובה שלא תיאמר.")
     reply = c.say(text)
-    assert expect in reply and "תשובה שלא תיאמר" not in reply and "[" not in reply
+    assert (says(reply, expect) if expect else reply.endswith("?")) and "תשובה שלא תיאמר" not in reply and "[" not in reply
 
 
 def test_the_tag_is_never_spoken_and_changes_nothing_when_there_is_nothing_new(studio):
@@ -425,9 +435,9 @@ def test_the_tag_is_never_spoken_and_changes_nothing_when_there_is_nothing_new(s
 
 def test_an_unclear_answer_is_understood_before_the_question_is_repeated(studio):
     c = recommended(studio, "[להתייעץ]")
-    assert "יש לי מקום" in c.say("יאללה בואי נקבע")
+    assert says(c.say("יאללה בואי נקבע"), "slot_two")
     reply = c.say("אני אבדוק מול הבית קודם")
-    assert "יש לי מקום" not in reply and c.s.objections == {"consult": 1}
+    assert not says(reply, "slot_two", "slot_which") and c.s.objections == {"consult": 1}
 
 
 def test_details_given_without_being_asked_are_used(studio):
@@ -441,7 +451,7 @@ def test_details_given_without_being_asked_are_used(studio):
 
 def test_a_time_is_an_offer_to_book(studio):
     c = recommended(studio)
-    assert "שמרתי" in c.say("מחר בשמונה בבוקר אם יש") and not c.c.ended
+    assert says(c.say("מחר בשמונה בבוקר אם יש"), "slot_saved") and not c.c.ended
     c = recommended(studio)
     slots = c.say("רק לא מחר, אולי ביום ראשון בערב")
     assert "ביום ראשון" in slots and c.s.waiting == "slot"

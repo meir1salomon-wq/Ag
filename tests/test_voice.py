@@ -435,13 +435,19 @@ def test_uh_huh_is_an_answer_when_the_agent_waits_for_one(studio):
 def test_a_slow_model_never_means_a_long_silence(studio, delay):
     async def customer(c):
         await c.agent_done()
-        await c.say("אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן")
+        await c.say(said)
         c.at = c.now
         await c.agent_done()
         c.end = c.now
         c.session.hangup()
+    # שאלה שרק המודל יכול לענות עליה: ממלאים את הזמן ומחכים לו
+    said = "תגידי, יש אצלכם גם ריקוד לילדים בשעות אחר הצהריים?"
+    c = studio("ריקוד לילדים אין אצלנו.", llm_delay=delay).play(customer)
+    assert max(c.line.silences(c.at, c.end)) < 2.9 and any("ריקוד לילדים אין" in x for x in c.said)
+    # תגובה למה שהלקוח סיפר: נחמד שיש, אבל לא מחכים לה. ממשיכים בשאלה הבאה
+    said = "אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן"
     c = studio("איזה יופי של החלטה.", llm_delay=delay).play(customer)
-    assert max(c.line.silences(c.at, c.end)) < 2.9 and c.said[-1].startswith("איזה יופי של החלטה")
+    assert max(c.line.silences(c.at, c.end)) < 2.0 and c.said[-1].endswith("?") and not any("איזה יופי" in x for x in c.said)
 
 
 def test_silence_after_the_agent_left_room_is_filled_gently(studio):

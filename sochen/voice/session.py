@@ -150,11 +150,15 @@ class VoiceSession:
     async def _finish(self) -> dict:
         path = None
         if self.recorder:
-            path = await asyncio.to_thread(compress, self.recorder.close())
+            raw = self.recorder.close()
+            if self.conv.noticed:
+                path = await asyncio.to_thread(compress, raw)
+            else:                                    # ענה מישהו אחר, או שהקו נותק לפני הגילוי הנאות. לא שומרים
+                raw.unlink(missing_ok=True)
         result = await self.conv.finish()
         waits = sorted(self.waits)
         self.conv.store.update_call(self.conv.id, recording=str(path) if path else None,
-                                    wave=json.dumps(self.recorder.outline()) if self.recorder else None,
+                                    wave=json.dumps(self.recorder.outline()) if path else None,
                                     wait=round(waits[len(waits) // 2], 2) if waits else None)
         return result | {"wait": waits[len(waits) // 2] if waits else None, "reason": self.reason}
 

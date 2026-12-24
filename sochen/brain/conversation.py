@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import copy
 import logging
 import re
 import uuid
@@ -17,7 +16,7 @@ from ..hebrew import gender as gender_mod
 from ..hebrew.names import name_gender
 from ..hebrew.parse import number_words
 from ..hebrew.patterns import rx
-from ..hebrew.register import colloquial
+from ..hebrew.register import colloquial, parrots, robotic
 from ..hebrew.sentences import SentenceStream
 from ..hebrew.speech import clean, resolve_gender_slashes, to_speech
 from ..hebrew.turns import is_backchannel
@@ -25,6 +24,7 @@ from . import sense
 from .business import Business
 from .director import Director
 from .guard import Guard
+from .knowledge import stem
 from .llm import LLM, LLMError
 from .plan import Plan
 from .playbook import OBJECTIONS
@@ -38,7 +38,9 @@ _LABEL = rx(r"^\s*(?:תשובה|נציגה?|סוכנת?|[א-ת]{2,10})\s*:\s*")
 _UNSURE = rx(r"(?:אני )?(?:אבדוק|לבדוק|בודק|בודקת|אברר|לברר|לא בטוחה?|לא יודעת?)")
 _ASKS = {"name": re.compile(r"מה השם|איך קוראים|על איזה שם|מה שמך|עם מי אני מדבר"),
          "phone": re.compile(r"(?:מה|מהו) (?:ה)?(?:מספר|טלפון)|(?:ל|ב)איזה (?:מספר|טלפון)|מספר (?:ה)?טלפון שלך")}
-_ADVANCE = rx(r"(?:נקבע|לקבוע|לתאם|נתאם|לשריין|להירשם|להתחיל|להזמין|נתקדם|להתקדם)[^?]*\?")
+_ADVANCE = rx(r"(?:נקבע|לקבוע|לתאם|נתאם|לשריין|להירשם|להתחיל|להזמין|נתקדם|להתקדם)[^?.!]*\?")
+# פתיחה כללית של משפט. אם כבר פתחנו ככה לאחרונה, מוותרים עליה ונכנסים ישר לעניין
+_STOCK = rx(r"^(אוקיי|הבנתי|מעולה|יופי|ברור|מצוין|אוי|טוב|בטח|נהדר|סבבה|וואו|אהה|בשמחה|בכיף|לגמרי|אז)(?:[,.!]+\s*|\s+-\s+)")
 
 _CLOSERS = set("""תודה רבה המון לך לכם גם ביי להתראות יום טוב ערב לילה שבת שלום נעים מקסים נפלא אוקיי אוקי יופי מעולה סבבה
 בסדר גמור כן לא זהו זה הכול הכל נתראה יאללה אחלה מצוין חג שמח ו בשורות טובות שיהיה""".split())
@@ -91,6 +93,7 @@ class Conversation:
         self._undo: tuple | None = None
         self._quiet = 0                      # כמה פעמים כבר שאלנו "שומעים אותי?"
         self._owe_notice = False
+        self.noticed = not business.compliance.get("recording", True)      # הלקוח שמע שהשיחה מוקלטת, או שהיא לא
         store.start_call(self.id, business.id, direction, channel, phone, self.started)
 
     # ---- עזרים
@@ -134,12 +137,13 @@ class Conversation:
         prev = self.store.last_call_with(self.b.id, self.state.phone) if self.state.phone else None
         text = self.director.opening(prev)
         self._record(text, "scripted")
+        self.state.asks_in_row = 0            # "איך אפשר לעזור?" היא הזמנה לדבר, ולא שאלה מתוך שאלון
         return self.say(text, "scripted")
 
     def _record(self, text: str, source: str, **meta: Any) -> None:
         self.history.append({"role": "assistant", "content": text})
-        self.director.last_reply = text
-        self.state.asks_in_row = self.state.asks_in_row + 1 if text.rstrip().endswith("?") else 0
+        self.director.spoke(text)
+        self.noticed = self.noticed or _NOTICE in text
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": source, **meta})
 
     async def warm(self) -> None:
@@ -149,8 +153,7 @@ class Conversation:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
         if self.ended:
             return
-        d = self.director
-        self._undo = (copy.deepcopy(d.s), d.last_reply, len(d.said), dict(d._used), len(self.history), self.store.last_turn(self.id))
+        self._undo = (self.director.mark(), len(self.history), self.store.last_turn(self.id))
         text = _CARD.sub("[מספר כרטיס הוסתר]", " ".join(text.split()))
         masked = "[מספר כרטיס הוסתר]" in text
         self.history.append({"role": "user", "content": text})
@@ -163,19 +166,22 @@ class Conversation:
             self._pending.append(self.director.line("notice_late"))
             yield self.say(self._pending[0], "scripted")
 
+        reacted = False
         for _ in range(2):                       # פעם שנייה רק אם המודל הבין אחרת מהכללים
             self.last_plan = plan
             self.ended, self.transfer = plan.end, plan.transfer
-            if plan.lead:
+            if plan.lead and not reacted:
+                reacted = True
                 self._pending.append(plan.lead)
                 yield self.say(plan.lead, "lead")
             if plan.scripted:
                 if plan.sense and (better := await self._second_look()):
                     plan = better
                     continue
-                self._pending.append(plan.scripted)
+                said = f"{plan.scripted} {plan.ask}".strip()
+                self._pending.append(said)
                 self._record(" ".join(self._pending), "scripted", stage=self.state.stage, mode=self.state.mode)
-                yield self.say(plan.scripted, "scripted")
+                yield self.say(said, "scripted")
                 return
             try:
                 async with contextlib.aclosing(self._generate(plan, text)) as sentences:
@@ -185,13 +191,15 @@ class Conversation:
                 break
             except _Changed as change:
                 plan = change.plan
-        asked = any(s.rstrip().endswith("?") for s in self._pending)
         if plan.price and not _has_number(self._pending):
             self._pending.append(plan.price)
             yield self.say(plan.price, "scripted")
-        if tail := plan.suffix or ("" if asked else plan.ask):
+        asked = any(_asks(s, text) for s in self._pending)
+        if tail := f"{plan.suffix} {'' if asked else plan.ask}".strip():
             self._pending.append(tail)
             yield self.say(tail, "scripted")
+        elif not asked and not self._working():
+            plan.open = True                     # סיימנו בנקודה, אז התור של הלקוח. אם הוא שותק, ממשיכים מעצמנו
         full = " ".join(self._pending)
         self._observe(full, text)
         self._record(full, "llm", stage=self.state.stage, mode=self.state.mode, timing=self.llm.last)
@@ -233,64 +241,76 @@ class Conversation:
             yield sense.split(head)[1]
 
     async def _generate(self, plan: Plan, customer: str) -> AsyncIterator[str]:
-        note, said, corrected = plan.note, 0, False
+        """המשפטים של המודל, אחרי שכל אחד מהם עבר בדיקה: נכון, מותר, לא חוזר על עצמו ולא נשמע כמו מכונה."""
+        note, said, corrected, robot = plan.note, 0, False, ""
         recent = [m["content"] for m in self.history if m["role"] == "assistant"][-3:]
-        for attempt in range(3):
-            violation = None
+        more = plan.suffix or plan.ask                       # יש מה לומר גם בלי המודל
+        openers = {*self.director.openers, *(w for s in self._pending for w in re.findall(r"^[א-ת]+", s))}
+        clock = asyncio.get_running_loop().time
+        # תגובה היא תוספת יפה, ולא סיבה להשאיר את הלקוח מחכה. תשובה לשאלה שלו היא כן
+        deadline = clock() + self.think_within if more and plan.brief and self.think_within else None
+        for _ in range(3):
+            violation, words, sounds = None, 0, ""
             stream = SentenceStream(hurry=self.hurry)
-            words = 0
             asked_for = f"{note}\n{sense.ask(self.state.mode)}" if plan.sense else note
             raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
             sentences = self._sentences(self._untag(raw, plan), stream)
             try:
                 while True:
-                    # כשיש משפט מוכן שמחכה לתורו, לא נותנים למודל איטי לעכב אותו
-                    limit = self.think_within if plan.suffix and not said else None
+                    limit = max(0.05, deadline - clock()) if deadline and not said else None
                     try:
                         sentence = self.polish(await asyncio.wait_for(anext(sentences), limit))
                     except StopAsyncIteration:
                         break
+                    if not said and (m := _STOCK.match(sentence)) and m[1] in openers:
+                        sentence = sentence[m.end():]
                     if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent):
                         continue
-                    if plan.suffix and "?" in sentence:      # השאלה של הקוד באה מיד אחרי
+                    if _asks(sentence, customer) and not plan.free and (more or said):      # את השאלה שואל הקוד, או שאין צורך בשאלה
                         return
+                    if not robot and (robotic(sentence) or plan.brief and parrots(sentence, customer)):
+                        sounds = sounds or sentence
+                        continue
                     violation = self.guard.check(sentence, self.state, self._customer_said(), self.now(), plan.facts)
                     if violation:
                         self.violations.append({"kind": violation.kind, "text": sentence, "turn": self.state.turn})
                         log.info("נחסם משפט (%s): %s", violation.kind, sentence)
                         break
-                    if plan.price and sentence.endswith("?") and not _has_number([*self._pending, sentence]):
+                    if plan.price and _asks(sentence, customer) and not _has_number([*self._pending, sentence]):
                         yield plan.price                     # התחמק מהמחיר: אומרים אותו לפני השאלה
                     said += 1
                     words += len(sentence.split())
                     yield sentence
-                    # שאלה אחת בלבד: אחרי סימן שאלה מפסיקים ומקשיבים
-                    if sentence.endswith("?") or words >= 45 or plan.suffix and sentence[-1] in ".!":
+                    # שאלה אחת בלבד: אחריה מפסיקים ומקשיבים. תגובה היא משפט אחד
+                    if _asks(sentence, customer) or words >= 45 or more and plan.brief and not plan.free and sentence[-1] in ".!" and words > 3:
                         return
             except TimeoutError:
                 log.info("המודל התעכב, ממשיכים בלעדיו")
                 return
             except LLMError as e:
                 log.error("מודל השפה נכשל: %s", e)
-                if not said:
+                if not said and not (more and plan.brief):
                     yield self.director.line("fallback_trouble")
                 return
             finally:
                 await sentences.aclose()
                 await raw.aclose()
-            if not violation:
-                if said or plan.suffix:
-                    return
-                note = plan.note + "\nלענות במשפט אחד קצר וברור."
-                continue
-            if corrected:
-                break
-            corrected = True
-            already = f"\nכבר אמרת: \"{' '.join(self._pending)}\". להמשיך משם." if self._pending else ""
-            note = f"{plan.note}\nתיקון חשוב: {violation.fix}{already}"
+            if violation:
+                if corrected:
+                    break
+                corrected = True
+                already = f"\nכבר אמרת: \"{' '.join(self._pending)}\". להמשיך משם." if self._pending else ""
+                note = f"{plan.note}\nתיקון חשוב: {violation.fix}{already}"
+            elif said or more and plan.brief:
+                return
+            elif sounds and not robot:                       # ניסיון אחד לומר את זה כמו בן אדם, ואז מסתפקים במה שיש
+                robot = sounds
+                note = f"{plan.note}\nלא לומר: \"{sounds}\" זה נשמע כמו הודעה מוקלטת. לומר את זה בפשטות, כמו שמדברים עם חבר."
+            else:
+                note = f"{plan.note}\nלענות במשפט אחד קצר וברור."
         if not said and not plan.suffix:
-            asked = "question" in _signals(customer) or "price_question" in _signals(customer)
-            yield self.director.line("fallback_unknown") if asked else self.director.fill("הבנתי. מה הכי חשוב לך שנבדוק?")
+            asked = _signals(customer) & {"question", "price_question"}
+            yield self.director.line("fallback_unknown" if asked else "fallback_statement")
 
     @staticmethod
     async def _sentences(gen: AsyncIterator[str], stream: SentenceStream) -> AsyncIterator[str]:
@@ -332,10 +352,10 @@ class Conversation:
     def interrupted(self, heard: str) -> None:
         """הלקוח קטע את הסוכן. בהיסטוריה נשאר רק מה שהוא באמת שמע."""
         heard = heard.strip()
-        if len(self.history) == 1 and self.b.compliance.get("recording", True) and "מוקלטת" not in heard:
-            self._owe_notice = True              # הפתיחה נקטעה לפני הגילוי הנאות, אז הוא ייאמר מיד בהמשך
         for m in reversed(self.history):
             if m["role"] == "assistant":
+                if _NOTICE in m["content"] and _NOTICE not in heard:
+                    self.noticed, self._owe_notice = False, True      # נקטענו לפני הגילוי הנאות, אז הוא ייאמר מיד בהמשך
                 m["content"] = f"{heard}..." if heard else "..."
                 break
         self.store.add_turn(self.id, self._at(), "event", "הלקוח קטע את הסוכן", {"heard": heard})
@@ -353,18 +373,15 @@ class Conversation:
         if not self._undo:                       # הפתיחה עצמה עוד לא נשמעה
             self.interrupted("")
             return ""
-        state, last_reply, said, used, count, turn = self._undo
+        mark, count, turn = self._undo
         self._undo = None
-        d = self.director
-        if len(d.s.actions) != len(state.actions) or len(self.history) <= count:
+        if len(self.state.actions) != len(mark[0].actions) or len(self.history) <= count:
             self.abandon()
             self.interrupted("")
             return ""
         text = self.history[count]["content"]
-        gender, voice = d.s.gender, d.s.voice_gender
-        d.s, d.last_reply, d._used = state, last_reply, used
-        d.s.gender, d.s.voice_gender = gender, voice
-        del d.said[said:], self.history[count:]
+        self.director.back(mark)
+        del self.history[count:]
         self.store.drop_turns(self.id, turn)
         self.ended = self.transfer = False
         self._pending = []
@@ -385,7 +402,7 @@ class Conversation:
         """הלקוח שותק. אם השארנו לו מקום, ממשיכים מעצמנו. אחרת בודקים פעמיים שהוא על הקו, ובשלישית נפרדים."""
         if self._gave_room():
             self.last_plan.open = False
-            text = self.director.nudge()
+            text = self.director.nudge(self.last_plan.later)
         else:
             self._quiet += 1
             if self._quiet > 2:
@@ -490,6 +507,17 @@ class Conversation:
 _DONE = {"cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "הזמין, וצריך לשלוח לו קישור לתשלום.",
          "send_info": "ביקש פרטים בהודעה.", "ticket": "נפתחה פנייה לטיפול.", "solved": "התקלה נפתרה בשיחה.",
          "transfer": "הועבר לנציג.", "do_not_call": "ביקש שלא יתקשרו אליו."}
+
+
+_NOTICE = "מוקלטת"
+
+
+def _asks(sentence: str, customer: str = "") -> bool:
+    """האם זו שאלה שמחכה לתשובה. "פעם שלישית?", במילים של הלקוח עצמו, היא תגובה, ואחריה ממשיכים לדבר."""
+    if not sentence.rstrip().endswith("?"):
+        return False
+    words = [stem(w) for w in re.findall(r"[א-ת]+", sentence)]
+    return len(words) > 3 or not set(words) <= {stem(w) for w in re.findall(r"[א-ת]+", customer)}
 
 
 def _has_number(sentences: list[str]) -> bool:

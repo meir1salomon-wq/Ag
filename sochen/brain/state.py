@@ -29,7 +29,7 @@ class State:
     closes: int = 0
 
     asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
-    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number
+    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who
     tries: dict[str, int] = field(default_factory=dict)
     slots: list[Slot] = field(default_factory=list)
     pref: When | None = None          # מה הלקוח ביקש לגבי המועד, מצטבר לאורך השיחה
@@ -54,6 +54,9 @@ class State:
     disclosed_bot: int = 0
     focus: str | None = None          # המוצר שמדברים עליו עכשיו, כדי ש"כמה זה עולה?" יקבל את המחיר הנכון
     used_needs: list[str] = field(default_factory=list)
+    priced: list[str] = field(default_factory=list)                # מוצרים שהמחיר שלהם כבר נאמר
+    moments: list[str] = field(default_factory=list)               # מה הלקוח סיפר על חייו: לידה, מעבר, כאב. מגיבים פעם אחת, וזוכרים בפרידה
+    promised: bool = False            # כבר נאמר ללקוח מי יחזור אליו ומתי, אז לא מבטיחים שוב משהו אחר
     topic: str = ""                   # במה הלקוח מתעניין, בלשונו
     owed: str = ""                    # שאלה שהובטחה לה תשובה, ועוד אין לאן לחזור
 

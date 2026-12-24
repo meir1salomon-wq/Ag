@@ -55,14 +55,14 @@ _BY_MODE = {
 }
 
 # סימנים שמספיקים לבדם. כשיש אחד מהם לא שואלים את המודל מה הלקוח עשה
-_WEAK = {"question", "yes", "no", "existing", "greeting_only", "who_is_this", "price_question", "mood:happy", "mood:angry", "mood:sad", "obj:no_need"}
+_WEAK = {"question", "yes", "no", "existing", "greeting_only", "who_is_this", "price_question", "mood:happy", "mood:angry", "mood:sad", "obj:no_need", "unsure"}
 
 _TAG = re.compile(r"^\s*\[\s*([^\]\n]{1,20}?)\s*\]\s*[:,.]?\s*")
 
 
 def clear(sig: set[str]) -> bool:
     """האם הכללים כבר יודעים מה הלקוח עשה."""
-    return bool(sig - _WEAK)
+    return any(s not in _WEAK and not s.startswith("life:") for s in sig)
 
 
 def words(mode: str) -> tuple[str, ...]:

@@ -33,6 +33,10 @@ _FAKE = re.compile(r"(?:תמתינ[יו]|תמתין|להמתין|חכ[יה]|תח
                    r"(?:בודקת?|אבדוק|מסתכלת?|אסתכל) (?:לך |רגע |עכשיו |את זה )*(?:ב|מול ה)(?:מערכת|מחשב)|אני רואה (?:כאן |פה )?(?:במערכת|אצלי|ש)|נכנסת? למערכת|"
                    r"אני (?:אפתח|פותחת?) (?:לך )?(?:פקודה|קריאה|פנייה|הזמנה)")
 
+# שעות פנויות אומר היומן, וקישורים שולחת המערכת. המודל לא יודע על אף אחד מהם
+_LINK = re.compile(r"(?<![א-ת])[ובהלכמש]*(?:קישור|לינק)(?:ים)?(?![א-ת])")
+_VACANT = re.compile(r"יש (?:לי |לנו |עוד |עדיין )*(?:מקום|מקומות|תור|תורים|שעות|שעה)(?![א-ת])|(?<![א-ת])(?:ה)?פנוי(?:ה|ים|ות)?(?![א-ת])|נשאר(?:ו)? (?:מקום|מקומות|תור)|(?:אפשר|אוכל|נוכל) לקבוע (?:לך |אותך )?(?:ל|ב)")
+
 _CLAIMS = {
     "booked": re.compile(r"(?:קבעתי|שמרתי|שריינתי|רשמתי) (?:לך|לכם|אותך)(?! (?:הערה|את הפרטים|את זה|את המספר|שיחזרו))|(?:הפגישה|השיעור|התור|המקום) (?:נקבע|נשמר|שמור|שוריין)|נקבע לך"),
     "sent": re.compile(r"שלחתי (?:לך|לכם)|נשלח(?:ה|ו)? (?:אליך|לך)"),
@@ -100,10 +104,15 @@ class Guard:
         if (m := _FAKE.search(s)) and m.group(0) not in allowed_text:
             return Violation("fake_action", m.group(0), "אין לך גישה למערכת ואין מה לבדוק ברקע. לא לבקש להמתין ולא לתאר פעולה. פשוט לענות.")
 
+        if _LINK.search(s) and not _LINK.search(allowed_text) and not _NEG.search(s) and not (state.did("payment_link") or state.did("send_info")):
+            return Violation("link", s, "אין לך איך לשלוח קישור. לא להבטיח אותו.")
         for kind, rx in _CLAIMS.items():
             if rx.search(s) and not any(state.did(a) for a in _CLAIM_ACTIONS[kind]) and "?" not in s:
                 return Violation("claim", kind, "עוד לא בוצעה פעולה כזאת. אסור לומר שהיא בוצעה.")
 
+        if now and self.b.goal == "book" and not state.slots and not state.booked and _VACANT.search(s) and not _NEG.search(s) \
+                and ((w := find_when(s, now)).day or w.hour is not None or w.part):
+            return Violation("slot", s, "לא לומר מה פנוי. את השעות הפנויות אומרת המערכת.")
         if now and self.b.goal == "book" and state.mode == "sales" and (state.slots or state.booked):
             w = find_when(s, now)
             if w.hour is not None and w.day:

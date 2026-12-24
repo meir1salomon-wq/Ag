@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from .names import KNOWN
+from .patterns import rx
 
 _DIGIT_WORDS = {
     "אפס": "0", "אחת": "1", "אחד": "1", "שתיים": "2", "שתים": "2", "שניים": "2", "שנים": "2", "שלוש": "3",
@@ -92,6 +93,7 @@ _NOT_NAMES = set("""
 _VERBISH = re.compile(r"^(?:ש?ת[א-ת]{2,}ו|תתקשר[וי]?|תחזר?ו?רו?|לה?[א-ת]{3,}|[א-ת]{2,}תי|נדבר|נראה|אני[א-ת]*)$")      # תתקשרו, לחשוב, רציתי
 
 
+_LEAD_IN = rx(r"^(?:(?:אה+|אמ+|אז|כן|לא|בטח|ברור|טוב|אוקיי?|בסדר|סבבה|יאללה|שלום|היי|זה|זאת|אני|השם|שמי|על שם|(?:ת?רשו?מי?|ת?כתו?בי?)(?: לי)?)[,\s]+)+")
 _TWO_PART = {"בן", "בר", "בת", "אבו", "אל", "דה", "בית"}      # "יעל בן דוד"
 
 
@@ -117,7 +119,7 @@ def find_name(text: str, asked: bool = False) -> str | None:
         if m and (found := ok(m.group(1))):
             return found
     if asked:
-        t = re.sub(r"^(?:(?:אה+|אמ+|כן|לא|בטח|אוקיי|בסדר|שלום|היי|זה|אני|השם|שמי)[,\s]+)+", "", text.strip(" .,!"))
+        t = _LEAD_IN.sub("", text.strip(" .,!"))
         head = re.split(r"[,.!?]", t)[0]                   # "טל, ויש לי שאלה"
         words = re.findall(r"[א-ת'\"-]{2,}", head)
         if words and words[0] in KNOWN and not (len(words) > 1 and words[1] in ("לא", "כבר")):

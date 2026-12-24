@@ -148,7 +148,7 @@ def test_broken_business_is_reported_and_the_rest_work(home):
 def test_chat_books_and_shows_everywhere(web):
     _, c = web
     cid, said = talk(c, "היי, אפשר לקבוע שיעור ניסיון?", "הראשון", "דנה כהן", "0501234567", "כן")
-    assert "סטודיו ליבה" in said[0] and "דנה" in said[-1]
+    assert "סטודיו ליבה" in said[0] and "דנה" in said[3] and "שיעור ניסיון" in said[-1]
     one = c.get(f"/api/calls/{cid}").json()
     assert one["outcome"] == "booked" and one["name"] == "דנה כהן" and one["channel"] == "chat" and not one["has_recording"]
     assert [t["role"] for t in one["turns"]][:3] == ["agent", "customer", "agent"]

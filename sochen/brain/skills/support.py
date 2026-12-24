@@ -10,8 +10,8 @@ from ..plan import Plan
 
 _LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי)|איפה|איזה|איך")
 _NOT_YET = rx(r"עוד לא|עדיין לא (?:סיימתי|הגעתי|עשיתי|מצאתי)|אני (?:הולכת?|בדרך|מגיעה?|עושה|מחפשת?|קמה?)|עוד (?:רגע|שנייה|דקה)")
-_DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החלפתי|ספרתי|מנותק|מחובר|כבוי|דולק|נדלק|עלה|למעלה)(?![א-ת])")
-_AGAIN = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע)|שוב|מהבוקר|מאתמול|כבר (?:יומיים|שבוע|ימים|שעות|שעה)")
+_DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החלפתי|ספרתי|מנותק|מחובר|כבוי|דולק|נדלק|עלה|למעלה|גם (?:פה|שם|את זה|זה|השני|בצד הזה))(?![א-ת])")
+_SINCE = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|(?:כבר )?(?:שלושה ימים|יומיים|שבוע(?:יים)?|חודש(?:יים)?)(?! ה)")
 
 
 class Support:
@@ -62,47 +62,52 @@ class Support:
                 return self._go(problem, "solved" if verdict else step.next)
             if step.ask:
                 return self._go(problem, step.next)
+            if step.check and _DID.search(text) and not s.tries.get("step"):       # "לחצתי": עשה, ועוד לא אמר אם זה עזר
+                s.tries["step"] = 1
+                return Plan(scripted=f"{self.line('support_part')} {self.fill(step.check)}")
         s.tries["step"] = s.tries.get("step", 0) + 1
         if s.tries["step"] > 2:
             return self._go(problem, step.next)
         n = self._stage_note("help", "support")
         n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(part)}\"")
         n.words = 22
-        p = self._llm(n, text, sig)
-        p.ask = self.fill(step.check or step.ask) if last else ""
-        return p
+        return self._llm(n, text, sig, ask=self.fill(step.check or step.ask) if last else "")
 
     def _identify(self, text: str, sig: set[str]) -> Plan:
         s = self.s
         problem = self._find_problem(text)
         if problem and problem.steps:
             s.problem, s.stage, s.unclear, s.step, s.part, s.visited = problem.id, "steps", 0, 0, 0, [0]
+            first = self.fill(problem.steps[0].parts[0])
+            if self._moment(sig):                            # התגובה למה שסיפר תיאמר לפני הצעד, וזה מספיק
+                return Plan(scripted=first)
+            if len(text.split()) <= 12 and "question" not in sig:
+                since = _SINCE.search(text)
+                return Plan(lead=self.line("support_since", since=since[0]) if since else self.line("support_start"), scripted=first)
             n = self._stage_note("empathy", "support")
             n.words = 12
-            if sig & {"mood:angry", "mood:sad"} or _AGAIN.search(text):
-                n.do.append("להכיר בזה שזה מתסכל.")
-            p = self._llm(n, text, set())
-            p.suffix = self.fill(problem.steps[0].parts[0])
-            return p
+            return self._llm(n, text, sig - {"question", "price_question"}, suffix=first)
         if answer := self._known_answer(text, sig):
-            return Plan(scripted=f"{answer} {self.line('anything_else')}")
+            return self._more(answer)
         s.unclear += 1
         if s.unclear > 2 or not self.b.problems or "billing" in sig and s.unclear > 1:
             return self._escalate(problem)
         n = self._stage_note("identify", "support")
         n.do.append("תקלות מוכרות: " + ", ".join(p.name for p in self.b.problems) + ".")
-        p = self._llm(n, text, sig)
-        p.ask = self.line("support_what")
-        return p
+        return self._llm(n, text, sig, ask=self.line("support_what"))
 
     def _go(self, problem: Problem, target: str) -> Plan:
         """מעבר לצעד הבא. צעד שכבר ניסינו לא חוזר, אלא מעבירים לטיפול."""
         s = self.s
         s.tries["step"] = 0
+        offered = target == "solved" and any(t == "order" for _, t in problem.steps[s.step].answers)
         if target == "order":                # הפתרון הוא מוצר, והלקוח אמר כן
             s.mode, s.stage, s.outcome = "sales", "close", "lead"
             self.act("solved", problem=problem.id)
             return self._close("", set())
+        if offered:                          # הצענו מוצר שפותר את זה, והלקוח ויתר. אין מה לחגוג
+            s.stage, s.outcome = "wrap", s.outcome or "info"
+            return self._more(self.line("support_declined"))
         if target == "solved":
             s.stage, s.outcome = "solved", "solved"
             self.act("solved", problem=problem.id)
@@ -116,7 +121,7 @@ class Support:
 
     def _escalate(self, problem: Problem | None) -> Plan:
         s = self.s
-        s.stage, s.outcome = "escalate", "ticket"
+        s.stage, s.outcome, s.promised = "escalate", "ticket", True
         if not s.did("ticket"):
             self.act("ticket", problem=problem.id if problem else None)
             tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []

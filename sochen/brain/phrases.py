@@ -25,7 +25,7 @@ def pace(text: str) -> float:
 
 # מה שנאמר בכל שיחה: מוכן ראשון, ומוקלט כמה פעמים
 _OFTEN = ("greeting", "notice", "filler", "wait_", "nod", "how_help", "not_heard", "still_there", "ask_", "bot_yes", "goodbye", "hold", "calm",
-          "anything_else", "lead_", "slot_", "support_", "advance_")
+          "anything_else", "lead_", "slot_", "support_", "advance_", "hello", "ack", "good_time", "outbound_go", "repair", "how_sounds")
 
 
 def _templates(b: Business) -> Iterator[tuple[str, bool]]:
@@ -33,9 +33,11 @@ def _templates(b: Business) -> Iterator[tuple[str, bool]]:
     for k in sorted(LINES, key=lambda k: not k.startswith(_OFTEN)):
         v = b.lines.get(k) or LINES[k]
         yield from ((x, k.startswith(_OFTEN)) for x in ([v] if isinstance(v, str) else v))
+    leads = b.lines.get("discovery_lead") or LINES["discovery_lead"]
+    yield from ((f"{lead} {q}", True) for q in b.discovery[:1] for lead in leads)      # משפט אחד, אז גם מקריאים אותו כמשפט אחד
     rest = [b.pitch, *b.discovery, *(say for _, say in b.needs), *(a for _, a in b.faq)]
     rest += [x for p in b.problems for st in p.steps for x in st.parts]
-    rest += [o.say for o in b.offers]
+    rest += [x for o in b.offers for x in (o.say, o.more) if x]
     for kind, o in OBJECTIONS.items():
         for step in o["steps"]:
             said = step.get("say") or []

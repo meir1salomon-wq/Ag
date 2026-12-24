@@ -63,6 +63,7 @@ class Offer:
     id: str
     say: str
     reasons: list[str] = field(default_factory=list)
+    more: str = ""                # התשובה כשהלקוח שואל איך ההצעה הזאת עובדת
 
 
 @dataclass
@@ -182,7 +183,7 @@ _KEYS = {
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
     "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "addon", "say"},
-    "faq": {"q", "a"}, "offers": {"id", "say", "reasons"}, "needs": {"match", "say"},
+    "faq": {"q", "a"}, "offers": {"id", "say", "reasons", "more"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
 }
@@ -284,7 +285,7 @@ def load(path: str | Path) -> Business:
         policies=[str(p) for p in data.get("policies") or []],
         faq=[(str(f["q"]), str(f["a"])) for f in data.get("faq") or []],
         arguments={str(k): str(v) for k, v in (data.get("arguments") or {}).items()},
-        offers=[Offer(id=str(o.get("id", i)), say=str(o["say"]), reasons=[str(r) for r in o.get("reasons") or []])
+        offers=[Offer(id=str(o.get("id", i)), say=str(o["say"]), reasons=[str(r) for r in o.get("reasons") or []], more=str(o.get("more", "")))
                 for i, o in enumerate(ret.get("offers") or [])],
         cancel_policy=str(ret.get("cancel_policy", "")),
         problems=[_problem(p, i, file) for i, p in enumerate(sup.get("problems") or [])],
