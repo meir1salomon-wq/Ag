@@ -8,7 +8,7 @@ import copy
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -64,6 +64,7 @@ class _Changed(Exception):
 
 class Conversation:
     think_within: float | None = None      # כמה שניות מותר לחכות למודל כשיש מה לומר גם בלעדיו. None = בלי הגבלה
+    hurry: Callable[[], bool] = staticmethod(lambda: False)      # האם לסוכן עומדות להיגמר המילים באמצע תשובה
 
     def __init__(self, business: Business, llm: LLM, store: Any, *, direction: str = "inbound", mode: str = "auto",
                  phone: str | None = None, channel: str = "web", now=datetime.now, call_id: str | None = None,
@@ -236,7 +237,7 @@ class Conversation:
         recent = [m["content"] for m in self.history if m["role"] == "assistant"][-3:]
         for attempt in range(3):
             violation = None
-            stream = SentenceStream()
+            stream = SentenceStream(hurry=self.hurry)
             words = 0
             asked_for = f"{note}\n{sense.ask(self.state.mode)}" if plan.sense else note
             raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])

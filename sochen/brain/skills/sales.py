@@ -12,7 +12,13 @@ from ..playbook import OBJECTIONS
 _WHY = rx(r"מה גרם|מה (?:ה)?ביא|למה |מה הסיבה|מאיפה הגיע")
 _INTEREST = rx(r"מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
                r"רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
-_ORDER = ("not_interested", "time", "send_info", "price", "trust", "commitment", "consult", "competitor", "think", "no_need", "later")
+# כשיש כמה התנגדויות במשפט אחד עונים על הראשונה כאן. מי שלוחצים עליו או שנפגע, קודם כול מקשיבים לו
+_ORDER = ("not_interested", "pressure", "bad_experience", "time", "send_info", "human", "bad_reviews", "no_money", "price", "trust", "commitment",
+          "consult", "tried_before", "not_for_me", "shopping_around", "competitor", "busy_life", "distance", "think", "no_need", "later")
+_BORROW = {"shopping_around": "competitor", "bad_reviews": "trust"}          # תשובה קרובה, אם העסק לא כתב אחת משלו
+_PARTNER = rx(r"(?<![א-ת])(?:ל|ב|מ|עם |את )?(אשתי|בעלי|ה?אישה(?! ש)|ה?בעל(?! ש)|ה?שותפה?(?: שלי)?|ה?הורים(?: שלי)?|אמא(?: שלי)?|אבא(?: שלי)?|בן ה?זוג|בת ה?זוג|"
+              r"ה?חברה? שלי|ה?בוס(?:ית)?(?: שלי)?|ה?מנהלת?(?: שלי)?|ה?ילדים|ה?בת שלי|ה?בן שלי)(?![א-ת])")
+_YOURS = {"אשתי": "אשתך", "בעלי": "בעלך", "אישה": "אשתך", "בעל": "בעלך"}
 
 
 class Sales:
@@ -25,6 +31,11 @@ class Sales:
             return self._objection(kind, text, sig)
         if "discount" in sig and not self.know.search(text, must="הנח"):
             return self._discount()
+        if "advice" in sig and (product := self._fit(asked=True)):
+            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
+            return Plan(scripted=self._recommendation(product))
+        if s.did("send_info") and not s.phone and not s.tries.get("phone") and "question" not in sig:
+            return self._ask("phone", self.line("send_ok"))          # אמר מה חשוב לו לקבל, ועכשיו צריך לדעת לאן לשלוח
         if s.stage == "wrap":
             return self._chat(text, sig)
         if self._about_time(text, sig):
@@ -126,15 +137,27 @@ class Sales:
 
     # ---- המלצה
 
-    def _fit(self) -> Product | None:
-        """המוצר להמליץ עליו: הצעד הראשון שהעסק הגדיר, ואם אין אז מה שהכי מתאים למה שהלקוח סיפר."""
+    def _fit(self, asked: bool = False) -> Product | None:
+        """המוצר להמליץ עליו: הצעד הראשון שהעסק הגדיר, ואם אין אז מה שהכי מתאים למה שהלקוח סיפר.
+
+        ``asked``: הלקוח ביקש המלצה בעצמו, אז מה שהוא סיפר חשוב יותר מהצעד הראשון.
+        """
         main = [p for p in self.b.products if not p.addon]
-        if not main:
-            return None
-        if self.b.first_step:
-            return next(p for p in main if p.id == self.b.first_step)
         said = set(tokens(" ".join(self.said)))
-        return max(main, key=lambda p: len(said & set(tokens(f"{p.fits} {p.name}"))))
+        score = {p.id: len(said & set(tokens(f"{p.fits} {p.name}"))) for p in main}
+        first = next((p for p in main if p.id == self.b.first_step), None)
+        if first and not (asked and max(score.values()) >= 2):
+            return first
+        return max(main, key=lambda p: score[p.id]) if main else None
+
+    def _recommendation(self, product: Product) -> str:
+        """דבר אחד שמתאים, במילים של העסק: מה חשוב ללקוח הזה, מה ממליצים, ושאלה."""
+        price = f"{product.price:g} ₪ {product.per}".strip() if product.price else "ללא עלות"
+        need = [x for x in self._needs(" . ".join(self.said)) if x not in self.s.used_needs][:1]
+        self.s.used_needs += need
+        parts = [*need, self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price),
+                 product.details, self.line("how_sounds")]
+        return self.fill(" ".join(x for x in parts if x))
 
     def _recommend(self, text: str, sig: set[str]) -> Plan:
         """המודל אומר משפט אחד שמראה שהקשיב, וההמלצה עצמה נאמרת בדיוק כמו שהעסק הגדיר."""
@@ -144,10 +167,6 @@ class Sales:
         product = self._fit()
         if s.pitched > 1 or not product:
             return self._toward(text, sig)
-        price = f"{product.price:g} ₪ {product.per}".strip() if product.price else "ללא עלות"
-        parts = [*[x for x in self._needs(" . ".join(self.said)) if x not in s.used_needs][:1],
-                 self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price),
-                 product.details, self.line("how_sounds")]
         if "question" in sig:
             n = Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע. בלי שאלה בסוף, כי ההמלצה תיאמר מיד אחריך."], words=18)
         else:
@@ -156,7 +175,7 @@ class Sales:
             if s.learned:
                 n.do.append("מה הלקוח סיפר: " + "; ".join(f"\"{a}\"" for _, a in s.learned[-3:]))
         p = self._llm(n, text, sig)
-        p.suffix = self.fill(" ".join(x for x in parts if x))
+        p.suffix = self._recommendation(product)
         return p
 
     # ---- סגירה
@@ -180,22 +199,31 @@ class Sales:
             return self._after_details()
         return self._ask("phone" if s.name else "name", self.line("close_order" if self.b.goal == "order" else "close_lead"))
 
+    def _said(self, kind: str, nth: int) -> str:
+        """השורה הבאה של ההתנגדות הזאת, במדרגה הזאת."""
+        steps = OBJECTIONS[kind]["steps"]
+        says = steps[min(nth, len(steps) - 1)]["say"]
+        return self.fill(self._pick(f"obj_{kind}_{nth}", [says] if isinstance(says, str) else says), argument=self._argument(kind))
+
+    def _argument(self, kind: str) -> str:
+        return self.b.arguments.get(kind) or self.b.arguments.get(_BORROW.get(kind, ""), "")
+
     def _refused(self) -> Plan:
         """סירוב שני. מכבדים ונפרדים."""
         self.s.outcome = self.s.outcome or "not_interested"
-        return Plan(scripted=self.fill(OBJECTIONS["not_interested"]["steps"][-1]["say"]), end=True)
+        return Plan(scripted=self._said("not_interested", 1), end=True)
 
     def _discount(self) -> Plan:
         """אין הנחות שלא כתובות במידע. אומרים את זה ישר, ורושמים את הבקשה לעסק."""
         s = self.s
-        first = not s.tries.get("discount")
-        s.tries["discount"] = 1
+        nth = s.objections.get("discount", 0)
+        s.objections["discount"] = nth + 1
         s.stage = "close"
-        if first:
+        if not nth:
             self.store.add_gap(self.b.id, self.said[-1], self.call_id, self.now())
-        if arg := self.b.arguments.get("discount"):
-            return Plan(scripted=f"{self.fill(arg)} {self._advance()}")
-        return Plan(scripted=self.line("discount" if first else "discount_again"))
+        elif nth >= 2:
+            s.waiting = "callback"
+        return Plan(scripted=self._said("discount", nth), beat=0.5)
 
     # ---- התנגדויות
 
@@ -205,16 +233,13 @@ class Sales:
         s.objections[kind] = nth + 1
         if kind in ("not_interested", "no_need"):
             s.refusals += 1
-        steps = o["steps"]
-        step = steps[min(nth, len(steps) - 1)]
-
         if s.refusals >= 2 or kind == "not_interested" and nth >= 1:
             return self._refused()
-        if kind == "time":
-            if find_when(text, self.now()):
-                s.waiting = "callback"
-                return self._collect_callback(text, sig)
-            return self._ask("callback", "אין בעיה, לא אעכב.")
+        if kind == "human" and nth:
+            return self._handoff()
+        if kind == "time" and find_when(text, self.now()):
+            s.waiting = "callback"
+            return self._collect_callback(text, sig)
         if kind == "send_info":
             if not s.did("send_info"):
                 self.act("send_info", topic=s.topic)
@@ -222,29 +247,48 @@ class Sales:
             s.outcome = s.outcome or "info_sent"
             if s.phone:
                 self._lead("נשלחו פרטים")
-            elif nth >= 1 or s.learned:
-                return self._ask("phone", "בשמחה, נשלח לך בהודעה.")
-        if nth >= len(steps) - 1 and kind in ("think", "consult", "later"):
-            return self._ask("callback", "אין שום לחץ.")
+            elif nth or s.learned:
+                return self._ask("phone", self.line("send_ok"))
+        if kind == "bad_experience" and nth and not s.did("ticket"):
+            self.act("ticket", topic="לקוח לשעבר שנפגע")
+            self.store.open_ticket(self.b.id, "callback", "לחזור ללקוח שהייתה לו חוויה רעה", text, self.call_id, self.now(), s.name, s.phone)
+            s.outcome = s.outcome or "callback"
 
-        arg = self.b.arguments.get(kind, "")
+        step = o["steps"][min(nth, len(o["steps"]) - 1)]
+        then, arg = step.get("then"), self._argument(kind)
+        if then == "phone" and s.phone:
+            s.stage = "wrap"
+            return Plan(scripted=self.line("callback_known"), beat=0.5)
+        partner = self._partner(text) if kind == "consult" and not nth else ""
         many = len([k for k in sig if k.startswith("obj:")]) > 1
         asks = "question" in sig and not (kind in ("commitment", "trust") and arg)
-        says = step.get("say") or []
-        says = [x for x in ([says] if isinstance(says, str) else says) if arg or not step.get("needs_argument")]
-        if says and not many and not asks and len(text.split()) <= 10 and not sig & {"mood:angry", "mood:sad"}:
-            # התנגדות נקייה: התשובה כבר כתובה היטב, ונאמרת בלי להמתין למודל
-            if step.get("then"):
-                s.waiting = step["then"]
-            return Plan(scripted=self.fill(self._pick(f"obj_{kind}_{nth}", says), argument=arg))
+        ready = step.get("say") and (arg or not step.get("needs_argument"))
+        if ready and not many and not asks and len(text.split()) <= 10 and not sig & {"mood:angry", "mood:sad"}:
+            # התנגדות נקייה: התשובה כבר כתובה היטב, ונאמרת בלי להמתין למודל. רגע של שתיקה לפניה, כמו מי ששקל את הדברים
+            if then:
+                s.waiting = then
+                s.tries[then] = s.tries.get(then, 0) + 1
+            said = self.line("consult_partner", partner=partner) if partner else self._said(kind, nth)
+            return Plan(scripted=said, beat=0.6, end=kind == "pressure" and bool(nth))
 
         n = Note(goal=f"הלקוח מעלה התנגדות: {o['label']}.", do=[step["do"]], avoid=o.get("avoid", ""), words=30,
-                 say=self.fill(says[0], argument=arg) if says else "")
-        if arg and (nth or kind in ("trust", "commitment", "competitor")):
+                 say=self._said(kind, nth) if ready else "")
+        if arg and (nth or kind in ("trust", "commitment", "competitor", "shopping_around", "bad_reviews")):
             n.facts.append(arg)
         if s.learned and nth:
             n.do.append("מה שחשוב ללקוח לפי דבריו: " + "; ".join(f"\"{a}\"" for _, a in s.learned[-2:]))
-        return self._llm(n, text, sig)
+        plan = self._llm(n, text, sig)
+        plan.beat = 0.5
+        return plan
+
+    @staticmethod
+    def _partner(text: str) -> str:
+        """עם מי הלקוח רוצה להתייעץ, בלשון פנייה אליו: "אשתי" ← "אשתך"."""
+        m = _PARTNER.search(text)
+        if not m:
+            return ""
+        who = m[1].removeprefix("ה") if m[1].removeprefix("ה") in _YOURS else m[1]
+        return _YOURS.get(who) or who.replace("שלי", "שלך")
 
     @staticmethod
     def _wants(text: str) -> bool:

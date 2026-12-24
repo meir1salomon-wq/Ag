@@ -7,10 +7,14 @@ import random
 import struct
 from collections.abc import Callable
 
+import numpy as np
+
 from . import g711
 
 FRAME = 320             # 20 מילישניות של PCM בקצב 8k, בבתים
 _KEYS = "0123456789*#ABCD"
+# רחש חלש מאוד במקום דממה מוחלטת. בקו שותק לגמרי אנשים חושבים שהשיחה נותקה
+_HISS = (np.random.default_rng(7).normal(0, 18, 8000).clip(-60, 60).astype("<i2")).tobytes()
 
 
 class Rtp(asyncio.DatagramProtocol):
@@ -77,7 +81,9 @@ class Rtp(asyncio.DatagramProtocol):
             pcm = bytes(self._out[:FRAME])
             del self._out[:FRAME]
             talking = bool(pcm)
-            pcm += b"\0" * (FRAME - len(pcm))
+            if len(pcm) < FRAME:
+                at = 2 * random.randrange(8000 - FRAME // 2)
+                pcm += _HISS[at: at + FRAME - len(pcm)]
             mark = 0x80 if talking and not self._talking else 0
             self._talking = talking
             self._packet(self.codec | mark, g711.encode(pcm, self.codec))

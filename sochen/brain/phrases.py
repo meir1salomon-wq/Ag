@@ -9,6 +9,7 @@ from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import spoken_digits
 from ..hebrew.sentences import split_sentences
 from ..hebrew.speech import to_speech
+from ..tts import TAKES, Phrase
 from .business import Business, fill
 from .playbook import LINES, OBJECTIONS
 
@@ -22,37 +23,37 @@ def pace(text: str) -> float:
     return 0.94 if _WHEN.search(text) else 1.0
 
 
-# מה שנאמר בכל שיחה קודם לכול, ורק אחריו השאר
-_FIRST = ("greeting", "notice", "filler", "how_help", "not_heard", "still_there", "ask_", "bot_yes", "goodbye", "hold", "calm")
+# מה שנאמר בכל שיחה: מוכן ראשון, ומוקלט כמה פעמים
+_OFTEN = ("greeting", "notice", "filler", "wait_", "nod", "how_help", "not_heard", "still_there", "ask_", "bot_yes", "goodbye", "hold", "calm",
+          "anything_else", "lead_", "slot_", "support_", "advance_")
 
 
-def _templates(b: Business) -> Iterator[str]:
-    keys = sorted(LINES, key=lambda k: not k.startswith(_FIRST))
-    for k in keys:
+def _templates(b: Business) -> Iterator[tuple[str, bool]]:
+    """כל המשפטים, ולכל אחד האם הוא נאמר בכל שיחה."""
+    for k in sorted(LINES, key=lambda k: not k.startswith(_OFTEN)):
         v = b.lines.get(k) or LINES[k]
-        yield from [v] if isinstance(v, str) else v
-    yield from (b.pitch, *b.discovery, *(say for _, say in b.needs))
-    yield from (a for _, a in b.faq)
-    for p in b.problems:
-        for st in p.steps:
-            yield from st.parts
-    yield from (o.say for o in b.offers if getattr(o, "say", ""))
+        yield from ((x, k.startswith(_OFTEN)) for x in ([v] if isinstance(v, str) else v))
+    rest = [b.pitch, *b.discovery, *(say for _, say in b.needs), *(a for _, a in b.faq)]
+    rest += [x for p in b.problems for st in p.steps for x in st.parts]
+    rest += [o.say for o in b.offers]
     for kind, o in OBJECTIONS.items():
         for step in o["steps"]:
             said = step.get("say") or []
             if b.arguments.get(kind) or not step.get("needs_argument"):
-                yield from (x.replace("$argument", b.arguments.get(kind, "")) for x in ([said] if isinstance(said, str) else said))
+                rest += [x.replace("$argument", b.arguments.get(kind, "")) for x in ([said] if isinstance(said, str) else said)]
+    yield from ((x, False) for x in rest)
 
 
-def predictable(b: Business) -> list[tuple[str, str | None]]:
-    """זוגות של (טקסט להקראה, מין הלקוח). משפט שיש בו ערך שעוד לא ידוע, כמו מועד או שם, לא נכלל."""
+def predictable(b: Business) -> list[Phrase]:
+    """מה להקריא מראש. משפט שיש בו ערך שעוד לא ידוע, כמו מועד או שם, לא נכלל."""
     cheap = b.cheapest
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
              "cheapest": f"{cheap.name} ב-{cheap.price:g} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
-    seen: dict[tuple[str, str | None], None] = {}
-    for who in (None, FEM, MASC):
-        for t in _templates(b):
+    seen: dict[tuple[str, str | None], Phrase] = {}
+    for t, often in _templates(b):
+        for who in (None, FEM, MASC):
             for part in split_sentences(" ".join(fill(t, b.agent.gender, who, **known).split())) if t else ():
+                speech = to_speech(part, who, b.pronounce)
                 if "$" not in part:
-                    seen[to_speech(part, who, b.pronounce), who] = None
-    return list(seen)
+                    seen.setdefault((speech, who), Phrase(speech, who, pace(part), TAKES if often else 1))
+    return list(seen.values())

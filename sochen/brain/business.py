@@ -33,6 +33,12 @@ class Product:
     fits: str = ""                # למי זה מתאים
     details: str = ""
     addon: bool = False           # תוספת למוצר אחר, לא נקודת פתיחה למכירה
+    say: str = ""                 # איך אומרים את המחיר בעל פה: "פעמיים בשבוע זה 420 ₪ לחודש"
+
+    @property
+    def spoken(self) -> str:
+        """המוצר והמחיר, כמו שאומרים אותם בשיחה."""
+        return self.say.rstrip(".") or f"{self.name} זה {_num(self.price or 0)} ₪{f' {self.per}' if self.per else ''}"
 
     def unit_price(self) -> float | None:
         return round(self.price / self.units, 1) if self.price and self.units > 1 else None
@@ -175,7 +181,7 @@ _KEYS = {
     "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
-    "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "addon"},
+    "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "addon", "say"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
@@ -253,7 +259,7 @@ def load(path: str | Path) -> Business:
             raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, בלי ₪ ובלי מילים.")
         products.append(Product(id=str(p.get("id", f"p{i + 1}")), name=str(p["name"]), price=price, per=str(p.get("per", "")),
                                 units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")),
-                                details=str(p.get("details", "")),
+                                details=str(p.get("details", "")), say=str(p.get("say", "")),
                                 addon=bool(p.get("addon", False))))
 
     goal = str(data.get("goal", "lead"))

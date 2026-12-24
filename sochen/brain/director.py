@@ -18,7 +18,7 @@ from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import find_email, find_name, find_phone, find_when
 from ..hebrew.patterns import rx
 from . import sense, signals
-from .business import Business, fill
+from .business import Business, _num, fill
 from .calendar import Calendar, hours_answer, is_open, phrase
 from .knowledge import Knowledge, stem, tokens
 from .plan import Note, Plan
@@ -269,7 +269,7 @@ class Director(Details, Sales, Retention, Support):
     def _route(self, sig: set[str], text: str) -> None:
         """סוג השיחה נקבע ממה שהלקוח אומר, ויכול להשתנות באמצע."""
         s, m = self.s, self.b.modes
-        interested = bool(sig & {"buy", "price_question", "what_offer", "discount"} or any(k.startswith("obj:") for k in sig)
+        interested = bool(sig & {"buy", "price_question", "what_offer", "discount", "best_value", "advice"} or any(k.startswith("obj:") for k in sig)
                           or self._wants(text) or self._needs(text))
         trouble = "support" in m and (sig & {"problem", "billing"} and (self.b.problems or sig & {"billing", "existing"}))
         # מתעניין שמתאר תקלה אצל הספק הנוכחי שלו הוא עדיין מתעניין
@@ -396,6 +396,8 @@ class Director(Details, Sales, Retention, Support):
         """שאלה שהעסק כתב לה תשובה: נאמרת כמו שהיא, מיד ובלי המודל. רק כשההתאמה ברורה והשאלה פשוטה."""
         if "question" not in sig or len(text.split()) > 12 or sig & {"mood:angry", "mood:sad"}:
             return ""
+        if "best_value" in sig and (best := self._best_value()):
+            return best
         if "price_question" in sig:
             return self._price(text)
         return self.fill(hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text))
@@ -430,7 +432,17 @@ class Director(Details, Sales, Retention, Support):
         about = [p for p in priced if p.id == self.s.focus]
         pool = [p for p in priced if score[p.id] == best] if best else about or [p for p in priced if not p.addon] or priced
         hits = sorted(pool, key=lambda p: p.price)[:2]
-        return ", ו".join(f"{p.name} זה {p.price:g} ₪{f' {p.per}' if p.per else ''}" for p in hits) + "." if hits else ""
+        return ", ו".join(p.spoken for p in hits) + "." if hits else ""
+
+    def _best_value(self) -> str:
+        """"מה הכי משתלם?" היא שאלה עם תשובה, ולא הזמנה להקריא מחירון: מה שיוצא הכי זול ליחידה, ובשביל מי זה."""
+        each = sorted((p for p in self.b.products if p.unit_price() and p.unit), key=lambda p: p.unit_price())
+        if not each:
+            return ""
+        best = each[0]
+        self.s.focus = best.id
+        fits = f" זה משתלם ל{best.fits.rstrip('.')}." if best.fits else ""
+        return f"{self.line('best_value')} {best.spoken}, יוצא {_num(best.unit_price())} ₪ ל{best.unit}.{fits}"
 
     def _render(self, n: Note) -> str:
         s = self.s

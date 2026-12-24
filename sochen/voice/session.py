@@ -97,6 +97,7 @@ class VoiceSession:
         self._last_state = ""
         self._hint = conv.b.hotwords()
         conv.think_within = self.tempo.react
+        conv.hurry = lambda: self.player.remaining < 0.6
         self.waits: list[float] = []                 # זמן מסוף דברי הלקוח עד תחילת התשובה
         self.closed = False
         self.reason = ""

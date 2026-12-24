@@ -1,6 +1,7 @@
 """הקול של הסוכן: מנוע דיבור מקומי, ומעליו זיכרון של משפטים שכבר הוקראו.
 
 משפטים צפויים (פתיחה, מחירים, שאלות נפוצות, שלבי תקלה) מוקראים מראש ונשמרים לדיסק, ואז הם נשמעים מיד.
+משפטים שנאמרים הרבה מוקלטים כמה פעמים. אדם לא אומר "איך אפשר לעזור?" פעמיים בדיוק באותה מנגינה.
 """
 
 from __future__ import annotations
@@ -8,10 +9,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import random
+import re
 import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -20,6 +24,19 @@ import numpy as np
 from ..audio.pcm import trim
 
 log = logging.getLogger("sochen.tts")
+
+TAKES = 3
+# מילים שנשמעות אחרת לגבר ולאישה: "לך", "שלך", "רצית". משפט בלעדיהן מוקלט פעם אחת לכולם
+_TO_YOU = re.compile(r"[א-ת]ך(?![א-ת])|[א-ת]{2}ת(?![א-ת])")
+
+
+@dataclass(frozen=True)
+class Phrase:
+    """משפט להקראה מראש."""
+    text: str
+    listener: str | None = None
+    pace: float = 1.0
+    takes: int = 1
 
 
 class Engine(Protocol):
@@ -36,13 +53,27 @@ class Mouth:
     def __init__(self, engine: Engine, folder: Path | None = None, keep: int = 400):
         self.engine, self.rate, self.folder, self.keep = engine, engine.rate, folder, keep
         self._memory: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._turns: dict[str, int] = {}
         self._pool = ThreadPoolExecutor(1, "tts")
         self._live = 0                      # כמה משפטים של שיחות חיות ממתינים כרגע
         if folder:
             folder.mkdir(parents=True, exist_ok=True)
 
-    def _key(self, *parts: object) -> str:
-        return hashlib.sha1("|".join(map(str, (self.engine.name, *parts))).encode()).hexdigest()[:20]
+    def _key(self, text: str, voice: str, listener: str | None, speed: float) -> str:
+        who = listener if _TO_YOU.search(text) else None
+        return hashlib.sha1(f"{self.engine.name}|{text}|{voice}|{who}|{speed:.3f}".encode()).hexdigest()[:20]
+
+    def _has(self, key: str) -> bool:
+        return key in self._memory or bool(self.folder) and (self.folder / f"{key}.npy").exists()
+
+    def _recall(self, key: str) -> np.ndarray | None:
+        """משפט שכבר הוקרא. אם יש לו כמה הקלטות, בכל פעם נשמעת אחרת."""
+        have = [k for i in range(TAKES) if self._has(k := f"{key}-{i}")]
+        if not have:
+            return None
+        turn = self._turns.get(key, random.randrange(len(have)))
+        self._turns[key] = turn + 1
+        return self._load(have[turn % len(have)])
 
     def _load(self, key: str) -> np.ndarray | None:
         if key in self._memory:
@@ -73,7 +104,7 @@ class Mouth:
     async def say(self, text: str, voice: str, listener: str | None = None, speed: float = 1.0, keep: bool = False) -> np.ndarray:
         """``keep``: משפט כללי שיחזור בשיחות אחרות, ולכן כדאי לשמור אותו לדיסק."""
         key = self._key(text, voice, listener, speed)
-        if (ready := self._load(key)) is not None:
+        if (ready := self._recall(key)) is not None:
             return ready
         self._live += 1
         try:
@@ -81,7 +112,7 @@ class Mouth:
         finally:
             self._live -= 1
         if keep:
-            self._store(key, audio)
+            self._store(f"{key}-0", audio)
         return audio
 
     def _store(self, key: str, audio: np.ndarray) -> None:
@@ -100,15 +131,21 @@ class Mouth:
             if total > limit_mb * 1_000_000:
                 f.unlink(missing_ok=True)
 
-    async def prepare(self, phrases: Iterable[tuple[str, str | None]], voice: str, speed: float = 1.0) -> int:
-        """מקריא מראש ושומר. שיחה חיה תמיד קודמת: ההכנה מחכה לה בין משפט למשפט."""
-        made = 0
-        for text, listener in phrases:
-            key = self._key(text, voice, listener, speed)
-            if key in self._memory or self.folder and (self.folder / f"{key}.npy").exists():
-                continue
-            while self._live:
-                await asyncio.sleep(0.2)
-            self._store(key, await asyncio.get_running_loop().run_in_executor(self._pool, self._make, text, voice, listener, speed))
-            made += 1
+    async def prepare(self, phrases: Iterable[Phrase], voice: str, speed: float = 1.0) -> int:
+        """מקריא מראש ושומר: קודם כל המשפטים פעם אחת, ואז הקלטות נוספות של מה שנאמר הרבה.
+
+        שיחה חיה תמיד קודמת: ההכנה מחכה לה בין משפט למשפט.
+        """
+        made, phrases = 0, list(phrases)
+        for take in range(TAKES):
+            for p in phrases:
+                key = f"{self._key(p.text, voice, p.listener, speed * p.pace)}-{take}"
+                if take >= p.takes or self._has(key):
+                    continue
+                while self._live:
+                    await asyncio.sleep(0.2)
+                audio = await asyncio.get_running_loop().run_in_executor(
+                    self._pool, self._make, p.text, voice, p.listener, speed * p.pace)
+                self._store(key, audio)
+                made += 1
         return made

@@ -96,7 +96,8 @@ def test_second_refusal_ends_the_call(studio):
 
 def test_unknown_discount_is_declined_honestly(studio):
     c = studio()
-    assert "לא רשומה אצלי" in c.say("יש לכם הנחה לסטודנטים?")
+    said = c.say("יש לכם הנחה לסטודנטים?")
+    assert "שיעור ניסיון ב-60 ₪" in said and "10%" not in said and said.endswith("?")
     assert c.store.gaps("studio-liba")[0]["question"] == "יש לכם הנחה לסטודנטים?"
 
 
@@ -227,7 +228,52 @@ def test_objection_ladder(studio):
     first, second = c.say("זה יקר לי"), c.say("עדיין יקר לי")
     assert first.endswith("?") and "52.5" in second
     third = c.say("לא, זה יקר מדי")
-    assert "לא חייבים להחליט עכשיו" in third
+    assert "60" not in third and c.s.waiting == "callback"           # בפעם השלישית כבר לא משכנעים, רק שואלים מתי לדבר
+
+
+@pytest.mark.parametrize("line,kind", [
+    ("אין לי עכשיו כסף", "no_money"), ("זה קצת רחוק לי", "distance"), ("אני עושה סקר מחירים", "shopping_around"),
+    ("ראיתי עליכם ביקורות רעות", "bad_reviews"), ("כבר ניסיתי פעם ולא התחברתי", "tried_before"), ("אני לא בכושר לזה", "not_for_me"),
+    ("אין לי זמן לזה, שני ילדים ועבודה", "busy_life"), ("הייתי אצלכם פעם והיה גרוע", "bad_experience")])
+def test_each_objection_gets_its_own_answer(studio, line, kind):
+    c = studio()
+    c.say("אני מתעניינת בפילאטיס")
+    said = c.say(line)
+    assert c.s.objections == {kind: 1} and said and not c.c.ended
+
+
+def test_partner_is_named_back(studio):
+    c = studio()
+    c.say("אני מתעניין בפילאטיס")
+    assert "אשתך" in c.say("אני צריך להתייעץ עם אשתי")
+
+
+def test_pressure_is_answered_by_stepping_back(studio):
+    c = studio(direction="outbound")
+    c.say("כן, דברי")
+    first = c.say("את קצת לוחצת")
+    assert first and not c.c.ended and "₪" not in first and "מועד" not in first
+    c.say("אל תלחצי עליי")
+    assert c.c.ended
+
+
+def test_best_value_is_an_answer_and_not_a_price_list(studio):
+    c = studio()
+    said = c.say("מה הכי משתלם אצלכם?")
+    assert "45 ₪ לשיעור" in said and "540" in said and "420" not in said
+
+
+def test_advice_is_one_clear_recommendation(studio):
+    c = studio()
+    c.say("אני רוצה להתאמן פעמיים בשבוע")
+    said = c.say("אז איזה מנוי את ממליצה לי לקחת?")
+    assert "מנוי 8 שיעורים" in said and "650" not in said and "540" not in said, said
+
+
+def test_price_is_spoken_like_people_speak(studio):
+    c = studio()
+    said = c.say("כמה עולה פעמיים בשבוע?")
+    assert "פעמיים בשבוע זה 420 ₪ לחודש" in said, said
 
 
 @pytest.mark.parametrize("line,outcome", [

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 _END = re.compile(r"[.!?…]+[\"')]*(?=\s|$)|\n+")
 _SOFT = re.compile(r"[,;:–](?=\s)")
@@ -26,12 +27,14 @@ class SentenceStream:
     """``feed`` מקבל חתיכות טקסט ומחזיר משפטים שלמים.
 
     החתיכה הראשונה רשאית להסתיים כבר בפסיק (אחרי שלוש מילים), כי היא קובעת כמה מהר הלקוח שומע תשובה.
+    ``hurry`` אומרת אם לסוכן עומדות להיגמר המילים. גם אז חותכים בפסיק, כדי שלא ישתתק באמצע תשובה.
     """
 
-    def __init__(self, fast_first: bool = True, min_first_words: int = 3):
+    def __init__(self, fast_first: bool = True, min_first_words: int = 3, hurry: Callable[[], bool] = lambda: False):
         self.buf = ""
         self.first = fast_first
         self.min_first = min_first_words
+        self.hurry = hurry
 
     def feed(self, piece: str) -> list[str]:
         self.buf += piece
@@ -49,7 +52,7 @@ class SentenceStream:
                 return None                    # אולי זו נקודה עשרונית או סימן נוסף בדרך
             if not _NOT_END.search(self.buf[:m.end()].strip()):
                 return m.end()
-        if self.first:
+        if self.first or _SOFT.search(self.buf) and self.hurry():
             for m in _SOFT.finditer(self.buf):
                 if len(self.buf[:m.start()].split()) >= self.min_first:
                     return m.end()
