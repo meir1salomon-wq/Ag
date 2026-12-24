@@ -286,7 +286,7 @@ def test_recording_and_private_phrases(studio, tmp_path):
     c = studio(recording=tmp_path / "call").play(customer)
     saved = c.store.calls()[0]["recording"]
     assert saved and (tmp_path / "call.webm").exists() or (tmp_path / "call.wav").exists()
-    kept = [t for t, _, keep in c.mouth.said if keep]
+    kept = [t for t, _, keep, _ in c.mouth.said if keep]
     assert kept and not any("ארבע, שבע שמונה" in t or "דנה" in t for t in kept)
 
 
@@ -472,3 +472,18 @@ def test_silence_after_the_agent_left_room_is_filled_gently(studio):
         c.session.hangup()
     c = studio().play(customer)
     assert 1.5 < c.took < 2.4 and c.said[-1].endswith("?") and "שומעים" not in c.said[-1]
+
+
+def test_slower_and_louder_are_really_heard(studio):
+    """"תדברי לאט וחזק יותר" משנה את הקול עצמו, ולא רק את המילים."""
+    async def customer(c):
+        await c.agent_done()
+        await c.say("כמה זה עולה?")
+        await c.agent_done()
+        await c.say("תדברי יותר לאט")
+        await c.agent_done()
+        await c.say("אפשר לדבר יותר חזק?")
+        await c.agent_done()
+    c = studio().play(customer)
+    speeds = [speed for text, _, _, speed in c.mouth.said if "שקל" in text]
+    assert speeds[0] > speeds[-1] and c.session.conv.state.loud > 1

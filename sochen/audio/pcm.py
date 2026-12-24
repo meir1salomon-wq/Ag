@@ -19,6 +19,11 @@ def to_pcm(x: np.ndarray) -> bytes:
     return (np.clip(x, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
+def louder(x: np.ndarray, gain: float) -> np.ndarray:
+    """מגביר בלי לצרום: הצלילים החלשים עולים, והחזקים כמעט לא."""
+    return x if gain <= 1 else np.tanh(x * gain).astype(np.float32)
+
+
 @lru_cache(maxsize=32)
 def _bank(up: int, down: int, zeros: int = 14) -> np.ndarray:
     """מסנן מעביר נמוכים, מחולק לשלבים: שורה לכל מיקום אפשרי של דגימה חדשה בין שתי ישנות."""

@@ -121,10 +121,22 @@ class Details:
 
     def _collect_who(self, text: str, sig: set[str]) -> Plan:
         """שיחה יוצאת: הגענו לאדם הנכון? מי שענה במקומו לא שומע למה התקשרנו."""
-        s = self.s
-        if _NOT_ME.search(text):
+        s, when = self.s, find_when(text, self.now())
+        another, m = bool(_NOT_ME.search(re.sub(r"^לא(?![א-ת])", "", text.strip()))), _CALL_ME.search(text)
+        if not another and (BUSY.search(text) or sig & {"obj:time", "obj:later"} or m and (m["me"] or when)):      # "כן, אבל אני בנהיגה", "תחזרי אליי בחמש"
+            s.mode, s.stage, s.waiting, s.callback_ok = "sales", "discover", "callback", True
+            if not when:
+                return Plan(scripted=self.line("busy_who"))
+            plan = self._collect_callback(text, {"yes"})
+            plan.scripted = f"{self.line('sorry_busy')} {self.line('introduce')} {plan.scripted}"
+            return plan
+        if not another and sig & {"obj:not_interested", "obj:no_need"}:      # עוד לא יודע מי זה. אומרים, ושואלים פעם אחת
+            s.mode, s.stage, s.waiting = "sales", "discover", None
+            s.tries |= {"who": 1, "go": 1, "maybe": s.turn, "pitch": 1}
+            return Plan(scripted=f"{self.line('who_calls')} {self.line('introduce')} {self._why() or self.fill(self.b.pitch or self.b.about)} {self.line('outbound_worth')}")
+        if another or _NOT_ME.search(text):
             s.gender, s.waiting, s.tries["stranger"] = None, "callback", 1
-            return Plan(scripted=self.line("not_here"))
+            return self._collect_callback(text, {"yes"}) if when else Plan(scripted=self.line("not_here"))
         sure = bool(_ME.search(text))
         if not sure and not s.tries.get("who") and (_WHO.search(text) or not is_hello(text)):
             s.tries["who"] = 1
@@ -374,6 +386,8 @@ class Details:
             if s.phone and not s.phone_confirmed:
                 return self._confirm_phone()
             s.stage = "wrap"
+            if not s.phone:                                     # אין לאן להתקשר, אז לא מבטיחים
+                return Plan(scripted=self.line("no_number_callback"), end=True)
             done = "not_here_done" if s.tries.get("stranger") else "done_callback_plain" if self._heavy() else "done_callback"
             return Plan(scripted=self.line(done, when=s.callback), end=True)
         if not s.name and not skip_name and s.tries.get("name", 0) < 2:

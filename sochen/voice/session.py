@@ -17,7 +17,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from ..audio.echo import similarity
-from ..audio.pcm import FRAME, RATE, Resampler, from_pcm
+from ..audio.pcm import FRAME, RATE, Resampler, from_pcm, louder
 from ..audio.pitch import FEMALE_ABOVE, MALE_BELOW, median_pitch
 from ..audio.record import Recorder, compress
 from ..audio.vad import Vad
@@ -321,7 +321,7 @@ class VoiceSession:
         self._story = 0.0
         agent = self.conv.b.agent
         audio = await self.mouth.say(self.conv.speech(self._rng.choice(lines)), agent.voice, self.conv.state.address, agent.speed, keep=True)
-        self.player.murmur(audio, self.mouth.rate)
+        self.player.murmur(louder(audio, self.conv.state.loud), self.mouth.rate)
 
     def _forget_guess(self) -> None:
         if self._guess:
@@ -446,11 +446,11 @@ class VoiceSession:
         agent, who = self.conv.b.agent, self.conv.state.address
         await self.out.notify("agent", text=say.text, source=say.source)
         for part in split_sentences(say.text):
-            audio = await self.mouth.say(self.conv.speech(part), agent.voice, who, agent.speed * pace(part),
+            audio = await self.mouth.say(self.conv.speech(part), agent.voice, who, agent.speed * pace(part) * self.conv.state.pace,
                                          keep=say.source != "llm" and not self._personal(part))
             if filler:
                 filler.cancel()
-            self.player.add(audio, self.mouth.rate, part, self._breath())
+            self.player.add(louder(audio, self.conv.state.loud), self.mouth.rate, part, self._breath())
             self._ending = part[-1:]
 
     def _breath(self) -> float:
@@ -477,7 +477,7 @@ class VoiceSession:
             words = conv.director.line(key) if key else conv.last_plan.filler if conv.last_plan else ""
             if words:
                 audio = await self.mouth.say(conv.speech(words), agent.voice, conv.state.address, agent.speed, keep=True)
-                player.add(audio, self.mouth.rate)
+                player.add(louder(audio, conv.state.loud), self.mouth.rate)
 
     # ------------------------------------------------------------ שקט
 

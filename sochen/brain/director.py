@@ -26,6 +26,7 @@ from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
 from .skills.details import AND_SO, Details
+from .skills.line import Line, about_line
 from .skills.money import Money
 from .skills.outbound import Outbound
 from .skills.retention import Retention
@@ -88,7 +89,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Details, Visits, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Line, Details, Visits, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -392,7 +393,7 @@ class Director(Details, Visits, Outbound, Sales, Retention, Money, Support, Serv
         self._details(text, sig)
         # כל שאלה שנשאלה בבירור ונענתה היא משהו שיודעים על הלקוח, גם אם המודל הוא ששאל אותה
         if s.stage == "discover" and asked.endswith("?") and len(text.split()) >= 2 and "question" not in sig \
-                and not any(k.startswith("obj:") for k in sig) and len(s.learned) < 4:
+                and not any(k.startswith("obj:") for k in sig) and not about_line(text) and len(s.learned) < 4:
             s.learned.append((asked, text.strip()))
         if not s.topic and not (sig & {"greeting_only", "who_is_this", "where_number", "ask_bot", "recorded"}) and len((about := manners.matter(text)).split()) >= 4:
             s.topic = about[:160]
@@ -412,6 +413,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Money, Support, Serv
         if (em := find_email(text)):
             s.email = em
         # "דנה כהן, אפס חמש ארבע...": שם וטלפון ביחד, גם אם לא שאלנו עליהם. וגם "דנה כהן" לבד, כשחיכינו דווקא לשעה
+        if not ph and about_line(text):                      # "הקו מקוטע", כשחיכינו לשם
+            return
         first = (re.findall(r"[א-ת']+", text) or [""])[0]
         if s.waiting == "name" and first not in KNOWN and find_when(text, self.now(), bare=True):
             return                                           # "בשש", אחרי שכבר נקבע: זו שעה, ולא שם
@@ -464,8 +467,10 @@ class Director(Details, Visits, Outbound, Sales, Retention, Money, Support, Serv
             return Plan(scripted=self.line("where_number", source=source))
         if "repair" in sig and self._asked("probe_competitor", "big_gap"):      # "זה מחיר קבוע?" "לא שאלתי"
             sig.discard("repair")
+        if plan := self._phone_line(text, sig):
+            return plan
         if "repeat" in sig and self.last_reply and not (sig & {"cancel", "problem", "buy"}):
-            return Plan(scripted=self.last_reply)
+            return Plan(scripted=f"{self.line('say_again')} {self._again()}")
         if "ask_bot" in sig:
             return self._disclose()
         if "no_record" in sig:

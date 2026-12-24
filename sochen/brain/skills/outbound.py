@@ -30,6 +30,9 @@ class Outbound:
             s.mode, s.stage = "sales", "discover"
             s.tries |= {"go": 1, "maybe": s.turn, "pitch": 1}
             return Plan(scripted=f"{self.line('yes_sales')} {self.fill(self.b.pitch or self.b.about)} {self.line('outbound_worth')}")
+        if self.direction == "outbound" and s.stage == "open" and words <= 4 and not s.waiting and "question" not in sig and find_when(text, self.now()):
+            s.mode, s.stage, s.waiting, s.callback_ok = "sales", "discover", "callback", True      # "יש לך דקה לדבר?" "מחר בערב"
+            return self._collect_callback(text, {"yes"})
         if self.direction == "outbound" and s.stage == "discover" and words <= 3 and not s.waiting and "question" not in sig and (when := find_when(text, self.now())):
             s.waiting, s.callback_ok, s.pref, s.tries["guess"] = "callback", True, when, s.turn      # שאלנו מה מביא אותו, והוא אומר "אולי מחר"
             return Plan(scripted=self.line("callback_check", when=when_phrase(when, self.now())))

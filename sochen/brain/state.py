@@ -51,6 +51,8 @@ class State:
     unclear: int = 0
     cancel_reason: str | None = None
     offers_used: list[str] = field(default_factory=list)
+    pace: float = 1.0                 # "תדברי לאט יותר", "חזק יותר": נשאר עד סוף השיחה
+    loud: float = 1.0
     pays: int = 0                     # כמה הוא משלם היום, וכמה הציעו לו במקום אחר. רק מה שהוא אמר
     theirs: int = 0
     released: list[str] = field(default_factory=list)              # הטבות שמותר כבר להזכיר

@@ -85,7 +85,7 @@ class Mouth:
 
     async def say(self, text, voice, listener=None, speed=1.0, keep=False):
         await asyncio.sleep(self.took)
-        self.said.append((text, listener, keep))
+        self.said.append((text, listener, keep, speed))
         rng = np.random.default_rng(len(text))
         return rng.normal(0, 0.08, int(16000 * 0.065 * len(text))).astype(np.float32)
 
