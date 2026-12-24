@@ -1,9 +1,10 @@
 """מהלכי שיחה שלמים, עם מודל שפה מדומה: מה הסוכן אומר, ומה באמת קרה במערכת."""
 
 import asyncio
+import copy
 
 import pytest
-from conftest import says
+from conftest import Call, says
 
 from sochen.store import Store
 
@@ -54,8 +55,7 @@ def test_refund_is_not_promised_or_denied(studio):
     c = studio("בטח, מקבלים את הכסף חזרה.", "לא מקבלים כסף חזרה.")
     reply = c.say("ואם אני לא אוהבת את זה אני מקבלת את הכסף חזרה או שזה הלך?")
     assert "כסף" not in reply and says(reply, "fallback_unknown")
-    c.say("טוב הבנתי")
-    assert says(c.say("ביי"), "ask_phone_owed")
+    assert says(c.say("טוב הבנתי"), "ask_phone_answer")              # הסכימה לחכות, אז שואלים לאן לחזור אליה
     c.talk("0521112233", "כן")
     c.finish()
     assert [t for t in c.store.tickets() if t["kind"] == "question" and t["phone"] == "0521112233"]
@@ -163,7 +163,7 @@ def test_troubleshooting_branches_by_answer(isp):
     assert "בשקע אחר" in c.say("היא כבויה לגמרי")
     assert "שתי דקות" in c.say("כן, נדלקה!")
     solved = c.say("יש, חזר")
-    assert c.s.outcome == "solved" and "?" in solved
+    assert c.s.outcome == "solved" and says(solved, "anything_else")
 
 
 def test_support_turns_into_a_sale(isp):
@@ -471,3 +471,103 @@ def test_yes_but_is_not_yes():
     assert "yes" not in detect("כן, אבל זה רחוק לי") and "yes" in detect("כן, מתאים לי מאוד")
     assert "obj:price" not in detect("בעיקר בשביל הנפש האמת")
     assert "bye" in detect("טוב נדבר כבר") and "yes" not in detect("אוקיי, אבל כמה זה עולה בסוף")
+
+
+def test_a_promised_answer_gets_a_number_to_call(isp):
+    c = isp("האמת, על זה אני לא יודע, אז אברר ונחזור אליך.")
+    c.say("כמה זה עולה?")
+    c.say("אתם מגיעים גם לקיבוצים בערבה?")
+    assert says(c.say("אוקיי, תבדקו לי"), "ask_phone_answer") and c.s.waiting == "phone"
+    c.talk("0541234567", "כן")
+    c.finish()
+    assert [t for t in c.store.tickets() if t["kind"] == "question" and "ערבה" in t["details"]]
+
+
+def test_a_promised_answer_is_not_forgotten_at_the_end(isp):
+    c = isp("האמת, על זה אני לא יודע, אז אברר ונחזור אליך.")
+    c.say("כמה זה עולה?")
+    c.say("אתם מגיעים גם לקיבוצים בערבה?")
+    assert says(c.say("ביי"), "ask_phone_owed")
+
+
+@pytest.mark.parametrize("q", ["וזה הכול? בלי דמי ניהול או משהו?", "המחיר כולל הכל?", "יש עלויות נסתרות?", "ואין אותיות קטנות?", "אצטרך לשלם עוד משהו?"])
+def test_hidden_costs_are_answered_from_what_the_business_wrote(isp, q):
+    c = isp()
+    c.say("כמה זה עולה?")
+    assert "אין דמי חיבור" in c.say(q) and not c.llm.calls
+
+
+def test_hidden_costs_without_an_answer_are_said_honestly_and_reported(businesses):
+    b = copy.deepcopy(businesses["galnet"])
+    b.faq = [x for x in b.faq if "תשלומים" not in x[0]]
+    c = Call(b)
+    c.say("כמה זה עולה?")
+    assert says(c.say("ובלי דמי חיבור או משהו?"), "fees_none") and c.store.gaps("galnet")
+
+
+def test_a_number_instead_of_a_name_is_kept(studio):
+    c = studio()
+    c.talk("אני רוצה לקבוע שיעור ניסיון", "הראשון")
+    assert c.s.waiting == "name"
+    assert says(c.say("0541234567"), "got_phone") and c.s.phone == "0541234567" and c.s.waiting == "name"
+
+
+# ---- "נכון?" מקבל "כן" רק על מה שבאמת כתוב
+
+@pytest.mark.parametrize("claim,right", [("אין התחייבות, נכון?", True), ("ואין דמי התקנה, נכון?", True), ("זה קבוע לשנה, נכון?", True), ("זה כולל נתב, נכון?", True),
+                                         ("זה קבוע לשנתיים, נכון?", False), ("יש התחייבות, נכון?", False), ("זה כולל טלוויזיה, נכון?", False), ("יש עוד תשלומים, נכון?", False)])
+def test_right_is_said_only_about_what_is_written(isp, claim, right):
+    c = isp("אברר ונחזור אליך.")
+    c.say("כמה זה עולה?")
+    assert says(c.say(claim), "right") is right
+
+
+def test_a_price_is_confirmed_with_its_name(isp):
+    c = isp("אברר ונחזור אליך.")
+    c.say("כמה זה עולה?")
+    assert "כן, סיב 600 מגה זה 99 ₪ לחודש" in c.say("זה 99 לחודש, נכון?")
+    assert says(said := c.say("רגע, זה 89 לחודש, נכון?"), "not_quite") and "99 ₪" in said
+
+
+def test_a_household_that_was_already_mentioned_is_not_asked_about(isp):
+    c = isp()
+    said = c.say("היי, אני מחפשת אינטרנט, אנחנו שניים")
+    assert "כמה אנשים" not in said and "חדר" in said
+    assert "600" in c.say("לא, הכול בסדר עם הקליטה")
+    c = isp()
+    c.say("היי, אני מחפש אינטרנט, אנחנו חמישה בבית ואני עובד מהבית")
+    assert "1000" in c.say("לא, אין בעיות קליטה")
+
+
+def test_but_beats_sounds_good(isp):
+    c = isp()
+    c.talk("היי, אני מחפשת אינטרנט, אנחנו שניים", "לא, הקליטה בסדר")
+    c.say("זה נשמע טוב, אבל הייתי צריכה לבדוק קודם")
+    assert not c.s.actions and c.s.waiting != "name"
+
+
+def test_one_word_can_be_the_whole_objection(isp):
+    c = isp()
+    c.talk("היי, אני מחפשת אינטרנט, אנחנו שניים", "לא, הקליטה בסדר", "לא")
+    c.say("המחיר")
+    assert c.s.objections.get("price")
+
+
+# ---- הצעת שימור בכתב
+
+def test_the_offer_in_writing_is_a_request_and_not_a_decision(isp):
+    c = isp()
+    c.talk("אני רוצה לבטל", "פשוט יקר")
+    said = c.say("אני צריך לראות את הפרטים המלאים של ההצעה")
+    assert says(said, "retention_written") and c.s.waiting == "phone" and not c.s.did("cancel")
+    assert [t for t in c.store.tickets() if t["kind"] == "send_info" and "79" in t["details"]]
+    assert says(c.say("אני אקרא ואחזור אליכם"), "no_rush") and c.s.name is None
+    c.talk("0501234567", "כן")
+    assert c.s.phone == "0501234567"
+
+
+def test_the_offer_is_confirmed_in_one_word(isp):
+    c = isp()
+    c.talk("אני רוצה לבטל", "פשוט יקר")
+    assert says(c.say("וזה קבוע לשנה כולה, נכון?"), "right")
+    assert not says(c.say("וזה קבוע לשנתיים, נכון?"), "right")

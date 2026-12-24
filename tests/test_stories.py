@@ -18,7 +18,7 @@ def test_a_story_is_recognized_in_other_words(text, key):
     assert stories.theme(text) == key and text not in STORIES[key]["heard"]
 
 
-@pytest.mark.parametrize("text", ["אני מטפסת על קירות", "יש לי דג זהב בסלון", "גשם פה מהבוקר", "אני שר באמבטיה"])
+@pytest.mark.parametrize("text", ["אני מטפסת על קירות", "יש לי דג זהב בסלון", "נשבר לי המסך של הטלפון", "אני שר באמבטיה"])
 def test_a_remark_that_has_nothing_to_do_with_anything_gets_no_ready_reaction(text):
     assert stories.theme(text) == ""
 
@@ -29,7 +29,7 @@ def test_every_written_reaction_sounds_like_a_person():
         for line in st.get("say", []):
             assert not robotic(line) and len(line.split()) <= 10 and "?" not in line, line
         for line in st.get("ask", []):
-            assert line.endswith("?") and line.count("?") == 1, line
+            assert line.endswith("?") and line.count("?") == 1 and not robotic(line), line
         assert "say" not in st or len(st["say"]) >= 2, key           # לא אותה מילה לכל לקוח
 
 
@@ -121,3 +121,47 @@ def test_when_there_is_nothing_more_to_offer_it_is_said_plainly(studio):
     c.say("אני רוצה לבטל את המנוי, זה יקר לי")
     said = c.say("אין לכם משהו יותר זול?")
     assert says(said, "retention_no_more") and "60 ₪" not in said
+
+
+# ---- שיחת חולין בתחילת השיחה: מגיבים במילה, ואז שואלים במה לעזור
+
+@pytest.mark.parametrize("text,key", [("אהלן, מה שלומך? איזה חום היום, אה?", "hot"), ("סליחה על הרעש, הילדים פה משתוללים", "noise"), ("אני תקוע בפקק כבר שעה", "traffic")])
+def test_small_talk_gets_a_word_and_then_the_question(isp, text, key):
+    c = isp()
+    said = c.say(text)
+    assert any(x in said for x in STORIES[key]["say"]) and says(said, "how_help") and not c.llm.calls
+
+
+def test_a_couple_is_not_a_full_house(isp):
+    c = isp()
+    c.say("היי, רציתי לשמוע פרטים על מה שאתם מציעים")
+    assert not any(x in c.say("אנחנו שני אנשים בבית, אני ובעלי.") for x in STORIES["family"]["say"])
+
+
+def test_needing_what_the_business_sells_is_interest(isp):
+    c = isp()
+    said = c.say("אני צריכה אינטרנט, אבל אני לא מבינה בזה כלום")
+    assert c.s.mode == "sales" and any(x in said for x in STORIES["not_technical"]["say"]) and said.endswith("?")
+    c = isp("בטח. מה קורה שם?")
+    c.say("אני צריכה עזרה עם האינטרנט")
+    assert c.s.mode != "sales"
+
+
+def test_the_difference_between_two_products(isp):
+    c = isp()
+    c.say("כמה זה עולה?")
+    said = c.say("אז מה ההבדל ביניהם?")
+    assert "זוג או משפחה קטנה" in said and "הרבה מכשירים" in said and not c.llm.calls
+
+
+def test_a_courtesy_is_not_answered_twice(isp):
+    c = isp("בסדר גמור, תודה ששאלת.")
+    said = c.say("מה שלומך? אני מנצחת על מקהלה, ואנחנו שרים היום בנמל")
+    assert said.count("תודה ששאלת") == 1
+
+
+def test_silence_before_anything_was_said_is_not_anything_else(isp):
+    c = isp("אני כאן.")
+    c.say("אהלן")
+    c.plan.open = True
+    assert says(c.c.silence().text, "how_help")

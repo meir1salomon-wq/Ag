@@ -38,7 +38,7 @@ def _templates(b: Business) -> Iterator[tuple[str, int]]:
     leads = b.lines.get("discovery_lead") or LINES["discovery_lead"]
     yield from ((f"{lead} {q}", 2) for q in b.discovery[:1] for lead in leads)         # משפט אחד, אז גם מקריאים אותו כמשפט אחד
     rest = [b.pitch, *b.discovery, *(say for _, say in b.needs), *(a for _, a in b.faq)]
-    rest += [x for p in b.problems for st in p.steps for x in st.parts]
+    rest += [x for p in b.problems for st in p.steps for x in (*st.parts, *(st.hint(i) for i in range(len(st.parts))))]
     rest += [x for o in b.offers for x in (o.say, o.more) if x]
     for kind, o in OBJECTIONS.items():
         for step in o["steps"]:

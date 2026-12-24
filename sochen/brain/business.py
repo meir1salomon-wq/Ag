@@ -31,6 +31,7 @@ class Product:
     units: int = 0                # כמה יחידות כלולות, לחישוב מחיר ליחידה
     unit: str = ""
     fits: str = ""                # למי זה מתאים
+    match: list[str] = field(default_factory=list)      # מה שלקוח כזה אומר על עצמו: "חמישה", "עובד מהבית". עוזר לבחור על מה להמליץ
     details: str = ""
     addon: bool = False           # תוספת למוצר אחר, לא נקודת פתיחה למכירה
     say: str = ""                 # איך אומרים את המחיר בעל פה: "פעמיים בשבוע זה 420 ₪ לחודש"
@@ -78,6 +79,11 @@ class Step:
     id: str = ""
     answers: list[tuple[list[str], str]] = field(default_factory=list)     # (מילים בתשובה, לאן ממשיכים). "כן" ו"לא" מזוהים לפי המשמעות
     next: str = ""          # לאן ממשיכים אם זה לא עזר. ריק = הצעד הבא ברשימה
+    help: str = ""          # הסבר למי שלא מוצא או לא מבין. שורה לכל שורה של do, או הסבר אחד לכל הצעד
+
+    def hint(self, part: int) -> str:
+        lines = [ln.strip() for ln in self.help.splitlines() if ln.strip()]
+        return lines[part] if len(lines) == len(self.parts) else " ".join(lines)
 
     @property
     def parts(self) -> list[str]:
@@ -182,9 +188,9 @@ _KEYS = {
     "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
-    "products": {"id", "name", "price", "per", "units", "unit", "fits", "details", "addon", "say"},
+    "products": {"id", "name", "price", "per", "units", "unit", "fits", "match", "details", "addon", "say"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons", "more"}, "needs": {"match", "say"},
-    "steps": {"id", "ask", "do", "check", "answers", "next"}, "answers": {"match", "next"},
+    "steps": {"id", "ask", "do", "check", "answers", "next", "help"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
 }
 
@@ -208,7 +214,7 @@ def _step(raw: Any, where: str, file: Path) -> Step:
         raise BusinessError(f"בקובץ {file}: לכל צעד בתקלה '{where}' צריך להיות ask (שאלה) או do (פעולה), אחד מהם בדיוק.")
     _check_keys("answers", raw.get("answers") or [], file)
     return Step(ask=str(raw.get("ask", "")), do=str(raw.get("do", "")), check=str(raw.get("check", "זה עזר?" if raw.get("do") else "")),
-                id=str(raw.get("id", "")), next=str(raw.get("next", "")), answers=[([str(m) for m in a["match"]], str(a["next"])) for a in raw.get("answers") or []])
+                id=str(raw.get("id", "")), next=str(raw.get("next", "")), help=str(raw.get("help", "")), answers=[([str(m) for m in a["match"]], str(a["next"])) for a in raw.get("answers") or []])
 
 
 def _problem(raw: dict, i: int, file: Path) -> Problem:
@@ -259,7 +265,7 @@ def load(path: str | Path) -> Business:
         if price is not None and not isinstance(price, (int, float)):
             raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, בלי ₪ ובלי מילים.")
         products.append(Product(id=str(p.get("id", f"p{i + 1}")), name=str(p["name"]), price=price, per=str(p.get("per", "")),
-                                units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")),
+                                units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")), match=[str(m) for m in p.get("match") or []],
                                 details=str(p.get("details", "")), say=str(p.get("say", "")),
                                 addon=bool(p.get("addon", False))))
 
@@ -302,18 +308,25 @@ def load_all(root: str | Path) -> dict[str, Business]:
     return {b.id: b for b in (load(f.parent) for f in sorted(Path(root).glob("*/business.yaml")))}
 
 
+_FINAL = dict(zip("כמנפצ", "ךםןףץ", strict=True))
+_PLAIN = {v: k for k, v in _FINAL.items()}
+
+
 def fill(template: str, agent: str = FEM, customer: str | None = None, /, **values: Any) -> str:
     """ממלא תבנית טקסט: <זכר|נקבה> לסוכן, {זכר|נקבה|לא ידוע} ללקוח, ו-$שם לערכים."""
-    text = re.sub(r"<([^<>|]*)\|([^<>|]*)>", lambda m: m[1] if agent == MASC else m[2], template)
+    end = "\0"                                             # כאן נגמרה מילה בלי הסיומת: "צריכ<|ה>" בלשון זכר הוא "צריך"
+    text = re.sub(r"<([^<>|]*)\|([^<>|]*)>", lambda m: (m[1] if agent == MASC else m[2]) or end, template)
 
     def cust(m: re.Match) -> str:
         opts = m[1].split("|")
         if customer == FEM:
-            return opts[1]
+            return opts[1] or end
         if customer == MASC or len(opts) < 3:
-            return opts[0]
-        return opts[2]
+            return opts[0] or end
+        return opts[2] or end
     text = re.sub(r"\{([^{}]*\|[^{}]*)\}", cust, text)
+    text = re.sub(rf"([כמנפצ]){end}(?![א-ת])", lambda m: _FINAL[m[1]], text).replace(end, "")
+    text = re.sub(r"[ךםןףץ](?=[א-ת])", lambda m: _PLAIN[m[0]], text)
     for k in sorted(values, key=len, reverse=True):
         text = text.replace(f"${k}", str(values[k]))
     return text

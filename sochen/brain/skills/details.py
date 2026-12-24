@@ -102,6 +102,8 @@ class Details:
         if any(k.startswith("obj:") for k in sig) and "obj:no_need" not in sig:
             s.waiting = None
             return None
+        if "phone" in self._given:                          # ביקשנו שם, וקיבלנו מספר. גם זה פרט
+            return self._ask("name", self.line("got_phone"))
         if sig & {"yes", "buy", "mood:happy"} and s.tries.get("name", 0) < 3:
             return self._ask("name", self.line("ack"))
         if s.tries.get("name", 0) >= 2:

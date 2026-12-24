@@ -9,7 +9,7 @@ import pytest
 from sochen.audio.pack import RATE, pack, unpack
 from sochen.brain.business import load
 from sochen.brain.phrases import predictable
-from sochen.tts import TAKES, Mouth, Phrase
+from sochen.tts import _TO_YOU, TAKES, Mouth, Phrase
 
 
 class Engine:
@@ -93,4 +93,5 @@ def test_what_is_prepared_in_advance(name):
     phrases = predictable(load(f"businesses/{name}"))
     assert not [p.text for p in phrases if "$" in p.text or "<" in p.text or "{" in p.text]
     takes = {p.text: p.takes for p in phrases}
-    assert takes["אהה."] >= 2 and max(takes.values()) == TAKES and len(phrases) < 3000
+    assert takes["אהה."] >= 2 and max(takes.values()) == TAKES
+    assert len({(p.text, p.listener if _TO_YOU.search(p.text) else None) for p in phrases}) < 2500

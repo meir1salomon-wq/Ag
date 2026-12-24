@@ -32,3 +32,10 @@ def test_detect(text, expected):
 ])
 def test_adapt(text, gender, expected):
     assert adapt(text, gender) == expected
+
+
+def test_a_word_that_loses_its_ending_gets_a_final_letter():
+    from sochen.brain.business import fill
+    from sochen.hebrew.numbers import FEM, MASC
+    assert fill("ואני רק צריכ<|ה> מספר", MASC) == "ואני רק צריך מספר" and fill("ואני רק צריך<|ה> מספר", FEM) == "ואני רק צריכה מספר"
+    assert fill("{תמשיכ|תמשיכי|תמשיכו}, ויש לי טיפ", MASC, MASC).startswith("תמשיכ,") and fill("מוכנ{|ה|ים}", MASC, MASC) == "מוכן"

@@ -12,11 +12,23 @@ from ..playbook import OBJECTIONS, STORIES
 
 _WHY = rx(r"מה גרם|מה (?:ה|מ)?ביא|למה |מה הסיבה|מאיפה הגיע")
 _INTEREST = rx(r"מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
-               r"רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
+               r"(?:תעזור|תעזרי|תעזרו) לי (?:לבדוק|להבין|למצוא)|רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
+_NEEDS_IT = rx(r"(?<![א-ת])(?:צריכה?|צריכים|רוצה|רוצים|מחפשת?|מחפשים|חשבתי על|חשבנו על|רציתי|רצינו|אשמח ל|בא לי|בא לנו)")
+_FOR_ME = rx(r"(?:להציע|למכור|לתת) (?:לי|לנו)")          # "מה את רוצה להציע לי?", אחרי ששמע מי אנחנו
+_HELP = rx(r"עזרה|תמיכה|תקלה|בעיה|לתקן|לבטל|להתנתק|לעזוב|להחליף סיסמ")
 # כשיש כמה התנגדויות במשפט אחד עונים על הראשונה כאן. מי שלוחצים עליו או שנפגע, קודם כול מקשיבים לו.
 # "יקר, ויש לי כבר מנוי": קודם מה שמיוחד ללקוח הזה, ואחר כך המחיר, שאותו אומרים כולם
-_ORDER = ("not_interested", "pressure", "bad_experience", "time", "send_info", "human", "bad_reviews", "no_money", "consult", "tried_before",
+_ORDER = ("not_interested", "settled", "gone", "pressure", "bad_experience", "time", "send_info", "human", "bad_reviews", "no_money", "consult", "tried_before",
           "not_for_me", "cheaper", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
+# "כמה אנשים אתם בבית?" כשהוא כבר אמר "אנחנו שניים". אין דבר שנשמע יותר כמו טופס
+_HOW_MANY = rx(r"כמה (?:אנשים|נפשות|אתם|תהיו|סועדים|אורחים|משתתפים)(?![א-ת])")
+_N = r"(?:שני|שתי|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|\d+)"
+_PEOPLE = rx(rf"(?:אנחנו|אנו|נהיה|נבוא|היינו) (?:רק |בערך |כבר )?(?:זוג|שנינו|שתינו|{_N})(?![א-ת])|(?<![א-ת])(?:זוג|לבד|משפחה של)(?![א-ת])|(?<![א-ת]){_N} (?:אנשים|נפשות|ילדים|סועדים|אורחים|שותפים|מבוגרים)|רק אני(?![א-ת])")
+_LETS_GO = ("not_interested", "no_need", "gone", "settled")          # שאלה אחת לכל היותר, ואז נפרדים
+_LACKING = rx(r"לא (?:כל כך|ממש|משהו|הכי)|ככה ככה|יש (?:קצת )?(?:בעיות|תקלות)|איטי|נתקע|יקר|חסר לי|הייתי רוצה|האמת ש(?:לא|יש)|מתחרטת?|חבל")
+# תשובה במילה על "מה מפריע לך בזה?"
+_BARE = {"price": rx(r"(?<![א-ת])ה?(?:מחיר|כסף|עלות|סכום|תשלום)(?![א-ת])"), "busy_life": rx(r"(?<![א-ת])ה?(?:זמן|זמנים|שעות|לו\"?ז|ימים)(?![א-ת])"),
+         "distance": rx(r"(?<![א-ת])ה?(?:מרחק|מיקום|נסיעה|נסיעות|רחוק)(?![א-ת])"), "commitment": rx(r"(?<![א-ת])ה?(?:התחייבות|חוזה)(?![א-ת])")}
 _BORROW = {"shopping_around": "competitor", "cheaper": "competitor", "bad_reviews": "trust"}          # תשובה קרובה, אם העסק לא כתב אחת משלו
 _PARTNER = rx(r"(?<![א-ת])(?:ל|ב|מ|עם |את )?(אשתי|בעלי|ה?אישה(?! ש)|ה?בעל(?! ש)|ה?שותפה?(?: שלי)?|ה?הורים(?: שלי)?|אמא(?: שלי)?|אבא(?: שלי)?|בן ה?זוג|בת ה?זוג|"
               r"ה?חברה? שלי|ה?בוס(?:ית)?(?: שלי)?|ה?מנהלת?(?: שלי)?|ה?ילדים|ה?בת שלי|ה?בן שלי)(?![א-ת])")
@@ -34,7 +46,13 @@ class Sales:
         s = self.s
         if "firm_no" in sig and (s.refusals or s.objections or s.pitched):
             return self._refused()
+        if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
+            return self._answered(confirmed, text)
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
+        if not kind and self.last_reply.endswith("?") and len(text.split()) <= 4 and (s.stage in ("match", "close") or s.refusals or s.objections):
+            kind = next((k for k, word in _BARE.items() if word.search(text)), None)      # "מה מפריע לך בזה?" "המחיר"
+        if s.tries.get("refused") == s.turn - 1 and (plan := self._after_refusal(kind, text, sig)):
+            return plan
         if not kind and "unsure" in sig and s.stage in ("match", "close"):      # "לא יודעת" על המלצה היא התלבטות. על שאלת בירור היא סתם תשובה
             kind = "think"
         if s.tries.get("consult") == s.turn - 1 and (plan := self._consulted(kind, text, sig)):
@@ -58,22 +76,23 @@ class Sales:
             return self._chat(text, sig)
         if self._about_time(text, sig):
             return self._close(text, sig)
+        if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and _FOR_ME.search(text) and (product := self._fit(asked=True)):
+            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
+            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
         if "what_offer" in sig and s.tries.get("pitch") and "whats_in" not in sig and (more := self._tell_more()):
             return self._answered(more, text)
         if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch") and not ("whats_in" in sig and (s.priced or self._named(text, sure=True))):
             s.tries["pitch"] = 1
-            lead = self.line("outbound_go") if self.direction == "outbound" and s.turn <= 2 else ""
+            lead = self.line("outbound_about") if self.direction == "outbound" and s.turn <= 2 else ""
             return Plan(lead=lead, scripted=self.fill(self.b.pitch), ask=self._next_question(text))
         if "buy" in sig:
             return self._close(text, sig)
-        if self.direction == "outbound" and "yes" in sig and len(text.split()) <= 5 and not s.learned and not s.tries.get("go"):
-            s.tries["go"] = 1                                   # "כן, אפשר" על "תפסתי אותך ברגע נוח?"
-            return Plan(scripted=self.line("outbound_go"), ask=self._next_question(text))
         if s.stage in ("match", "close") and "question" not in sig:
             if sig & {"yes", "mood:happy"}:
                 return self._close(text, sig)
             if "no" in sig:
                 s.refusals += 1
+                s.tries["refused"] = s.turn
                 return self._refused() if s.refusals > 1 else Plan(scripted=self.line("soft_no"))
         if answer := self._known_answer(text, sig):
             return self._answered(answer, text)
@@ -127,6 +146,8 @@ class Sales:
         key = stories.theme(text)
         if key in s.themes:                                  # הוא ממשיך באותו עניין. "נשמע מתיש" פעמיים כבר נשמע כמו הקלטה
             key = "fact"
+        if not key and len(text.split()) <= 4 and any(self.fill(q) in self.last_reply for q in self.b.discovery):
+            key = "fact"                                     # תשובה קצרה לשאלה שלנו ("אנחנו שניים"). אין בה סיפור להגיב אליו
         if not key:
             return "", ""
         s.themes.append(key)
@@ -192,7 +213,8 @@ class Sales:
             s.asked.append(q)
             # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
             told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments)
-            if told_why or len(set(tokens(q)) & said) >= 2 and len(s.asked) < len(self.b.discovery):
+            counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
+            if told_why or counted or len(set(tokens(q)) & said) >= 2 and len(s.asked) < len(self.b.discovery):
                 s.learned.append((q, text.strip()))
                 if len(s.learned) >= needed:
                     return ""
@@ -227,8 +249,10 @@ class Sales:
         ``asked``: הלקוח ביקש המלצה בעצמו, אז מה שהוא סיפר חשוב יותר מהצעד הראשון.
         """
         main = [p for p in self.b.products if not p.addon]
-        said = set(tokens(" ".join(self.said)))
-        score = {p.id: len(said & set(tokens(f"{p.fits} {p.name}"))) for p in main}
+        all_said = " . ".join(self.said)
+        # מילה שמופיעה בשאלות של העסק עצמו ("כמה אנשים אתם בבית?") לא מעידה על הלקוח
+        said = set(tokens(all_said)) - set(tokens(" ".join([self.b.category, *self.b.discovery])))
+        score = {p.id: len(said & set(tokens(f"{p.fits} {p.name}"))) + 2 * sum(self._means(all_said, m) for m in p.match) for p in main}
         first = next((p for p in main if p.id == self.b.first_step), None)
         if first and not (asked and max(score.values()) >= 2):
             return first
@@ -299,10 +323,25 @@ class Sales:
     def _argument(self, kind: str) -> str:
         return self.b.arguments.get(kind) or self.b.arguments.get(_BORROW.get(kind, ""), "")
 
-    def _refused(self) -> Plan:
+    def _refused(self, kind: str = "not_interested") -> Plan:
         """סירוב שני. מכבדים ונפרדים."""
         self.s.outcome = self.s.outcome or "not_interested"
-        return Plan(scripted=self._said("not_interested", 1), end=True)
+        return Plan(scripted=self._said(kind if kind in _LETS_GO else "not_interested", 1), end=True)
+
+    def _after_refusal(self, kind: str | None, text: str, sig: set[str]) -> Plan | None:
+        """שאלנו פעם אחת למה לא. מי שסיפר מה באמת מפריע מקבל תשובה, ומכל השאר נפרדים יפה."""
+        s = self.s
+        was = next((k for k in reversed(s.objections) if k in _LETS_GO), "not_interested")
+        if s.tries.get("settled") == s.turn - 1 and (sig & {"no", "unsure"} or _LACKING.search(text)):      # "וטוב לך שם?" "לא ממש"
+            s.refusals, s.stage = 0, "discover"
+            return Plan(scripted=self.line("settled_tell"))
+        if kind in _LETS_GO:
+            return self._refused(kind)
+        if was == "settled" and not sig & {"yes", "mood:happy"}:      # אמר רק "בזק". אין על מה לומר "שמח לשמוע"
+            was = "gone"
+        if kind or sig & {"question", "buy", "price_question", "when", "what_offer", "advice", "discount", "best_value"} or len(text.split()) > 5 and "no" not in sig:
+            return None
+        return self._refused(was)
 
     def _discount(self) -> Plan:
         """אין הנחות שלא כתובות במידע. אומרים את זה ישר, ורושמים את הבקשה לעסק."""
@@ -319,13 +358,16 @@ class Sales:
     # ---- התנגדויות
 
     def _objection(self, kind: str, text: str, sig: set[str]) -> Plan:
-        s, o = self.s, OBJECTIONS[kind]
-        nth = s.objections.get(kind, 0)
-        s.objections[kind] = nth + 1
-        if kind in ("not_interested", "no_need"):
+        s = self.s
+        if kind in ("not_interested", "no_need") and self.direction == "outbound" and not s.pitched:
+            kind = "gone"                                    # עוד לא הצענו כלום, אז אין טעם לשאול "מה פחות דיבר אליך?"
+        o, nth = OBJECTIONS[kind], s.objections.pop(kind, 0)
+        s.objections[kind] = nth + 1                         # האחרונה תמיד בסוף
+        if kind in _LETS_GO:
             s.refusals += 1
-        if s.refusals >= 2 or kind == "not_interested" and nth >= 1:
-            return self._refused()
+            s.tries |= {"refused": s.turn, **({"settled": s.turn} if kind == "settled" else {})}
+        if s.refusals >= 2 or kind in ("not_interested", "gone", "settled") and nth >= 1 or kind == "settled" and sig & {"no", "obj:gone", "obj:no_need", "obj:not_interested"}:
+            return self._refused(kind)
         if kind == "human" and nth:
             return self._handoff()
         if kind == "time" and find_when(text, self.now()):
@@ -389,6 +431,10 @@ class Sales:
         who = m[1].removeprefix("ה") if m[1].removeprefix("ה") in _YOURS else m[1]
         return _YOURS.get(who) or who.replace("שלי", "שלך")
 
-    @staticmethod
-    def _wants(text: str) -> bool:
-        return bool(_INTEREST.search(text))
+    def _wants(self, text: str) -> bool:
+        """"אני מתעניינת", או "אני צריכה אינטרנט" אצל מי שמוכר אינטרנט."""
+        if _INTEREST.search(text):
+            return True
+        m = _NEEDS_IT.search(text)
+        ours = set(tokens(" ".join([self.b.category, *(p.name for p in self.b.products)])))
+        return bool(m and not _HELP.search(text) and ours & set(tokens(text[m.end():])))

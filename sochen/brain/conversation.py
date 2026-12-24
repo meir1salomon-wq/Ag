@@ -281,7 +281,7 @@ class Conversation:
                         break
                     if not said and (m := _STOCK.match(sentence)) and m[1] in openers:
                         sentence = sentence[m.end():]
-                    if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent) or self._told_next(sentence, plan.suffix):
+                    if not re.search(r"[א-ת]", sentence) or self._repeats(sentence, recent) or self._told_next(sentence, plan.suffix) or self._told_next(sentence, plan.lead):
                         continue
                     if _asks(sentence, customer) and not plan.free and (more or said):      # את השאלה שואל הקוד, או שאין צורך בשאלה
                         return
@@ -289,6 +289,8 @@ class Conversation:
                         doubled = False
                         if len(sentence.split()) <= 6 and not set(tokens(sentence)) & set(tokens(customer)):
                             continue                         # "אוי, לא נעים. מבינה, זה מתיש."
+                    if robotic(sentence) and _UNSURE.search(sentence) and not said:      # "זה לא מופיע במידע, אברר". התוכן נכון, והמילים שלנו טובות יותר
+                        sentence = self.director.line("fallback_unknown")
                     if not robot and (robotic(sentence) or plan.brief and parrots(sentence, customer)):
                         sounds = sounds or sentence
                         continue
@@ -469,7 +471,7 @@ class Conversation:
             return p.wait
         if self._working():
             return 40.0
-        return 6.5 if self.director.last_reply.rstrip().endswith("?") else 9.0
+        return 6.5 if self.state.waiting or self.director.last_reply.rstrip().endswith("?") else 9.0
 
     def not_heard(self) -> Say:
         text = self.director.line("not_heard")

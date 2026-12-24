@@ -61,6 +61,7 @@ MOVES = {m.key: m for m in (
     _m("cancel", "ביטול", "לקוח קיים שרוצה לבטל או לעזוב", "cancel", "yes buy question"),
     _m("stay", "נשאר", "מוכן להישאר או מקבל את ההצעה", "stay yes", "no question"),
     _m("problem", "תקלה", "משהו לא עובד לו", "problem", "yes no question"),
+    _m("did", "ביצע", "עשה את מה שביקשנו, ועוד לא אמר אם זה עזר", "did", "no question"),
     _m("fixed", "הצליח", "הבעיה נפתרה או שהצעד עזר", "fixed yes", "not_fixed no question"),
     _m("not_fixed", "לא עזר", "הצעד לא עזר, הבעיה נשארה", "not_fixed no", "fixed yes question"),
     _m("stuck", "מתקשה", "לא מצליח לבצע את מה שביקשנו, או לא הבין", "lost", "yes no"),
@@ -73,7 +74,7 @@ _SALES = "go when discount price no_money think consult competitor shopping trus
 _BY_MODE = {
     "sales": _SALES,
     "retention": "cancel stay price no_money think consult competitor trust burned busy far refuse later busy_now pressure discount",
-    "support": "fixed not_fixed stuck wait problem cancel",
+    "support": "did fixed not_fixed stuck wait problem cancel",
     "service": f"{_SALES} cancel problem",       # עוד לא ידוע על מה השיחה
 }
 

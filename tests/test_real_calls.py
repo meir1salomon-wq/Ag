@@ -37,7 +37,7 @@ def test_so_what_do_we_do_repeats_only_the_request(isp):
 def test_the_model_never_invents_a_step(isp):
     c = isp("ננסה רגע לחבר את המחשב בכבל. זה קטן, ליד החשמל.", "זה הכפתור הקטן מאחור.")
     c.talk("האינטרנט לא עובד לי", "כן, היא דולקת", "אדום")
-    said = c.say("איך אני יודעת איזה כבל זה?")
+    said = c.say("זה לא ימחק לי את ההגדרות?")
     assert "מחשב" not in said and [v["kind"] for v in c.c.violations] == ["step"]
 
 

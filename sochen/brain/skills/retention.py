@@ -24,6 +24,7 @@ _INSISTS = rx(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?
                       r"לא (?:רוצה|מעוניינת?) (?:לשמוע|הצעות|להישאר|כלום)|החלטתי|סופית?|בלי (?:הצעות|שכנועים|משחקים)|תבטלי? (?:ו)?די")
 _OUT = rx(r"(?<![א-ת])(?:ת|ל|נ|א)בטלי?ו?(?![א-ת])|(?<![א-ת])ביטול|להתנתק|לעזוב|(?<![א-ת])(?:ת|ל)נתקי?ו?(?![א-ת])|(?<![א-ת])(?:ת|ל)סגו?רי?ו? (?:לי )?(?:את )?(?:זה|המנוי|החשבון|הקו)")
 _STAY = rx(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכה?|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
+_WRITTEN = rx(r"(?:לראות|לקבל|לקרוא|רוצה|תשלחו?|תשלחי|שלחו?|אפשר) (?:לי |לנו )?(?:את )?(?:כל )?(?:ה)?(?:פרטים|תנאים|הצעה|זה)(?: ה?[א-ת]+)?(?: של ההצעה)?(?: בכתב| במייל| בהודעה| בווטסאפ)|(?:לראות|לקבל|לקרוא) (?:קודם )?(?:את )?(?:כל )?ה(?:פרטים|תנאים|הצעה)|(?<![א-ת])בכתב(?![א-ת])")
 _SENSED = {"obj:price": "price", "obj:competitor": "competitor", "obj:cheaper": "competitor", "obj:time": "not_using"}      # מה שהמודל הבין, בשפה של השימור
 _REASON_NAMES = {"price": "המחיר", "not_using": "לא משתמשים בשירות", "moving": "מעבר דירה או מרחק", "unhappy": "חוסר שביעות רצון",
                  "competitor": "הצעה של מישהו אחר", "pause": "הפסקה זמנית"}
@@ -34,6 +35,11 @@ class Retention:
         s = self.s
         if s.stage in ("kept", "wrap"):
             return self._chat(text, sig)
+        if s.did("send_info") and sig & {"obj:think", "obj:later"}:      # ההצעה נשלחת אליו, והוא רוצה לקרוא בנחת
+            if not s.phone and s.tries.get("phone", 0) < 2:
+                return self._ask("phone", self.line("no_rush"))
+            s.stage = "wrap"
+            return Plan(scripted=self.line("read_first"))
         if s.stage == "process" or _INSISTS.search(text) or "firm_no" in sig:
             return self._cancel()
         reasons = [k for k, pattern in _REASONS.items() if pattern.search(text)] or [r for k, r in _SENSED.items() if k in sig]
@@ -60,6 +66,8 @@ class Retention:
         if sig & {"discount", "cheapest"} and s.offers_used and not out and not self._answers("price"):      # "אין משהו יותר זול?"
             s.stage = "decide"
             return Plan(scripted=f"{self.line('retention_no_more')} {self.line('retention_decide')}")
+        if s.offers_used and not wants_out and ("obj:send_info" in sig or _WRITTEN.search(text)):
+            return self._in_writing()
         if (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
             return self._keep()
         if "question" in sig and not wants_out and "cheapest" not in sig:
@@ -86,6 +94,8 @@ class Retention:
         """שאלה על ההצעה היא סימן טוב. את התנאים אומר הקוד, במילים שהעסק אישר, והמודל לא מנסח אותם."""
         s = self.s
         activate = self.line("retention_activate" if s.offers_used else "retention_check")
+        if s.offers_used and self._is_so(text, " ".join(f"{o.say} {o.more}" for o in self.b.offers if o.id == s.offers_used[-1])):      # "זה קבוע לשנה, נכון?"
+            return Plan(scripted=f"{self.line('right')} {activate}")
         if answer := self._known_answer(text, sig):
             return Plan(scripted=f"{answer} {activate}")
         offer = next((o for o in self.b.offers if s.offers_used and o.id == s.offers_used[-1]), None)
@@ -94,6 +104,20 @@ class Retention:
             s.tries["terms"] = 1
             return Plan(scripted=f"{self.fill(said)} {activate}")
         return self._llm(self._stage_note("offer", "retention", facts=s.released[-1:]), text, sig, ask=activate)
+
+    def _in_writing(self) -> Plan:
+        """רוצה לראות את ההצעה כתובה לפני שהוא מחליט. זו בקשה של מי ששוקל להישאר, ולא לוחצים עליו לענות עכשיו."""
+        s = self.s
+        offer = next((o for o in self.b.offers if o.id == s.offers_used[-1]), None)
+        if not s.did("send_info"):
+            self.act("send_info", topic="הצעת שימור")
+            self.store.open_ticket(self.b.id, "send_info", "לשלוח ללקוח את הצעת השימור בכתב", f"{offer.say} {offer.more}".strip() if offer else "", self.call_id, self.now(), s.name, s.phone)
+        s.outcome = s.outcome or "info_sent"
+        said = self.line("retention_written")
+        if s.phone:
+            s.stage = "wrap"
+            return Plan(scripted=f"{said} {self.line('anything_else')}")
+        return self._ask("phone", said)
 
     def _probe(self) -> Plan:
         """הלקוח מהסס. היסוס הוא לא ביטול: שואלים שאלה אחת על מה שמאחוריו, ולא מזכירים ביטול ראשונים."""

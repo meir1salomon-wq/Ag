@@ -38,3 +38,8 @@ def test_what_do_you_offer(said):
     ("תרשמי יוסי", "יוסי"), ("לא רוצה", None), ("זוהרה, כן", "זוהרה")])
 def test_name_when_asked(said, name):
     assert find_name(said, asked=True) == name
+
+
+def test_a_letter_in_the_middle_of_a_word_is_left_alone():
+    assert rx("הכו?ל").search("זה הכל") and rx("הכו?ל").search("זה הכול")
+    assert rx("צריכה? לדעת").search("אני צריך לדעת") and rx("צריכה? לדעת").search("אני צריכה לדעת")

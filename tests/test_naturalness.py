@@ -49,7 +49,7 @@ def test_after_two_questions_the_agent_gives_something_and_leaves_room(studio):
     c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
     said = c.say("בעיקר בסוף היום")
     assert "שיעור ניסיון" in said and not said.endswith("?") and c.plan.open and c.c.patience < 2.5
-    assert c.c.silence().text.endswith("?")                                          # רק אם הלקוח שותק, ממשיכים בשאלה
+    assert says(c.c.silence().text, "how_sounds")                                    # רק אם הלקוח שותק, ממשיכים
 
 
 def test_calls_are_not_an_interrogation(studio, isp):
@@ -315,3 +315,20 @@ def test_nothing_is_promised_when_the_model_is_silent(studio):
     said = c.say("הגב שלי הרוס, אני עשר שעות ביום מול מחשב")
     assert says(said, "lead_pain") and said.endswith("?")               # התגובה והשאלה כתובות מראש, ולכן השיחה ממשיכה
     asyncio.run(c.c.finish())
+
+
+def test_details_are_not_collected_like_a_form(studio):
+    """שתי שאלות ברצף, ואז מבקשים בלי סימן שאלה: "רק חסר לי שם."."""
+    for seed in range(6):
+        c = studio(seed=seed)
+        said = [c.say(x) for x in ("אני רוצה לקבוע שיעור ניסיון", "הראשון", "דנה כהן", "0541234567", "כן")]
+        row = "".join("=" if says(x, "confirm_phone") else "?" if x.endswith("?") else "." for x in said)      # "נכון?" אחרי המספר הוא חזרה, ולא שאלה
+        assert "???" not in row and c.s.booked and c.s.name and c.s.phone, (row, said)
+
+
+def test_a_request_without_a_question_mark_is_still_waiting_for_an_answer(studio):
+    c = studio()
+    c.say("אני רוצה לקבוע שיעור ניסיון")
+    c.s.asks_in_row = 2
+    said = c.say("הראשון")
+    assert says(said, "ask_name") and not said.endswith("?") and c.c.patience == 6.5

@@ -103,3 +103,12 @@ def test_loose_ways_to_name_an_hour():
     assert find_when("אחרי העבודה", NOW).part == (17, 21)
     assert set(find_when("שני או חמישי בערב", NOW, bare=True).days) == {0, 3}
     assert find_when("אני פנויה רק בימי שלישי", NOW).day.weekday() == 1
+
+
+def test_i_will_read_is_not_a_name():
+    assert find_name("אני אקרא ואחזור אליכם", asked=True) is None and find_name("אני אחשוב", asked=True) is None
+    assert find_name("אני אורן", asked=True) == "אורן" and find_name("אבינועם", asked=True) == "אבינועם"
+
+
+def test_the_arava_is_not_an_evening():
+    assert not find_when("אתם מגיעים גם לקיבוצים בערבה?", NOW) and find_when("בערב", NOW).part and find_when("בערבים", NOW).part

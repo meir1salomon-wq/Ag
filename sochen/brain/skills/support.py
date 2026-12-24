@@ -6,17 +6,30 @@ import re
 
 from ...hebrew.patterns import rx
 from .. import signals
-from ..business import Problem
+from ..business import Problem, Step
 from ..knowledge import tokens
 from ..plan import Plan
 
-_LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי|מצליחה?|הצלחתי)|איפה|איזה|איך")
+_LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|מכירה?|הבנתי|מצליחה?|הצלחתי|ברור|זוכרת?)|(?<![א-ת])(?:איפה|מאיפה|לאן|איזה|באיזה|איזו|איך|מה זה|מהו|ל?מה הכוונה|מה זאת אומרת|מה כוונתך)(?![א-ת])|התבלבלתי|מבולבלת?|"
+           r"יש (?:פה |כאן |שם |לי )*(?:הרבה|מלא|המון|כמה|מיליון)(?: [א-ת]+)? ?(?:נוריות|נורות|כבלים|חוטים|קופסאות|מכשירים|כפתורים|שקעים|חורים)?")
 _NOT_YET = rx(r"עוד לא|עדיין לא (?:סיימתי|הגעתי|עשיתי|מצאתי)|אני (?:הולכת?|בדרך|מגיעה?|עושה|מחפשת?|קמה?)|עוד (?:רגע|שנייה|דקה)")
-_DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החלפתי|ספרתי|מנותק|מחובר|כבוי|דולק|נדלק|עלה|למעלה|גם (?:פה|שם|את זה|זה|השני|בצד הזה))(?![א-ת])")
+# "עוד לא, זה עדיין מהבהב": המכשיר עוד עולה, וזה לא "לא עזר"
+_BOOTING = rx(r"(?:עוד|עדיין) (?:לא (?:עלה|עלו|נדלק[א-ת]*|סיים|התייצב[א-ת]*|מוכן)|עולה|עולים|נדלק(?:ות|ים)?|מהבהב(?:ת|ות|ים)?|נטען|טוען|עושה|מתחמם)|(?<![א-ת])(?:זה|הוא|הן|הם) (?:עוד |עדיין )*(?:עולה|נטען|טוען|מתחיל|מהבהב(?:ת|ות|ים)?)|"
+              r"^(?:לא[\s,]+)?(?:עוד לא|עדיין לא|רגע)[\s.,!]*$|עוד (?:רגע|שנייה|דקה)(?![א-ת])")
+_DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החזרתי|החלפתי|ספרתי|מנותק|מחובר|כבוי(?:ה|ות|ים)?|נ?כב(?:ה|תה|ו)|דולק|נדלק|עלה|למעלה|גם (?:פה|שם|את זה|זה|השני|בצד הזה))(?![א-ת])")
+_DOING = rx(r"(?<![א-ת])(?:מחברת?|מנתקת?|מכבה|מדליקה?|לוחצת?|מחזירה?|מוציאה?|מכניסה?|סופרת?)(?![א-ת])")
+# "עדיין לא מצליח להיכנס לאינטרנט": לא הלך לאיבוד בצעד, אלא אומר שזה לא עזר
+_IN_USE = rx(r"לא (?:מצליחה?|מצליחים|הצלחתי) (?:להיכנס|להתחבר|לגלוש|לעלות|לפתוח|לראות|לצפות|להזרים|לעבוד)")
 # עשה את כל הצעד, ולא רק את החלק הראשון שלו
 _DID_ALL = rx(r"(?:כבר |אתמול |קודם |הרגע )(?:עשיתי|ניסיתי)|עשיתי (?:כבר |את )*(?:הכול|הכל|את זה כבר|ריסט|איפוס)|(?:כיביתי|ניתקתי|הוצאתי|סגרתי)[א-ת ,]{0,24} ו(?:הדלקתי|חיברתי|החזרתי|פתחתי|הכנסתי)|"
               r"(?:חיברתי|הדלקתי|החזרתי) (?:אותו |את הנתב )?(?:חזרה|בחזרה|שוב|מחדש)|(?:אתחלתי|איפסתי|ריסטתי)(?![א-ת])")
 _SINCE = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|(?:כבר )?(?:שלושה ימים|יומיים|שבוע(?:יים)?|חודש(?:יים)?)(?! ה)")
+
+
+_WILL_SAY = rx(r"(?:אומרת?|אגיד|אעדכן|מעדכנת?|אודיע) לך (?:כש|ברגע|איך|אם)|(?<![א-ת])כש(?:זה|הוא|אסיים|אגיע|יהיה)")
+_CANT_FIND = rx(r"לא (?:מוצאת?|רוא(?:ה|ים))|אין (?:פה|כאן|שם|לי) (?:דבר )?(?:כזה|נתב|כלום)")
+# "הגעתי", "אני ליד הנתב": הגיע למקום, ועוד לא ענה על השאלה
+_THERE = rx(r"^(?:אוקיי|טוב|הנה|כן|אז)?[\s,.]*(?:הגעתי|מצאתי(?: אותו| את זה| את הנתב)?|אני (?:פה|שם|כאן|לידו|ליד(?: ה?[א-ת]+)?|מול(?:ו| ה?[א-ת]+)?|עומדת? (?:ליד|מול)[א-ת ]*)|רוא(?:ה|ים) אותו)[\s.,!]*$")
 
 
 class Support:
@@ -48,32 +61,46 @@ class Support:
         step = problem.steps[s.step]
         part = step.parts[min(s.part, len(step.parts) - 1)]
         last = s.part >= len(step.parts) - 1
-        if "what_now" in sig:                                  # "אז מה עושים?": אומרים שוב את מה שמבקשים ממנו, בלי ההסבר
+        if step.ask and (known := next((t for words, t in step.answers for m in words if m not in ("כן", "לא") and self._means(text, m)), None)):
+            return self._go(problem, known)                    # "אולי ירוק? קשה לראות" היא תשובה, גם אם נשמעה כמו שאלה
+        will_say = bool(_WILL_SAY.search(text))                # "אני מנתקת אותו, ואומר לך כשזה כבה": עוד לא סיימה
+        did = not will_say and ("did" in sig or bool(_DID.search(text)))
+        doing = will_say or not did and bool(_DOING.search(text))
+        if "what_now" in sig and not (did or doing):                    # "אז מה עושים?": אומרים שוב את מה שמבקשים ממנו, בלי ההסבר
             return Plan(scripted=" ".join(re.split(r"(?<=[.!?])\s+", self.fill(part))[-2:]))
         verdict = False if "not_fixed" in sig else True if "fixed" in sig else signals.fixed(text)
         works, still = verdict is True, verdict is False       # "עדיין לא עובד" הוא לא סתם "לא"
         if verdict is None:
             verdict = signals.yes_no(text)
         lost = bool(sig & {"question", "lost"}) or bool(_LOST.search(text))
+        if "what_now" in sig or still and _IN_USE.search(text):      # "חיברתי, מה עכשיו?"
+            lost = False
+        busy = doing and not still and "what_now" not in sig or last and _BOOTING.search(text) and not works
+        if "question" not in sig and (not last and _NOT_YET.search(text) or step.do and busy and not s.tries.get("busy")):
+            s.tries["busy"] = 1
+            return Plan(scripted=self.line("hold"), wait=45.0)
+        s.tries["found"] = s.tries.get("found") or int(did or doing or verdict is not None and not lost)
+        if _THERE.search(text):
+            return Plan(scripted=f"{self.line('support_part')} {re.split(r'(?<=[.!?])\s+', self.fill(part))[-1]}")
+        if lost and not works:
+            return self._puzzled(problem, step, text, sig, self.fill(step.check or step.ask) if last else "")
         if not last and not works:
-            if _NOT_YET.search(text):
-                return Plan(scripted=self.line("hold"), wait=45.0)
-            if _DID_ALL.search(text) and step.do:
+            if _DID_ALL.search(text) and step.do and (still or s.part < len(step.parts) - 2):      # לפני החלק האחרון פשוט ממשיכים אליו
                 if still or not step.check:
                     return self._go(problem, step.next)
                 s.part = len(step.parts) - 1
                 return Plan(scripted=f"{self.line('support_part')} {self.fill(step.check)}")
             if still and s.tries.get("early"):                 # אומר פעם שנייה שזה לא עוזר. לא מתווכחים, ממשיכים לצעד אחר
                 return self._go(problem, step.next)
-            if not lost and (still or verdict is not False):   # עשה את מה שביקשנו, אז ממשיכים לחלק הבא
+            if still or verdict is not False:                  # עשה את מה שביקשנו, אז ממשיכים לחלק הבא
                 s.part += 1
-                s.tries["early"] = int(still)
+                s.tries |= {"early": int(still), "helped": 0, "busy": 0}
                 return Plan(scripted=f"{self.line('support_more' if still else 'support_part')} {self.fill(step.parts[s.part])}",
-                            sense=verdict is None and not _DID.search(text) and self._unclear(sig))
+                            sense=verdict is None and not (did or doing) and self._unclear(sig))
             if verdict is False and len(text.split()) <= 3 and not s.tries.get("stuck"):       # "לא", "לא מצליח"
                 s.tries["stuck"] = 1
                 return Plan(scripted=self.line("support_stuck"))
-        elif not lost or works:
+        else:
             for match, target in step.answers:
                 if any(self._means(text, m, verdict) for m in match):
                     return self._go(problem, target)
@@ -81,16 +108,35 @@ class Support:
                 return self._go(problem, "solved" if verdict else step.next)
             if step.ask:
                 return self._go(problem, step.next)
-            if step.check and _DID.search(text) and not s.tries.get("step"):       # "לחצתי": עשה, ועוד לא אמר אם זה עזר
-                s.tries["step"] = 1
+            if step.check and (did or doing) and s.tries.get("checked", 0) < 2:       # "לחצתי": עשה, ועוד לא אמר אם זה עזר
+                s.tries["checked"] = s.tries.get("checked", 0) + 1
                 return Plan(scripted=f"{self.line('support_part')} {self.fill(step.check)}")
+        return self._puzzled(problem, step, text, sig, self.fill(step.check or step.ask) if last else "")
+
+    def _puzzled(self, problem: Problem, step: Step, text: str, sig: set[str], ask: str) -> Plan:
+        """הלקוח שואל, לא מוצא או לא מבין. קודם ההסבר שהעסק כתב לצעד. מי שגם זה לא עזר לו לא נגרר: ממשיכים למשהו אחר."""
+        s = self.s
+        if "price_question" in sig and (offered := next((p for p in self.b.products if p.price and set(tokens(p.name)) <= set(tokens(step.ask))), None)):
+            return Plan(scripted=f"{offered.spoken}.", ask=re.split(r"(?<=[.!?])\s+", self.fill(step.ask))[-1])      # "להוסיף לך מגדיל טווח?" "כמה זה?"
+        if answer := self._known_answer(text, sig):
+            return Plan(scripted=answer, ask=ask)
+        lost = "lost" in sig or bool(_LOST.search(text))
         s.tries["step"] = s.tries.get("step", 0) + 1
-        if s.tries["step"] > 2:
-            return self._go(problem, step.next)
+        if s.tries.get("skips") and not s.tries.get("found") and _CANT_FIND.search(text):       # לא מוצא את המכשיר עצמו. אין מה להסביר לו איך מנתקים אותו
+            return self._escalate(problem)
+        if lost and (hint := step.hint(s.part)) and not s.tries.get("helped"):
+            s.tries["helped"] = 1
+            return Plan(scripted=self.fill(hint))
+        if s.tries["step"] > (1 if lost else 2):
+            s.tries["skips"] = s.tries.get("skips", 0) + 1
+            if s.tries["skips"] > 1:                          # פעמיים לא הסתדר. לא משאירים אדם על הברכיים מאחורי הטלוויזיה
+                return self._escalate(problem)
+            return self._go(problem, step.next, say="support_skip")
         n = self._stage_note("help", "support")
-        n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(part)}\"")
+        n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(step.parts[min(s.part, len(step.parts) - 1)])}\"")
+        n.facts += [x for x in (step.action, self.fill(step.hint(s.part))) if x]
         n.words = 22
-        return self._llm(n, text, sig, ask=self.fill(step.check or step.ask) if last else "")
+        return self._llm(n, text, sig, ask=ask)
 
     def _identify(self, text: str, sig: set[str]) -> Plan:
         s = self.s
@@ -117,10 +163,10 @@ class Support:
         n.do.append("תקלות מוכרות: " + ", ".join(p.name for p in self.b.problems) + ".")
         return self._llm(n, text, sig, ask=self.line("support_what"))
 
-    def _go(self, problem: Problem, target: str) -> Plan:
+    def _go(self, problem: Problem, target: str, say: str = "support_next") -> Plan:
         """מעבר לצעד הבא. צעד שכבר ניסינו לא חוזר, אלא מעבירים לטיפול."""
         s = self.s
-        s.tries |= {"step": 0, "early": 0, "stuck": 0}
+        s.tries |= {"step": 0, "early": 0, "stuck": 0, "helped": 0, "busy": 0, "checked": 0}
         offered = target == "solved" and any(t == "order" for _, t in problem.steps[s.step].answers)
         if target == "order":                # הפתרון הוא מוצר, והלקוח אמר כן
             s.mode, s.stage, s.outcome = "sales", "close", "lead"
@@ -138,7 +184,13 @@ class Support:
             return self._escalate(problem)
         s.step, s.part = i, 0
         s.visited.append(i)
-        return Plan(scripted=f"{self.line('support_next')} {self.fill(problem.steps[i].parts[0])}")
+        return Plan(scripted=f"{self.line(say)} {self.fill(problem.steps[i].parts[0])}")
+
+    def _came_back(self) -> Plan:
+        """פתחנו פנייה, ובאותה שיחה זה הסתדר. אין טעם לבקש שם וטלפון לטכנאי."""
+        self.s.waiting, self.s.promised = None, False
+        self.store.add_to_ticket(self.call_id, "support", "הלקוח עדכן באותה שיחה שזה הסתדר.")
+        return self._go(self._problem(), "solved")
 
     def _escalate(self, problem: Problem | None, about: str = "") -> Plan:
         s = self.s
