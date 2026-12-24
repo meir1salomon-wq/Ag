@@ -226,31 +226,55 @@ def next_open(hours: dict[str, str], now: datetime) -> str:
 class Calendar:
     """שעות פעילות מתוך business.yaml, פחות מה שכבר נקבע."""
 
-    def __init__(self, config: dict, taken: Iterable[str] = (), need: int = 1):
+    def __init__(self, config: dict, taken: Iterable[str | tuple[str, int, int]] = (), need: int = 1):
+        """``taken``: מה כבר נקבע, כ-(מתי, לכמה דקות, כמה מקומות). ``every`` ביומן: כל כמה דקות אפשר להתחיל."""
         self.need = need                                      # כמה מקומות צריך באותה שעה
         self.what = str(config.get("what", "פגישה"))
         self.minutes = int(config.get("minutes", 60))
+        self.every = int(config.get("every") or self.minutes)
         self.lead = timedelta(hours=float(config.get("lead_hours", 3)))
         self.days = int(config.get("days_ahead", 10))
         self.capacity = int(config.get("capacity", 1))
         self.hours = {str(k): _parse_range(v) for k, v in (config.get("hours") or {}).items() if v}
         self.holidays = bool(config.get("closed_on_holidays", True))
         self.closed = {str(d) for d in config.get("closed_dates") or []}
-        self.taken: dict[str, int] = {}
-        for k in taken or ():
-            self.taken[k] = self.taken.get(k, 0) + 1
+        self.booked: list[tuple[datetime, datetime, int]] = []
+        for x in taken or ():
+            key, minutes, places = (x, 0, 1) if isinstance(x, str) else x
+            start = datetime.fromisoformat(key)
+            self.booked.append((start, start + timedelta(minutes=minutes or self.minutes), places))
+
+    def load(self, start: datetime) -> int:
+        """כמה מקומות תפוסים בזמן הזה, ברגע העמוס ביותר. כולל מי שהתחיל קודם ועוד לא סיים."""
+        end = start + timedelta(minutes=self.minutes)
+        moments = [start, *(a for a, _, _ in self.booked if start < a < end)]
+        return max(sum(n for a, b, n in self.booked if a <= t < b) for t in moments)
 
     def likely(self, when: When | None) -> When | None:
-        """"מחר בשמונה" במסעדה שנפתחת בצהריים הוא שמונה בערב."""
-        if when and when.hour is not None and when.hour < 12 and not when.part:
+        """"מחר בשמונה" במסעדה שנפתחת בצהריים הוא שמונה בערב, ו"בשבע וחצי" במוסך הוא שבע וחצי בבוקר."""
+        if when and when.hour is not None and (when.guess or when.hour < 12 and not when.part):
             days = [r for name, r in self.hours.items() if not when.day or DAY_NAMES[when.day.weekday()] == name]
-            if not any(a.hour <= when.hour < b.hour for a, b in days) and any(a.hour <= when.hour + 12 < b.hour for a, b in days):
-                when.hour += 12
+            other = when.hour - 12 if when.guess else when.hour + 12
+            if not any(a.hour <= when.hour < b.hour for a, b in days) and any(a <= time(other, when.minute) < b for a, b in days):
+                when.hour = other
         return when
 
     def covers(self, now: datetime, when: When) -> bool:
         """האם אנחנו בכלל עובדים בזמן הזה. "כבר תפוס" ו"אנחנו סגורים" הן שתי תשובות שונות."""
-        return any(when.matches(s.start) for s in self.free(now, full=True))
+        if when.hour is None:
+            return any(when.matches(s.start) for s in self.free(now, full=True))
+        at = time(when.hour, when.minute)
+        days = [now.date() + timedelta(days=i) for i in range(self.days + 1)]
+        return any(when.matches(datetime.combine(d, at)) and (r := self._open(d)) and r[0] <= at < r[1] for d in days)
+
+    def starts(self, now: datetime, when: When) -> bool:
+        """האם מתחילים כאן תור בדקה הזאת. "בשמונה", כשהתורים הם בשבע וחצי ובשמונה וחצי, הוא לא "תפוס"."""
+        return when.hour is None or any(when.matches(s.start) for s in self.free(now, full=True))
+
+    def _open(self, d: date) -> tuple[time, time] | None:
+        if d.isoformat() in self.closed:
+            return None
+        return day_hours(self.hours, d) if self.holidays else self.hours.get(DAY_NAMES[d.weekday()])
 
     def reaches(self, now: datetime, d: date) -> bool:
         """האם היומן כבר פתוח לתאריך הזה."""
@@ -261,15 +285,14 @@ class Calendar:
         out, first = [], now + self.lead
         for i in range(self.days + 1):
             d = now.date() + timedelta(days=i)
-            rng = day_hours(self.hours, d) if self.holidays else self.hours.get(DAY_NAMES[d.weekday()])
-            if not rng or d.isoformat() in self.closed:
+            if not (rng := self._open(d)):
                 continue
             t, end = datetime.combine(d, rng[0]), datetime.combine(d, rng[1])
             while t + timedelta(minutes=self.minutes) <= end:
                 s = Slot(t, self.minutes)
-                if full or t >= first and self.taken.get(s.key, 0) + self.need <= self.capacity:
+                if full or t >= first and self.load(t) + self.need <= self.capacity:
                     out.append(s)
-                t += timedelta(minutes=self.minutes)
+                t += timedelta(minutes=self.every)
         return out
 
     def suggest(self, now: datetime, when: When | None = None, exclude: set[str] = frozenset()) -> list[Slot]:

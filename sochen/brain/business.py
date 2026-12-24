@@ -35,6 +35,7 @@ class Product:
     details: str = ""
     addon: bool = False           # תוספת למוצר אחר, לא נקודת פתיחה למכירה
     say: str = ""                 # איך אומרים את המחיר בעל פה: "פעמיים בשבוע זה 420 ₪ לחודש"
+    minutes: int = 0              # כמה זמן זה לוקח. מוצר עם משך נכנס ליומן בשמו: "ניקוי אצל שיננית"
 
     @property
     def spoken(self) -> str:
@@ -188,7 +189,7 @@ _KEYS = {
     "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
-    "products": {"id", "name", "price", "per", "units", "unit", "fits", "match", "details", "addon", "say"},
+    "products": {"id", "name", "price", "per", "units", "unit", "fits", "match", "details", "addon", "say", "minutes"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons", "more"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next", "help"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
@@ -266,7 +267,7 @@ def load(path: str | Path) -> Business:
             raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, בלי ₪ ובלי מילים.")
         products.append(Product(id=str(p.get("id", f"p{i + 1}")), name=str(p["name"]), price=price, per=str(p.get("per", "")),
                                 units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")), match=[str(m) for m in p.get("match") or []],
-                                details=str(p.get("details", "")), say=str(p.get("say", "")),
+                                details=str(p.get("details", "")), say=str(p.get("say", "")), minutes=int(p.get("minutes") or 0),
                                 addon=bool(p.get("addon", False))))
 
     goal = str(data.get("goal", "lead"))

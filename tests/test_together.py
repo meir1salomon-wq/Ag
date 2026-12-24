@@ -1,6 +1,7 @@
 """באים ביחד: כמה מקומות שומרים, ומה אומרים כשאין מקום לכולם."""
 
 import copy
+from datetime import datetime
 
 import pytest
 from conftest import NOW, says
@@ -30,7 +31,7 @@ def test_two_places_are_kept(studio):
     assert "שני מקומות לשיעור ניסיון" in done
     [row] = c.store.bookings("studio-liba")
     assert row["people"] == 2 and row["name"] == "דנה לוי"
-    assert c.store.taken("studio-liba") == [row["slot"]] * 2
+    assert c.store.taken("studio-liba") == [(row["slot"], 60, 2)]
 
 
 def test_a_friend_joins_after_booking(studio):
@@ -98,7 +99,7 @@ def test_a_table_is_one_table(businesses):
     assert c.s.booked and c.s.booked.start.hour == 20 and c.s.people == 4, said          # במסעדה שנפתחת בצהריים "בשמונה" הוא בערב
     c.talk("דנה לוי", "0521234567")
     assert "שולחן לארבעה" in c.say("כן")
-    assert c.store.bookings()[0]["people"] == 4 and Calendar(c.c.b.calendar, c.store.taken("studio-liba", heads=False)).taken == {"2026-12-24T20:00": 1}
+    assert c.store.bookings()[0]["people"] == 4 and Calendar(c.c.b.calendar, c.store.taken("studio-liba", heads=False)).load(datetime(2026, 12, 24, 20)) == 1
 
 
 def test_a_restaurant_asks_how_many(businesses):

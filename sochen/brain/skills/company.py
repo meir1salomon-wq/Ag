@@ -116,7 +116,7 @@ class Company:
     def _one_more(self, n: int) -> Plan:
         """כבר קבע, ועכשיו מצטרף עוד מישהו: באותה שעה אם יש מקום, ואם אין אז בשעה אחרת."""
         s, cal = self.s, self.calendar()
-        left = cal.capacity - cal.taken.get(s.booked.key, 0) + s.people
+        left = cal.capacity - cal.load(s.booked.start) + s.people
         s.people = n
         if n <= left or self._one_for_all():
             self.store.update_booking(s.booking_id, people=n)

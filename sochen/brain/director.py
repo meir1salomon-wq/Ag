@@ -28,6 +28,7 @@ from .playbook import LINES, STAGES
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, Details
 from .skills.line import Line, about_line
+from .skills.notes import Notes
 from .skills.money import Money
 from .skills.outbound import Outbound
 from .skills.retention import Retention
@@ -97,7 +98,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Line, Details, Visits, Company, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -163,8 +164,10 @@ class Director(Line, Details, Visits, Company, Outbound, Sales, Retention, Money
         self.s.actions.append({"kind": kind, **data})
 
     def calendar(self) -> Calendar:
-        table = self._one_for_all()
-        return Calendar(self.b.calendar, self.store.taken(self.b.id, heads=not table), need=1 if table else self.s.people)
+        table, config = self._one_for_all(), self.b.calendar
+        if own := self._own():                               # לניקוי יש משך משלו, והוא מתחיל באותן שעות
+            config = {**config, "every": config.get("every") or config.get("minutes", 60), "minutes": own.minutes, "what": own.name}
+        return Calendar(config, self.store.taken(self.b.id, heads=not table), need=1 if table else self.s.people)
 
     @staticmethod
     def _means(text: str, word: str, verdict: bool | None = None) -> bool:
@@ -311,7 +314,7 @@ class Director(Line, Details, Visits, Company, Outbound, Sales, Retention, Money
         plan = self._must(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._visit(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
-        plan = plan or self._company(text, sig) or self._here_and_now(text, sig)
+        plan = plan or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig)
         if not plan and self.s.waiting:
             plan = self._collect(text, sig)
         plan = plan or self._client_call(text, sig) or self._parting(text, sig) or self._feelings(text, sig) or self._volunteered(text, sig) or self._outbound(text, sig)
@@ -401,6 +404,9 @@ class Director(Line, Details, Visits, Company, Outbound, Sales, Retention, Money
         asked = re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]
         self._given = set()
         self._details(text, sig)
+        s.wish = self._hear_wishes(text)
+        if not s.booked and not s.moving and (own := self._service(text)):
+            s.service = own.id
         # כל שאלה שנשאלה בבירור ונענתה היא משהו שיודעים על הלקוח, גם אם המודל הוא ששאל אותה
         if s.stage == "discover" and asked.endswith("?") and len(text.split()) >= 2 and "question" not in sig \
                 and not any(k.startswith("obj:") for k in sig) and not about_line(text) and len(s.learned) < 4:

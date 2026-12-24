@@ -71,6 +71,7 @@ class Visits:
             if s.waiting == "visit_name" and not self._same_name(found["name"], text):
                 return self._visit_lost(sure=True)
             s.booking_id, s.name, s.people = found["id"], s.name or found["name"], found["people"] or 1
+            s.service = next((p.id for p in self.b.products if p.minutes and p.name == found["what"]), "")
             s.booked = Slot.at(found["slot"], self.calendar().minutes)
         s.waiting, s.phone_confirmed = None, True
         return getattr(self, f"_visit_{s.visit}")(text if find_when(text, self.now()) else s.visit_said or text)

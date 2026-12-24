@@ -165,6 +165,7 @@ class When:
     never: frozenset[int] = frozenset()      # ימים שלא באים בחשבון: "כל יום חוץ מרביעי"
     said: str = ""                           # זמן במילים של הלקוח: "בעוד שעתיים", "אחרי החגים", "בסוף השבוע"
     name: str = ""                           # היום כמו שהלקוח קרא לו. מי שאמר "שישי" ישמע "ביום שישי", גם אם זה מחרתיים
+    guess: bool = False                      # "בשבע" בלי בוקר או ערב. ניחשנו ערב, ושעות הפתיחה יכולות לומר אחרת
 
     def __bool__(self) -> bool:
         return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset)) or bool(self.days or self.never)
@@ -175,7 +176,7 @@ class When:
         if not self.day and self.days and dt.weekday() not in self.days or dt.weekday() in self.never:
             return False
         if self.hour is not None:
-            return dt.hour == self.hour and (not self.minute or dt.minute == self.minute)
+            return (dt.hour, dt.minute) == (self.hour, self.minute)
         if self.part and not (self.part[0] <= dt.hour < self.part[1]):
             return False
         return True
@@ -262,7 +263,7 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         w.day = today + timedelta(days=2)
     elif re.search(r"(?<![א-ת])(?:ל|ב)?מחר(?![א-ת])", text):
         w.day = today + timedelta(days=1)
-    elif re.search(r"(?<![א-ת])(?:ל|ב)?היום(?![א-ת])", text):
+    elif re.search(r"(?<![א-ת])(?:ל|ב)?היום(?![א-ת])|(?<![א-ת])ל?ה(?:ערב|לילה)(?![א-ת])", text):      # "שולחן להערב"
         w.day = today
     next_week = bool(re.search(r"שבוע הבא|בשבוע הבא", text))
     if next_week:
@@ -323,7 +324,7 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         if hour < 12 and w.part and w.part[0] >= 12:
             hour += 12
         elif hour <= 7 and not w.part and ":" not in text:   # "בחמש" בשיחה עסקית הוא חמש אחר הצהריים
-            hour += 12
+            hour, w.guess = hour + 12, True
         w.hour, w.minute = hour, minute or 0
     return w
 

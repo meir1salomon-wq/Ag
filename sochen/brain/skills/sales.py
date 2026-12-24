@@ -14,6 +14,7 @@ from ..playbook import OBJECTIONS, STORIES
 from .details import WILL_RETURN
 
 _WHY = rx(r"מה גרם|מה (?:ה|מ)?ביא|למה |מה הסיבה|מאיפה הגיע")
+_WHAT_FOR = rx(r"מה (?:צריך|צריכים|רוצים|תרצה|תרצי|בא לך|מחפשים|עושים)(?![א-ת])|(?:איזה|על איזה) (?:טיפול|שירות)|במה מדובר")      # מי שכבר אמר איזה טיפול הוא רוצה ענה על זה
 _INTEREST = rx(r"(?:ראיתי|שמעתי|הבנתי|אמרו לי) ש(?:יש לכם|אתם|יש אצלכם)|לעבור אליכם|להחליף (?:ספק|חברה)|מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
                r"(?:תעזור|תעזרי|תעזרו) לי (?:לבדוק|להבין|למצוא)|רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
 _NEEDS_IT = rx(r"(?<![א-ת])(?:צריכה?|צריכים|רוצה|רוצים|מחפשת?|מחפשים|חשבתי על|חשבנו על|רציתי|רצינו|אשמח ל|בא לי|בא לנו)")
@@ -318,7 +319,7 @@ class Sales:
                 continue
             s.asked.append(q)
             # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
-            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments)
+            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service) or _WHAT_FOR.search(q) and s.service
             counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
             if told_why or counted or len(set(tokens(q)) & said) >= 2 and len(s.asked) < len(self.b.discovery):
                 s.learned.append((q, text.strip()))
