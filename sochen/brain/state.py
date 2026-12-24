@@ -67,6 +67,7 @@ class State:
     told: set[str] = field(default_factory=set)                    # המילים שכבר אמרנו, כדי ש"ספרי לי עוד" יקבל משהו חדש
     themes: list[str] = field(default_factory=list)                # סיפורים שכבר הגבנו להם (stories.yaml)
     moments: list[str] = field(default_factory=list)               # מה הלקוח סיפר על חייו: לידה, מעבר, כאב. מגיבים פעם אחת, וזוכרים בפרידה
+    promise: str = ""                 # מה הבטחנו, במילים שנאמרו: "טכנאי יתקשר אליך היום"
     promised: bool = False            # כבר נאמר ללקוח מי יחזור אליו ומתי, אז לא מבטיחים שוב משהו אחר
     topic: str = ""                   # במה הלקוח מתעניין, בלשונו
     owed: str = ""                    # שאלה שהובטחה לה תשובה, ועוד אין לאן לחזור

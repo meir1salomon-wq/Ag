@@ -117,7 +117,7 @@ class Sales:
         if "price_question" in sig and not (s.pitched or s.priced or self._named(text)) and (product := self._fit(sure=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id      # כבר סיפר מי הוא. מי ששואל עכשיו "כמה זה?" רוצה את המחיר שלו, ולא מחירון
             return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
-        if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch") and "price_question" not in sig and not ("whats_in" in sig and (s.priced or self._named(text, sure=True))):
+        if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch") and "price_question" not in sig and not ("whats_in" in sig and (s.priced or self._named(text, sure=True) or any(k.startswith("inside_") for k in s.tries))):
             s.tries["pitch"] = 1
             lead = self.line("outbound_about") if self.direction == "outbound" and s.turn <= 2 else ""
             return Plan(lead=lead, scripted=self.fill(self.b.pitch), ask=self._next_question(text))

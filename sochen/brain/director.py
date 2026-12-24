@@ -75,6 +75,7 @@ _WILL_WAIT = rx(r"(?<![א-ת])(?:מחכה|אחכה|ממתינה?|אמתין)(?![
 _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!]*$")
 _EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
 _WHAT_ABOUT = rx(r"(?<![א-ת])מה (?:לגבי|עם|בנוגע ל)")
+_MOVE = rx(r"צריכה? (?:קצת |כבר )?(?:לזוז|לרוץ|ללכת)[\s.!]*$")
 _TOPIC = rx(r"(?<![א-ת])(?:על|לגבי|בקשר ל|בנוגע ל|בעניין) ?(?P<what>[א-ת].*)$")
 _FOCUSED = rx(r"(?:משהו|דברים|פרטים|תשוב(?:ה|ות)|מידע|הסבר) (?:קצת |עוד |הרבה |טיפה )*יותר (?:ממוקד|ספציפי|מפורט|מדויק|ברור)(?:ים|ת|ות|ה)?(?![א-ת])")
 _TOLD_PRICE = rx(r"כמה (?:זה )?(?:אמרת|אמרתם|היה)")
@@ -124,8 +125,14 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
 
     def line(self, key: str, **kw: Any) -> str:
         """משפט מוכן, מתוך השורות של העסק או מתוך ספר השיחה הכללי."""
+        if key == "ack" and self._heavy():
+            key = "ack_plain"                                # "מעולה!" למי שהאינטרנט שלו נפל נשמע כמו מישהו שלא הקשיב
         options = self.b.lines.get(key) or LINES[key]
         return self.fill(self._pick(key, [options] if isinstance(options, str) else options), **kw)
+
+    def _heavy(self) -> bool:
+        """שיחה שבה שמחה לא במקום: תקלה, תלונה, ביטול."""
+        return self.s.mode in ("support", "retention") or bool(self.s.tries.get("upset") or self.s.tries.get("calm"))
 
     def fill(self, text: str, **kw: Any) -> str:
         cheap = self.b.cheapest
@@ -247,6 +254,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
             sig.add("question")                              # "אמא שלי בת שבעים זה מתאים לה". אחרי המלצה, "זה מתאים לי" הוא הסכמה
         if self._about_hours(text) != text:
             sig.add("question")                              # "ובערב חג", אחרי ששאל אם פתוח מחר
+        if sig & {"bye", "leaving"} and _MOVE.search(text) and any(self.fill(q) in self.last_reply for q in self.b.discovery):
+            sig -= {"bye", "leaving"}                        # "מה מביא אותך לפילאטיס?" "אני צריך לזוז"
         self.heard = self._read(text, sig)
         sig = sense.apply(self.heard.sure, sig)
         self._turn = text, sig, self.mark()
@@ -402,6 +411,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
             parts = [p.strip() for p in re.split(r"[.,!?]", text) if p.strip()]
             full = next((p for p in parts if len(p.split()) == 2 and p.split()[0] in KNOWN and not find_when(p, self.now(), bare=True)), "") if len(parts) > 1 else ""
             named, alone = full or named, bool(full)
+        if s.waiting == "name" and not s.name and not ph and len(parts := re.split(r"(?<=[.,!?])\s+", text.strip())) > 1 and len(parts[0].split()) <= 3 \
+                and not signals.detect(parts[0]) and signals.is_question(" ".join(parts[1:])):      # "דודי חזן. מתי הוא יתקשר?"
+            named, sig = parts[0], set()
         busy = sig & _NOT_A_NAME and first not in KNOWN and not ph      # "חייבתם אותי פעמיים", כשחיכינו לשם
         nm = find_name(named, asked=bool(s.waiting in ("name", "phone") or ph or alone) and not s.name and not busy)
         if nm and (nm.split()[0] in KNOWN or stem(nm.split()[0]) not in self.vocabulary):      # "המחיר ומה כלול" הן מילים של העסק, ולא שם

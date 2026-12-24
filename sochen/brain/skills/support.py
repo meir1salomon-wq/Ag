@@ -23,7 +23,7 @@ _IN_USE = rx(r"לא (?:מצליחה?|מצליחים|הצלחתי) (?:להיכנ�
 # עשה את כל הצעד, ולא רק את החלק הראשון שלו
 _DID_ALL = rx(r"(?:כבר |אתמול |קודם |הרגע )(?:עשיתי|ניסיתי)|עשיתי (?:כבר |את )*(?:הכול|הכל|את זה כבר|ריסט|איפוס)|(?:כיביתי|ניתקתי|הוצאתי|סגרתי)[א-ת ,]{0,24} ו(?:הדלקתי|חיברתי|החזרתי|פתחתי|הכנסתי)|"
               r"(?:חיברתי|הדלקתי|החזרתי) (?:אותו |את הנתב )?(?:חזרה|בחזרה|שוב|מחדש)|(?:אתחלתי|איפסתי|ריסטתי)(?![א-ת])")
-_SINCE = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|(?:כבר )?(?:שלושה ימים|יומיים|שבוע(?:יים)?|חודש(?:יים)?)(?! ה)")
+_SINCE = rx(r"פעם ה?(?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|שוב(?= (?:אין|נפל|התנתק|לא|פעם))|(?:כבר )?(?:שלושה ימים|יומיים|(?<!ה)(?:שבוע(?:יים)?|חודש(?:יים)?))(?! ה)")
 
 
 # לא מוכן לעשות עוד בדיקות. לא מתווכחים, שולחים מישהו
@@ -31,13 +31,16 @@ _LIT = rx(r"(?:נורות?|נורית|נוריות|אור|אורות|לד)(?: [�
 _ASKS_IF_OK = rx(r"^(?:אוקיי|טוב|אז|רגע|אה+)?[, ]*(?:אז )?(?:זה |הכול |הכל |עכשיו |כבר )*(?:עובד|עובדת|תקין|בסדר|אמור (?:לעבוד|להיות)|הסתדר|נפתר)[א-ת ]{0,12}\?")
 _WHATS_UP = rx(r"מה (?:קורה|אמור|אמורה|אמורים|אני אמורה?)(?! (?:אם|עם (?:ה?הנחה|ה?מחיר)))|כמה זמן (?:זה|לוקח|ייקח|צריך|לחכות)|זה (?:אמור|נורמלי|תקין שזה)|למה זה לוקח")
 _ENOUGH = rx(r"לא רוצה (?:לעשות|לבדוק|לנתק|להתעסק|לגעת|את כל)|(?:עשיתי|ניסיתי|בדקתי) (?:כבר )?(?:את )?(?:הכול|הכל)(?![א-ת])|אין לי (?:כוח|סבלנות|עצבים|זמן) (?:ל(?!דבר)|עכשיו ל|לזה|לשטויות)|"
-              r"(?:תשלחו?|תשלחי|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה|מבקשת?) (?:לי |כבר |כאן |פה |פשוט |ש?יבוא )*(?:מישהו|טכנאי|בן אדם)")
+              r"(?:מישהו|טכנאי)(?: כבר| פשוט)? ש?יבוא|ש?יבוא (?:כבר |לפה |לכאן |פשוט )*(?:מישהו|טכנאי)|(?:תשלחו?|תשלחי|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה|מבקשת?) (?:לי |כבר |כאן |פה |פשוט |ש?יבוא )*(?:מישהו|טכנאי|בן אדם)")
 _WILL_SAY = rx(r"(?:אומרת?|אגיד|אעדכן|מעדכנת?|אודיע) לך (?:כש|ברגע|איך|אם)|(?<![א-ת])כש(?:זה|הוא|אסיים|אגיע|יהיה)")
 _CANT_FIND = rx(r"לא (?:מוצאת?|רוא(?:ה|ים))|אין (?:פה|כאן|שם|לי) (?:דבר )?(?:כזה|נתב|כלום)")
 # "הגעתי", "אני ליד הנתב": הגיע למקום, ועוד לא ענה על השאלה
 _THERE = rx(r"^(?:אוקיי|טוב|הנה|כן|אז)?[\s,.]*(?:הגעתי|מצאתי(?: אותו| את זה| את הנתב)?|אני (?:פה|שם|כאן|לידו|ליד(?: ה?[א-ת]+)?|מול(?:ו| ה?[א-ת]+)?|עומדת? (?:ליד|מול)[א-ת ]*)|רוא(?:ה|ים) אותו)[\s.,!]*$")
 
 
+# נשמע כמו שאלה, ולא מחכה לתשובה
+_RHETORICAL = rx(r"מה זה (?:השירות|הדבר|השטויות) (?:הזה|האלה)|איזה מין (?:שירות|דבר)|מה (?:קורה|נסגר|הולך) (?:איתכם|אצלכם|פה)|איך (?:זה )?(?:יכול להיות|ייתכן)|אתם (?:נורמליים|רציניים)|כמה אפשר|למה זה (?:תמיד|כל הזמן|שוב)")
+_URGENT = rx(r"לא (?:יכולה?|יכולים|אוכל) לחכות|(?:זה|לי|לנו) (?:מאוד |ממש |ממש ממש )?דחוף|דחוף (?:לי|לנו|מאוד)|(?:צריכה?|חייבת?|צריכים) את זה (?:היום|עכשיו|דחוף|מהר)|(?:אני )?עובדת? מהבית|(?:יותר מדי|המון) זמן(?![א-ת])")
 _UNCLEAR = rx(r"לא (?:מבינה?|ברור)|(?:מה|על מה) (?:זה|ה)|לא יודעת? (?:מה|על מה|למה)")
 _ABOUT = {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
           "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "account": "לבדוק בחשבון של הלקוח", "lost_item": "שכח אצלנו משהו"}
@@ -61,6 +64,10 @@ class Support:
             if s.stage == "solved" and signals.fixed(text) is False and self._problem():
                 s.stage = "steps"
                 return self._go(self._problem(), "")
+            if _URGENT.search(text) and s.did("ticket") and not s.tries.get("urgent"):      # "אני לא יכול לחכות יומיים"
+                s.tries["urgent"] = 1
+                self.store.add_to_ticket(self.call_id, "support", f'דחוף ללקוח: "{text}"')
+                return Plan(scripted=self.line("urgent_noted"), open=True)
             fresh = self._find_problem(text) if "problem" in sig else None
             if not fresh or fresh.id == s.problem:
                 return self._chat(text, sig)
@@ -70,11 +77,15 @@ class Support:
             return self._identify(text, sig)
 
         if _ENOUGH.search(text) and signals.fixed(text) is not True:
+            tried = len(s.visited) > 1 or s.part or signals.fixed(text) is False
             plan = self._escalate(problem)
-            plan.lead = self.line("support_enough")
+            plan.lead = self.line("support_enough" if tried else "support_send")      # מי שביקש טכנאי מיד עוד לא "עבר על זה מספיק"
             return plan
         step = problem.steps[s.step]
         part = step.parts[min(s.part, len(step.parts) - 1)]
+        if (since := _SINCE.search(text)) and s.tries.get("since", 0) < 2 and not (_DID.search(text) or "did" in sig) and signals.yes_no(text) is None:      # "זו כבר הפעם השלישית החודש!"
+            s.tries["since"] = s.tries.get("since", 0) + 1
+            return Plan(lead=self.line("support_since", since=since[0]) if s.tries["since"] == 1 else self.line("agree_angry"), scripted=self.fill(part))
         last = s.part >= len(step.parts) - 1
         if step.ask and (known := next((t for words, t in step.answers for m in words if m not in ("כן", "לא") and self._means(text, m)), None)):
             return self._go(problem, known)                    # "אולי ירוק? קשה לראות" היא תשובה, גם אם נשמעה כמו שאלה
@@ -146,14 +157,14 @@ class Support:
         lost = "lost" in sig or bool(_LOST.search(text))
         s.tries["step"] = s.tries.get("step", 0) + 1
         if s.tries.get("skips") and not s.tries.get("found") and _CANT_FIND.search(text):       # לא מוצא את המכשיר עצמו. אין מה להסביר לו איך מנתקים אותו
-            return self._escalate(problem)
+            return self._escalate(problem, first="support_stop")
         if lost and (hint := step.hint(s.part)) and not s.tries.get("helped"):
             s.tries["helped"] = 1
             return Plan(scripted=self.fill(hint))
         if s.tries["step"] > (1 if lost else 2):
             s.tries["skips"] = s.tries.get("skips", 0) + 1
             if s.tries["skips"] > 1:                          # פעמיים לא הסתדר. לא משאירים אדם על הברכיים מאחורי הטלוויזיה
-                return self._escalate(problem)
+                return self._escalate(problem, first="support_stop")
             return self._go(problem, step.next, say="support_skip")
         n = self._stage_note("help", "support")
         n.do.insert(0, f"הצעד הנוכחי: \"{self.fill(step.parts[min(s.part, len(step.parts) - 1)])}\"")
@@ -170,7 +181,8 @@ class Support:
             if self._moment(sig):                            # התגובה למה שסיפר תיאמר לפני הצעד, וזה מספיק
                 return Plan(scripted=first)
             since = _SINCE.search(text)
-            if since or len(text.split()) <= 12 and "question" not in sig:
+            s.tries["since"] = int(bool(since))
+            if since or len(text.split()) <= 12 and ("question" not in sig or _RHETORICAL.search(text)):
                 return Plan(lead=self.line("support_since", since=since[0]) if since else self.line("support_start"), scripted=first)
             n = self._stage_note("empathy", "support")
             n.words = 12
@@ -204,7 +216,7 @@ class Support:
             return Plan(scripted=" ".join(f"{self.line('support_solved')} {self.fill(problem.solved)} {self.line('anything_else')}".split()))
         i = problem.index(target) if target and target != "escalate" else s.step + 1
         if target == "escalate" or i is None or i >= len(problem.steps) or i in s.visited:
-            return self._escalate(problem)
+            return self._escalate(problem, first="support_all_done")
         s.step, s.part = i, 0
         s.visited.append(i)
         return Plan(scripted=f"{self.line(say)} {self.fill(problem.steps[i].parts[0])}")
@@ -215,7 +227,8 @@ class Support:
         self.store.add_to_ticket(self.call_id, "support", "הלקוח עדכן באותה שיחה שזה הסתדר.")
         return self._go(self._problem(), "solved")
 
-    def _escalate(self, problem: Problem | None, about: str = "") -> Plan:
+    def _escalate(self, problem: Problem | None, about: str = "", first: str = "") -> Plan:
+        """פותחים פנייה ואומרים מה יקרה עכשיו. ``first``: מה אומרים לפני זה, למשל שעשינו את כל מה שאפשר מרחוק."""
         s = self.s
         s.stage, s.outcome, s.promised = "escalate", "ticket", True
         if about in ("complaint", "no_show"):
@@ -230,6 +243,9 @@ class Support:
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")
         if about == "billing":
             text = f"{self.line('billing_unclear' if _UNCLEAR.search(self.said[-1]) else 'billing_sorry')} {text}"
+        s.promise = text
+        if first:
+            text = f"{self.line(first)} {text}"
         if about in ("upgrade", "go_on", "gift"):
             s.outcome = "lead"
         if s.name and s.phone:

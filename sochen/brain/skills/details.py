@@ -19,6 +19,8 @@ _CALL_ME = rx(r"(?<!מתי )(?<!למה )(?:ת?חזרו|ת?חזרי|תחזור|ת
 _WHEN_CALL = rx(r"(?:מתי|באיזו שעה|איזה יום) (?:את|אתה|אתם|אפשר|נוח לך|נוח לכם|תוכל[ויי]?|אוכל)(?: תוכל[ויי]?| יכול(?:ה|ים|ות)?| פנוי(?:ה|ים|ות)?)? ?(?:להתקשר|לחזור אליי?|שנדבר|לדבר|לתפוס אותך)(?! עם)(?: אליי?| איתי| שוב| הפעם| בפעם הבאה)*")
 _WILL_SEE = rx(r"(?:צריכה?|חייבת?|רוצה|אני) (?:[א-ת]+ )?(?:לבדוק|אבדוק|לראות|אראה|להסתכל|בודקת?)(?: [א-ת]+){0,3} (?:מתי|ביומן|פנויה?|זמן|הלו\"ז|לו\"ז)")
 _WANTS_ELSE = rx(r"(?:רוצה|רציתי|צריכה?|מעניין אותי|תגיד[יו]?|תסביר[יו]?|קודם)(?![א-ת])|(?<![א-ת])(?:מה|כמה|איך|למה|איפה)(?![א-ת])")
+_SEND_ONE = rx(r"(?:תשלח[יו]?|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה) (?:לי |כבר |כאן |פה |פשוט )*(?:מישהו|טכנאי)")
+_PROMISED_WHEN = re.compile(r"(?<![א-ת])(?:היום|מחר|תוך (?:שעה|שעתיים|יום|יומיים|[א-ת\d]+ (?:שעות|ימים|ימי עסקים|דקות)))(?![א-ת])")
 _ADDS = rx(r"^(?:זה|היא|הוא|על|של|עם|בגלל|כי) ")
 _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
@@ -127,6 +129,8 @@ class Details:
             plan = self._after_details(skip_name=True)
             plan.scripted = f"{self.line('no_name')} {plan.scripted}"
             return plan
+        if s.did("ticket") and not self._given and _SEND_ONE.search(text) and s.tries.get("name", 0) < 3:      # "תשלחו מישהו", כשהקריאה כבר פתוחה
+            return self._ask("name", self.line("already_open"))
         when = s.did("ticket") and not self._given and ("obj:later" in sig or find_when(text, self.now()))
         adds = _ADDS.search(text) or any(stem(w) in self.vocabulary for w in re.findall(r"[א-ת]{3,}", text))      # "על המנוי של נובמבר"
         still = s.did("ticket") and (when or adds or len(text.split()) >= 5) and not sig & {"yes", "no"}      # עוד מספר מה קרה
@@ -224,6 +228,9 @@ class Details:
         if s.callback:
             rest = self._question(s.waiting) if s.waiting in ("name", "phone") else ""
             return Plan(scripted=f"{self.line('callback_set', when=s.callback)} {rest}".strip())
+        if s.promise and (known := _PROMISED_WHEN.search(s.promise)):      # "טכנאי יתקשר אליך היום". "מתי?"
+            s.tries["back_from"], s.waiting, s.callback_ok = s.waiting or "", "callback", True
+            return Plan(scripted=self.line("when_back_known", when=f"עוד {known[0]}" if known[0] == "היום" else known[0]))
         hours = str(self.b.handoff.get("hours_text", ""))
         s.tries["back_from"] = s.waiting or ""                # את מה שביקשנו לפני כן עוד צריך
         s.waiting, s.callback_ok = "callback", True
@@ -259,7 +266,8 @@ class Details:
                 return None
             return self._goodbye(sig)
         if when or not sig - {"yes", "mood:happy", "obj:later", "obj:time", "when", "buy"}:
-            said = when_phrase(when, now) if when else "בהקדם"
+            known = _PROMISED_WHEN.search(s.promise)
+            said = when_phrase(when, now) if when else f"עוד {known[0]}" if known and known[0] == "היום" else "בהקדם"
             s.callback, s.waiting = said, None
             self.act("callback", when=said)
             self.store.open_ticket(self.b.id, "callback", f"לחזור ללקוח {said}", s.topic, self.call_id, now, s.name, s.phone,
@@ -309,7 +317,8 @@ class Details:
             if s.phone and not s.phone_confirmed:
                 return self._confirm_phone()
             s.stage = "wrap"
-            return Plan(scripted=self.line("not_here_done" if s.tries.get("stranger") else "done_callback", when=s.callback), end=True)
+            done = "not_here_done" if s.tries.get("stranger") else "done_callback_plain" if self._heavy() else "done_callback"
+            return Plan(scripted=self.line(done, when=s.callback), end=True)
         if not s.name and not skip_name and s.tries.get("name", 0) < 2:
             return self._ask("name", self.line("ack"))
         met = self._met() if "name" in self._given else ""

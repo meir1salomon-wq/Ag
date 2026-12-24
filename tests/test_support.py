@@ -85,3 +85,73 @@ def test_the_price_of_what_we_just_offered(isp):
 def test_what_counts_as_fixed(text, fixed):
     from sochen.brain.signals import fixed as f
     assert f(text) is fixed
+
+
+# ------------------------------------------------------------ מה שמבטיחים צריך להיות נכון
+
+
+def test_a_technician_at_once_was_not_everything_we_could_do(isp):
+    c = isp()
+    c.say("שוב אין אינטרנט כל יום אותו סיפור איתכם")
+    said = c.say("אני רוצה טכנאי")
+    assert says(said, "support_send") and "טכנאי יתקשר אליך היום" in said
+    assert not says(said, "support_all_done") and not says(said, "support_enough")
+    assert says(c.say("לא רוצה לנתק שום דבר, תשלחו מישהו"), "already_open")
+    assert len(c.store.tickets("galnet")) == 1
+
+
+def test_after_every_step_it_is(isp):
+    c = isp()
+    c.talk("אין אינטרנט", "אדום", "ניתקתי", "חיברתי", "לא", "לחצתי", "לחצתי גם שם")
+    said = c.say("אין שום שינוי")
+    assert says(said, "support_all_done") and "טכנאי" in said
+
+
+def test_a_rhetorical_question_does_not_wait_for_the_model(isp):
+    c = isp()
+    said = c.say("תגידו, מה זה השירות הזה? שוב אין אינטרנט בכלל")
+    assert "שוב?" in said and "דולקת" in said and not c.llm.calls
+
+
+def test_the_third_time_this_month(isp):
+    c = isp()
+    c.say("אין אינטרנט")
+    said = c.say("זו כבר הפעם השלישית החודש")
+    assert "פעם השלישית" in said or "שלישית" in said
+    assert "דולקת" in said
+
+
+def test_when_will_he_call(isp):
+    c = isp()
+    c.talk("אין אינטרנט", "תשלחו טכנאי")
+    said = c.say("דודי חזן. מתי הוא יתקשר?")
+    assert said.startswith("עוד היום.") and c.s.name == "דודי חזן"
+    said = c.say("אתה לא יכול להגיד לי מתי")
+    assert "מעולה" not in said and "יופי" not in said and c.s.waiting == "phone"
+    c.say("0501234567")
+    said = c.say("כן")
+    assert "עוד היום" in said and "מעולה" not in said
+
+
+def test_he_cannot_wait(isp):
+    c = isp()
+    c.talk("אין אינטרנט", "תשלחו טכנאי", "דודי חזן", "0501234567", "כן")
+    assert says(c.say("אני לא יכול לחכות יומיים"), "urgent_noted")
+    assert "דחוף ללקוח" in c.store.tickets("galnet")[0]["details"]
+
+
+def test_need_to_move_is_not_goodbye(studio):
+    c = studio()
+    c.say("כמה זה עולה")
+    c.say("אני צריך לזוז")
+    assert not c.c.ended and c.s.mode == "sales"
+    d = studio()
+    d.talk("כמה זה עולה", "כואב לי הגב")
+    d.say("טוב אני חייב לזוז")
+    assert d.c.ended
+
+
+def test_what_is_included_twice_is_not_an_invitation_to_pitch(studio):
+    c = studio()
+    c.say("מה בדיוק כלול במנוי שלכם?")
+    assert "מתאמנים בקבוצה" not in c.say("אני רוצה לדעת בדיוק מה כלול, לא רק את זה")
