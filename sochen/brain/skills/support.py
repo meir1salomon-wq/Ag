@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import re
+
 from ...hebrew.patterns import rx
 from .. import signals
 from ..business import Problem
 from ..knowledge import tokens
 from ..plan import Plan
 
-_LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי)|איפה|איזה|איך")
+_LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|הבנתי|מצליחה?|הצלחתי)|איפה|איזה|איך")
 _NOT_YET = rx(r"עוד לא|עדיין לא (?:סיימתי|הגעתי|עשיתי|מצאתי)|אני (?:הולכת?|בדרך|מגיעה?|עושה|מחפשת?|קמה?)|עוד (?:רגע|שנייה|דקה)")
 _DID = rx(r"(?<![א-ת])(?:זהו|מוכן|בוצע|סיימתי|הנה|עשיתי|ניתקתי|חיברתי|כיביתי|הדלקתי|בדקתי|סגרתי|פתחתי|לחצתי|הוצאתי|הכנסתי|החלפתי|ספרתי|מנותק|מחובר|כבוי|דולק|נדלק|עלה|למעלה|גם (?:פה|שם|את זה|זה|השני|בצד הזה))(?![א-ת])")
+# עשה את כל הצעד, ולא רק את החלק הראשון שלו
+_DID_ALL = rx(r"(?:כבר |אתמול |קודם |הרגע )(?:עשיתי|ניסיתי)|עשיתי (?:כבר |את )*(?:הכול|הכל|את זה כבר|ריסט|איפוס)|(?:כיביתי|ניתקתי|הוצאתי|סגרתי)[א-ת ,]{0,24} ו(?:הדלקתי|חיברתי|החזרתי|פתחתי|הכנסתי)|"
+              r"(?:חיברתי|הדלקתי|החזרתי) (?:אותו |את הנתב )?(?:חזרה|בחזרה|שוב|מחדש)|(?:אתחלתי|איפסתי|ריסטתי)(?![א-ת])")
 _SINCE = rx(r"פעם (?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|(?:כבר )?(?:שלושה ימים|יומיים|שבוע(?:יים)?|חודש(?:יים)?)(?! ה)")
 
 
@@ -43,17 +48,31 @@ class Support:
         step = problem.steps[s.step]
         part = step.parts[min(s.part, len(step.parts) - 1)]
         last = s.part >= len(step.parts) - 1
+        if "what_now" in sig:                                  # "אז מה עושים?": אומרים שוב את מה שמבקשים ממנו, בלי ההסבר
+            return Plan(scripted=" ".join(re.split(r"(?<=[.!?])\s+", self.fill(part))[-2:]))
         verdict = False if "not_fixed" in sig else True if "fixed" in sig else signals.fixed(text)
-        works = verdict is True
+        works, still = verdict is True, verdict is False       # "עדיין לא עובד" הוא לא סתם "לא"
         if verdict is None:
             verdict = signals.yes_no(text)
         lost = bool(sig & {"question", "lost"}) or bool(_LOST.search(text))
         if not last and not works:
             if _NOT_YET.search(text):
                 return Plan(scripted=self.line("hold"), wait=45.0)
-            if verdict is not False and not lost:              # עשה את מה שביקשנו. ממשיכים לדבר הבא
+            if _DID_ALL.search(text) and step.do:
+                if still or not step.check:
+                    return self._go(problem, step.next)
+                s.part = len(step.parts) - 1
+                return Plan(scripted=f"{self.line('support_part')} {self.fill(step.check)}")
+            if still and s.tries.get("early"):                 # אומר פעם שנייה שזה לא עוזר. לא מתווכחים, ממשיכים לצעד אחר
+                return self._go(problem, step.next)
+            if not lost and (still or verdict is not False):   # עשה את מה שביקשנו, אז ממשיכים לחלק הבא
                 s.part += 1
-                return Plan(scripted=f"{self.line('support_part')} {self.fill(step.parts[s.part])}", sense=not verdict and not _DID.search(text))
+                s.tries["early"] = int(still)
+                return Plan(scripted=f"{self.line('support_more' if still else 'support_part')} {self.fill(step.parts[s.part])}",
+                            sense=verdict is None and not _DID.search(text) and self._unclear(sig))
+            if verdict is False and len(text.split()) <= 3 and not s.tries.get("stuck"):       # "לא", "לא מצליח"
+                s.tries["stuck"] = 1
+                return Plan(scripted=self.line("support_stuck"))
         elif not lost or works:
             for match, target in step.answers:
                 if any(self._means(text, m, verdict) for m in match):
@@ -89,8 +108,10 @@ class Support:
             return self._llm(n, text, sig - {"question", "price_question"}, suffix=first)
         if answer := self._known_answer(text, sig):
             return self._more(answer)
+        if "billing" in sig and not problem and not signals.IF.search(text):       # חיובים הסוכן לא רואה, אז אין טעם לתחקר
+            return self._escalate(None, "billing")
         s.unclear += 1
-        if s.unclear > 2 or not self.b.problems or "billing" in sig and s.unclear > 1:
+        if s.unclear > 2 or not self.b.problems:
             return self._escalate(problem)
         n = self._stage_note("identify", "support")
         n.do.append("תקלות מוכרות: " + ", ".join(p.name for p in self.b.problems) + ".")
@@ -99,7 +120,7 @@ class Support:
     def _go(self, problem: Problem, target: str) -> Plan:
         """מעבר לצעד הבא. צעד שכבר ניסינו לא חוזר, אלא מעבירים לטיפול."""
         s = self.s
-        s.tries["step"] = 0
+        s.tries |= {"step": 0, "early": 0, "stuck": 0}
         offered = target == "solved" and any(t == "order" for _, t in problem.steps[s.step].answers)
         if target == "order":                # הפתרון הוא מוצר, והלקוח אמר כן
             s.mode, s.stage, s.outcome = "sales", "close", "lead"
@@ -119,16 +140,16 @@ class Support:
         s.visited.append(i)
         return Plan(scripted=f"{self.line('support_next')} {self.fill(problem.steps[i].parts[0])}")
 
-    def _escalate(self, problem: Problem | None) -> Plan:
+    def _escalate(self, problem: Problem | None, about: str = "") -> Plan:
         s = self.s
         s.stage, s.outcome, s.promised = "escalate", "ticket", True
         if not s.did("ticket"):
             self.act("ticket", problem=problem.id if problem else None)
             tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []
             said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
-            self.store.open_ticket(self.b.id, "support", problem.name if problem else "פנייה לתמיכה",
+            self.store.open_ticket(self.b.id, "support", problem.name if problem else "בירור חיוב" if about else "פנייה לתמיכה",
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
-        text = self.fill(problem.escalate) if problem and problem.escalate else self.line("support_escalate")
+        text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")
         if s.name and s.phone:
             s.stage = "wrap"
             return Plan(scripted=f"{text} {self.line('anything_else')}")

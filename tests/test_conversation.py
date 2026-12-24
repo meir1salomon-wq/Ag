@@ -99,7 +99,8 @@ def test_second_refusal_ends_the_call(studio):
 def test_unknown_discount_is_declined_honestly(studio):
     c = studio()
     said = c.say("יש לכם הנחה לסטודנטים?")
-    assert "שיעור ניסיון ב-60 ₪" in said and "10%" not in said and said.endswith("?")
+    assert says(said, "discount_group") and "לסטודנטים" in said and "10%" not in said and said.endswith("?")
+    assert c.s.owed and not c.llm.calls
     assert c.store.gaps("studio-liba")[0]["question"] == "יש לכם הנחה לסטודנטים?"
 
 
@@ -187,7 +188,7 @@ def test_slot_negotiation_accumulates_preferences(studio):
     c.say("בואי נקבע שיעור ניסיון")
     assert "בערב" in c.say("רק בערב")
     reply = c.say("ראשון")
-    assert "ביום ראשון בשש" in reply and "בשבע בערב" in reply
+    assert reply.count("ראשון") == 1 and "בשש" in reply and "בשבע בערב" in reply
     assert says(saved := c.say("שבע"), "slot_saved") and "ביום ראשון בשבע בערב" in saved
 
 

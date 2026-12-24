@@ -40,3 +40,20 @@ def holiday(d: date) -> str:
 def eve(d: date) -> str:
     """ערב חג: יום קצר, כמו שישי."""
     return "" if holiday(d) else holiday(d + timedelta(days=1))
+
+
+def after(name: str, today: date) -> date | None:
+    """היום הראשון שאחרי החג הקרוב: "תתקשרו אחרי פסח", "נדבר אחרי החגים". ``name`` ריק או "חגים" = החגים הקרובים."""
+    def last(civil: int) -> dict[str, date]:
+        first = new_year(civil + 3761)
+        passover = first - timedelta(days=163)
+        long_autumn = (new_year(civil + 3762) - first).days % 30 in (25, 26)                     # חשוון מלא, וחנוכה מתחיל יום מאוחר יותר
+        return {"פורים": passover - timedelta(days=30), "פסח": passover + timedelta(days=6), "שבועות": passover + timedelta(days=50),
+                "ראש השנה": first + timedelta(days=1), "כיפור": first + timedelta(days=9), "סוכות": first + timedelta(days=21),
+                "חנוכה": first + timedelta(days=90 + long_autumn)}
+    ends = sorted((d, n) for y in (today.year, today.year + 1) for n, d in last(y).items() if d >= today)
+    if name and name not in ("חג", "חגים"):
+        return next((d + timedelta(days=1) for d, n in ends if n in name), None)
+    # "אחרי החגים": אחרי כל חגי תשרי, או אחרי פסח. חנוכה ופורים הם לא "החגים"
+    major = [(d, n) for d, n in ends if n in (("פסח", "סוכות") if name == "חגים" else ("פסח", "שבועות", "ראש השנה", "כיפור", "סוכות"))]
+    return major[0][0] + timedelta(days=1) if major else None

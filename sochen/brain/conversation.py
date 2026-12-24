@@ -24,11 +24,12 @@ from . import sense
 from .business import Business
 from .director import Director
 from .guard import Guard
-from .knowledge import stem
+from .knowledge import stem, tokens
 from .llm import LLM, LLMError
 from .plan import Plan
 from .playbook import OBJECTIONS
 from .prompt import system_prompt
+from .said import said
 from .state import State
 
 log = logging.getLogger("sochen.conversation")
@@ -65,6 +66,7 @@ class _Changed(Exception):
 
 
 class Conversation:
+    strict = False                         # בבדיקות: תקלה בקוד עוצרת הכול, במקום להתגלגל ל"סליחה, לא שמעתי"
     think_within: float | None = None      # כמה שניות מותר לחכות למודל כשיש מה לומר גם בלעדיו. None = בלי הגבלה
     hurry: Callable[[], bool] = staticmethod(lambda: False)      # האם לסוכן עומדות להיגמר המילים באמצע תשובה
 
@@ -147,10 +149,24 @@ class Conversation:
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": source, **meta})
 
     async def warm(self) -> None:
+        await asyncio.to_thread(said)
         await self.llm.warm(self._messages())
 
     async def reply(self, text: str) -> AsyncIterator[Say]:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
+        try:
+            async with contextlib.aclosing(self._reply(text)) as answer:
+                async for say in answer:
+                    yield say
+        except Exception:                        # noqa: BLE001 - תקלה אצלנו לא משאירה את הלקוח מול שתיקה
+            if self.strict:
+                raise
+            log.exception("התשובה נכשלה")
+            if not self._pending:
+                self._record(line := self.director.line("not_heard"), "scripted")
+                yield self.say(line, "scripted")
+
+    async def _reply(self, text: str) -> AsyncIterator[Say]:
         if self.ended:
             return
         self._undo = (self.director.mark(), len(self.history), self.store.last_turn(self.id))
@@ -175,7 +191,7 @@ class Conversation:
                 self._pending.append(plan.lead)
                 yield self.say(plan.lead, "lead")
             if plan.scripted:
-                if plan.sense and (better := await self._second_look()):
+                if plan.sense and (better := await self._second_look(text)):
                     plan = better
                     continue
                 said = f"{plan.scripted} {plan.ask}".strip()
@@ -204,12 +220,12 @@ class Conversation:
         self._observe(full, text)
         self._record(full, "llm", stage=self.state.stage, mode=self.state.mode, timing=self.llm.last)
 
-    async def _second_look(self) -> Plan | None:
+    async def _second_look(self, text: str) -> Plan | None:
         """הכללים לא הבינו. לפני ששואלים שוב את אותה שאלה, בודקים אם המודל הבין."""
-        head = ""
+        head, heard = "", self.director.heard
         try:
             async with asyncio.timeout(self.think_within):
-                note = f"{sense.ask(self.state.mode)} לכתוב רק אותה, בלי תשובה."
+                note = f"{sense.ask(heard.options, text)}\nלכתוב רק אותה, בלי תשובה."
                 async with contextlib.aclosing(self.llm.stream(self._messages(note), max_tokens=10, temperature=0.0)) as pieces:
                     async for piece in pieces:
                         head += piece
@@ -217,8 +233,8 @@ class Conversation:
                             break
         except (LLMError, TimeoutError) as e:
             log.info("אין הבנה מהמודל: %r", e)
-        word, _ = sense.split(head)
-        return self.director.understood(word) if word else None
+            return self.director.understood(heard.hunch)
+        return self.director.understood(sense.split(head)[0])
 
     async def _untag(self, pieces: AsyncIterator[str], plan: Plan) -> AsyncIterator[str]:
         """מפריד מהתשובה את המילה שבסוגריים. אם היא אומרת לבמאי משהו חדש, התשובה מתחלפת."""
@@ -231,10 +247,10 @@ class Conversation:
             if sense.pending(head):
                 continue
             open_ = False
-            word, head = sense.split(head)
-            if word and plan.sense:
+            move, head = sense.split(head)
+            if move and plan.sense:
                 plan.sense = False
-                if new := self.director.understood(word):
+                if new := self.director.understood(move):
                     raise _Changed(new)
             yield head
         if open_ and head:
@@ -245,6 +261,7 @@ class Conversation:
         note, said, corrected, robot = plan.note, 0, False, ""
         recent = [m["content"] for m in self.history if m["role"] == "assistant"][-3:]
         more = plan.suffix or plan.ask                       # יש מה לומר גם בלי המודל
+        doubled = bool(plan.lead)                            # כבר הגבנו למה שסופר, ותגובה כללית נוספת תישמע כמו הד
         openers = {*self.director.openers, *(w for s in self._pending for w in re.findall(r"^[א-ת]+", s))}
         clock = asyncio.get_running_loop().time
         # תגובה היא תוספת יפה, ולא סיבה להשאיר את הלקוח מחכה. תשובה לשאלה שלו היא כן
@@ -252,7 +269,7 @@ class Conversation:
         for _ in range(3):
             violation, words, sounds = None, 0, ""
             stream = SentenceStream(hurry=self.hurry)
-            asked_for = f"{note}\n{sense.ask(self.state.mode)}" if plan.sense else note
+            asked_for = f"{note}\n{sense.ask(self.director.heard.options, customer)}" if plan.sense else note
             raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
             sentences = self._sentences(self._untag(raw, plan), stream)
             try:
@@ -268,6 +285,10 @@ class Conversation:
                         continue
                     if _asks(sentence, customer) and not plan.free and (more or said):      # את השאלה שואל הקוד, או שאין צורך בשאלה
                         return
+                    if doubled and not _asks(sentence, customer):
+                        doubled = False
+                        if len(sentence.split()) <= 6 and not set(tokens(sentence)) & set(tokens(customer)):
+                            continue                         # "אוי, לא נעים. מבינה, זה מתיש."
                     if not robot and (robotic(sentence) or plan.brief and parrots(sentence, customer)):
                         sounds = sounds or sentence
                         continue
@@ -286,6 +307,8 @@ class Conversation:
                         return
             except TimeoutError:
                 log.info("המודל התעכב, ממשיכים בלעדיו")
+                if plan.sense and (new := self.director.understood(self.director.heard.hunch)):
+                    raise _Changed(new) from None
                 return
             except LLMError as e:
                 log.error("מודל השפה נכשל: %s", e)

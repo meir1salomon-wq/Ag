@@ -20,6 +20,12 @@ _BORROW = {"shopping_around": "competitor", "bad_reviews": "trust"}          # �
 _PARTNER = rx(r"(?<![א-ת])(?:ל|ב|מ|עם |את )?(אשתי|בעלי|ה?אישה(?! ש)|ה?בעל(?! ש)|ה?שותפה?(?: שלי)?|ה?הורים(?: שלי)?|אמא(?: שלי)?|אבא(?: שלי)?|בן ה?זוג|בת ה?זוג|"
               r"ה?חברה? שלי|ה?בוס(?:ית)?(?: שלי)?|ה?מנהלת?(?: שלי)?|ה?ילדים|ה?בת שלי|ה?בן שלי)(?![א-ת])")
 _YOURS = {"אשתי": "אשתך", "בעלי": "בעלך", "אישה": "אשתך", "בעל": "בעלך"}
+COST = rx(r"(?<![א-ת])ה?(?:מחיר(?:ים)?|עול(?:ה|ים|ות)|עלות|תעריף)(?![א-ת])")
+# "יש הנחה לסטודנטים?" היא שאלה על קבוצה מסוימת, ולא התמקחות
+_GROUP = rx(r"(?<![א-ת])(?:ל|ה|של |אני |אנחנו )*(סטודנט(?:ים|ית|יות)?|חייל(?:ים|ת|ות)?(?: משוחרר(?:ים|ת)?)?|גמלא(?:ים|י|ית)|פנסיונר(?:ים|ית|יות)?|אזרחים ותיקים|נכ(?:ים|ה)|"
+            r"משפחות|זוגות|קבוצות|מורים|מורות|מילואימניק(?:ים)?|תושבי(?:ם| [א-ת]+)|אחים|עובדי [א-ת]+|ילדים|נוער|לקוחות (?:קיימים|חדשים|ותיקים))(?![א-ת])")
+_GROUPS = {"סטודנט": "סטודנטים", "סטודנטית": "סטודנטים", "סטודנטיות": "סטודנטים", "חייל": "חיילים", "חיילת": "חיילים", "חיילות": "חיילים", "חייל משוחרר": "חיילים משוחררים",
+           "חיילת משוחררת": "חיילים משוחררים", "גמלאי": "גמלאים", "גמלאית": "גמלאים", "פנסיונר": "פנסיונרים", "פנסיונרית": "פנסיונרים", "נכה": "נכים", "מילואימניק": "מילואימניקים"}
 
 
 class Sales:
@@ -30,11 +36,19 @@ class Sales:
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
         if not kind and "unsure" in sig and s.stage in ("match", "close"):      # "לא יודעת" על המלצה היא התלבטות. על שאלת בירור היא סתם תשובה
             kind = "think"
+        if s.tries.get("consult") == s.turn - 1 and (plan := self._consulted(kind, text, sig)):
+            return plan
         if kind:
             return self._objection(kind, text, sig)
         if "discount" in sig and not self.know.search(text, must="הנח"):
+            if (m := _GROUP.search(text)) and not s.objections.get("discount"):
+                said = self._unknown(text, self.line("discount_group", group=_GROUPS.get(m[1], m[1])))
+                q = self._next_question(text, lead="meanwhile")
+                return Plan(scripted=said, ask=q, open=not q)
             return self._discount()
-        if "advice" in sig and (product := self._fit(asked=True)):
+        if "what_now" in sig and s.stage in ("match", "close"):      # המלצנו, והוא שואל איך ממשיכים
+            return self._close(text, sig)
+        if sig & {"advice", "what_now"} and (product := self._fit(asked=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
             return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
         if s.did("send_info") and not s.phone and not s.tries.get("phone") and "question" not in sig:
@@ -92,6 +106,21 @@ class Sales:
             s.used_needs.append(need[0])
         return self._llm(n, text, sig, ask=self.fill(q))
 
+    def _consulted(self, kind: str | None, text: str, sig: set[str]) -> Plan | None:
+        """אמר מה יהיה חשוב לאשתו. נותנים לו בדיוק את זה, שיהיה לו מה לספר לה, ומציעים לחזור אחרי שידברו."""
+        s = self.s
+        if sig & {"buy", "no", "when"} or kind in ("consult", "not_interested", "no_need", "time", "pressure", "send_info"):
+            return None
+        fact = (self._price(text, recap=True) if COST.search(text) or "price_question" in sig or kind == "price" else "") \
+            or self.fill(self._argument(kind) if kind else "") or self._known_answer(text, sig | {"question"})
+        s.waiting = "callback"
+        take = self.line("consult_take")
+        if fact:
+            return Plan(scripted=f"{fact} {take}")
+        n = self._stage_note("reflect")
+        n.words = 14
+        return self._llm(n, text, sig, suffix=take)
+
     def _about_time(self, text: str, sig: set[str]) -> bool:
         """הלקוח מדבר על מועד. בשיחה שמטרתה פגישה זה כבר צעד קדימה, ולא נושא לשיחה."""
         s = self.s
@@ -134,12 +163,13 @@ class Sales:
             return q
         return ""
 
-    def _next_question(self, text: str) -> str:
+    def _next_question(self, text: str, lead: str = "") -> str:
         """השאלה שמקדמת את השיחה אחרי תשובה. ריק כשהצענו להתקדם ממש עכשיו: פעמיים ברצף זה נשמע דוחק."""
         s = self.s
         if s.stage == "discover" and (q := self._discovery(text)):
             first = len(s.asked) == 1 and not s.learned      # מי שיודע למה שואלים אותו עונה ברצון
-            return f"{self.line('discovery_lead')} {self.fill(q)}" if first else self.fill(q)
+            lead = lead or ("discovery_lead" if first else "")
+            return f"{self.line(lead)} {self.fill(q)}" if lead else self.fill(q)
         if s.stage == "discover":
             s.stage = "match"
         return "" if self._offered_now() else self._advance()
@@ -273,8 +303,13 @@ class Sales:
             s.promised = True
             return Plan(scripted=self.line("callback_known"), beat=0.5)
         partner = self._partner(text) if kind == "consult" and not nth else ""
+        if kind == "consult" and not nth:
+            s.tries["consult"] = s.turn
         many = len([k for k in sig if k.startswith("obj:")]) > 1
         asks = "question" in sig and not (kind in ("commitment", "trust") and arg)
+        if asks and arg and not nth and not many and o.get("asked") and len(text.split()) <= 14:
+            # "אני מרמת גן, זה רחוק?" היא שאלה, והתשובה של העסק באה ראשונה
+            return Plan(scripted=self.fill(self._pick(f"asked_{kind}", o["asked"]), argument=arg), beat=0.4)
         ready = step.get("say") and (arg or not step.get("needs_argument"))
         if ready and not many and not asks and len(text.split()) <= 10 and not sig & {"mood:angry", "mood:sad"}:
             # התנגדות נקייה: התשובה כבר כתובה היטב, ונאמרת בלי להמתין למודל. רגע של שתיקה לפניה, כמו מי ששקל את הדברים

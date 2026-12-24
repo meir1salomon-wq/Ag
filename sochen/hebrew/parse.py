@@ -9,7 +9,9 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from .holidays import after
 from .names import KNOWN
+from .numbers import MASC, cardinal
 from .patterns import rx
 
 _DIGIT_WORDS = {
@@ -151,6 +153,8 @@ class When:
     week_offset: int | None = None
     days: frozenset[int] = frozenset()       # כמה ימים אפשריים: "בסוף השבוע", "שני או חמישי"
     never: frozenset[int] = frozenset()      # ימים שלא באים בחשבון: "כל יום חוץ מרביעי"
+    said: str = ""                           # זמן במילים של הלקוח: "בעוד שעתיים", "אחרי החגים", "בסוף השבוע"
+    name: str = ""                           # היום כמו שהלקוח קרא לו. מי שאמר "שישי" ישמע "ביום שישי", גם אם זה מחרתיים
 
     def __bool__(self) -> bool:
         return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset)) or bool(self.days or self.never)
@@ -167,8 +171,64 @@ class When:
         return True
 
 
+_COUNTS = {"שתי": 2, "שני": 2, "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6, "שבע": 7, "שבעה": 7, "שמונה": 8,
+           "עשר": 10, "עשרה": 10, "עשרים": 20, "שלושים": 30, "ארבעים": 40, "כמה": 3}
+_SPANS = {"דקות": 1, "שעה": 60, "שעתיים": 120, "שעות": 60, "יום": 1440, "יומיים": 2880, "ימים": 1440, "שבוע": 10080, "שבועיים": 20160, "שבועות": 10080,
+          "חודש": 43200, "חודשיים": 86400, "חודשים": 43200, "שנה": 525600}
+_IN = re.compile(rf"(?<![א-ת])ב?עוד ((?:(חצי|רבע|\d+|{'|'.join(_COUNTS)}) )?({'|'.join(sorted(_SPANS, key=len, reverse=True))})(?: (וחצי))?)(?![א-ת])")
+_MONTHS = ("ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר")
+_IN_MONTH = re.compile(rf"(?:(\d{{1,2}}) )?(?<![א-ת])[בל]?(?:(תחילת|אמצע|סוף) )?(?:ה?חודש )?(?:ב|ל|של )?({'|'.join(_MONTHS)}|ה?חודש(?: הבא)?)(?![א-ת])")
+_AFTER = re.compile(r"אחרי ה?(חגים|חג|פסח|סוכות|ראש השנה|(?:יום )?כיפור|שבועות|חנוכה|פורים)(?![א-ת])")
+
+
+def _far(text: str, now: datetime) -> When | None:
+    """זמנים שלא נוקבים ביום או בשעה: "בעוד שעה", "בתחילת פברואר", "אחרי פסח"."""
+    today = now.date()
+    if m := _IN.search(text):
+        many = 0.5 if m[2] == "חצי" else 0.25 if m[2] == "רבע" else int(m[2]) if m[2] and m[2].isdigit() else _COUNTS.get(m[2] or "", 1)
+        due = now + timedelta(minutes=(many + (0.5 if m[4] else 0)) * _SPANS[m[3]])
+        w = When(day=due.date(), said=f"בעוד {m[1]}")
+        if _SPANS[m[3]] < 1440:
+            w.hour, w.minute = due.hour, due.minute - due.minute % 5
+        return w
+    if (m := _AFTER.search(text)) and (day := after(m[1], today)):
+        return When(day=day, said=m[0])
+    m = _IN_MONTH.search(text)
+    if m and not m[1] and m[3] in _MONTHS:                       # "חמישה בינואר", "עשרים ושניים בפברואר"
+        words = text[:m.start()].split()
+        k = len(words)
+        while k and re.sub(r"^ו", "", words[k - 1]).removeprefix("ה") in _WORD_NUM:
+            k -= 1
+        if (nums := number_words(" ".join(w.removeprefix("ה") for w in words[k:]))) and 1 <= nums[-1] <= 31:
+            text = f"{int(nums[-1])} {text[m.start():]}"
+            m = _IN_MONTH.search(text)
+    if not m or m[3].startswith(("חודש", "החודש")) and not (m[2] or m[3].endswith("הבא")) \
+            or m[3] in _MONTHS and not (m[1] or m[2] or m[0][0] in "בל" or "חודש" in m[0]):          # "יוני" לבד הוא גם שם
+        return None
+    if m[3] in _MONTHS:
+        month = _MONTHS.index(m[3]) + 1
+        year = today.year + (month < today.month or month == today.month and m[2] == "תחילת" and today.day > 5)
+    else:
+        ahead = m[3].endswith("הבא") or m[2] == "תחילת" and today.day > 5
+        year, month = (today.year + today.month // 12, today.month % 12 + 1) if ahead else (today.year, today.month)
+    try:
+        day = date(year, month, int(m[1]) if m[1] else {"אמצע": 14, "סוף": 25}.get(m[2] or "", 1))
+    except ValueError:
+        return None
+    start = f"{m[2]} " if m[2] else ""
+    what = m[3] if m[3] in _MONTHS or start else m[3].removeprefix("ה")
+    what = f"ה{what}" if start and what.startswith("חודש") else what
+    return When(day=max(day, today), said=f"ב{cardinal(int(m[1]), MASC)} ב{m[3]}" if m[1] else f"ב{start}{what}")
+
+
 def find_when(text: str, now: datetime, bare: bool = False) -> When:
     """``bare`` כשהסוכן זה עתה שאל על מועד, ואז גם "ראשון" לבד הוא יום. "הראשון" הוא האפשרות הראשונה, לא יום."""
+    # "ובשבת?", "ומחר?": ההמשך של שאלה קודמת
+    text = re.sub(rf"(^|[,.!?]\s*)ו(?=[בל]?(?:יום |ימי )?(?:{_DAY}|{'|'.join(_NEAR)}|{'|'.join(_HOURS)})(?![א-ת]))", r"\1", text)
+    if far := _far(text, now):
+        if part := next((rng for pat, rng in _PARTS if re.search(pat, text)), None) if far.hour is None else None:
+            far.part = part                                  # "אחרי החגים, בערב"
+        return far
     w = When()
     today = now.date()
     no = r"(?<!למה )(?:חוץ מ|מלבד |רק לא |לא (?:יכולה? |פנויה? |נוח לי |מסתדר לי |טוב לי )?)(?:[בל]-?)?"
@@ -191,8 +251,9 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
     for pat, days in _GROUPS:
         if re.search(pat, text):
             w.days = frozenset(days)
+            w.said = "ב" + re.sub(r"סופ\"?ש", "סוף השבוע", re.search(pat, text)[0].replace("סוך", "סוף"))
     if m := re.search(rf"{'(?<![א-ת])(?:ב?יום |ב)?' if bare else '(?:יום|ימי|ימים|ב)'}\s?({_DAY}),? (?:ו|או )(?:ב?יום |ב)?({_DAY})(?![א-ת])", text):
-        w.days = frozenset(_DAYS[d] for d in m.groups())
+        w.days, w.said = frozenset(_DAYS[d] for d in m.groups()), f"ביום {m[1]} או {m[2]}"
         text = text[:m.start()] + " " + text[m.end():]
     m = re.search(r"(?:יום|ימי)\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|(?<![א-ת])ב?(שבת)(?! שלום)(?![א-ת])", text)
     if not m and bare:
@@ -206,6 +267,7 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         elif delta == 0:
             delta = 7
         w.day = today + timedelta(days=delta)
+        w.name = "" if next_week else "בשבת" if target == 5 else f"ביום {m.group(1) or m.group(2)}"
         w.week_offset = None
     m = re.search(r"ב-?(\d{1,2})[./](\d{1,2})(?!\d)", text)
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:

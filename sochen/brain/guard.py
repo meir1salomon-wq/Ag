@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from ..hebrew.parse import find_when, number_words
 from .business import Business, fill
+from .knowledge import stem
 from .state import State
 
 _MONEY = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:₪|ש\"ח|שקל)|₪\s*(\d[\d,]*(?:\.\d+)?)")
@@ -49,6 +50,34 @@ _CLAIM_ACTIONS = {"booked": {"book"}, "sent": {"send_info", "payment_link"}, "tr
                   "cancelled": {"cancel"}, "ticket": {"ticket", "cancel", "callback"}, "refunded": set()}
 
 
+# איך הלקוח שואל על הנושאים האלה
+_ASKS = {"החזר כספי": r"כסף (?:ב)?חזרה|החזר כספי|(?:להחזיר|מחזירים|תחזירו|מקבלת? חזרה) (?:לי )?(?:את )?(?:ה)?כסף|הכסף (?:שלי )?(?:חוזר|יחזור|בחזרה)",
+         "אחריות": r"(?<![א-ת])(?:ה|ב|ל)?אחריות(?![א-ת])", "ביטוח": r"(?:ה)?ביטוח(?: ה[א-ת]+)? (?:מכסה|משתתף|מחזיר)|(?:דרך|מ|של )(?:ה)?(?:ביטוח|קופת חולים|קופה)(?![א-ת])",
+         "קנס": r"(?<![א-ת])(?:ה)?קנס(?:ות)?(?![א-ת])|דמי ביטול"}
+
+
+def written(b: Business) -> str:
+    """כל מה שהעסק כתב, ולכן מותר לומר."""
+    steps = (s for p in b.problems for s in (*(x for st in p.steps for x in st.parts), p.solved, p.escalate))
+    return " ".join([*b.facts(), b.about, b.cancel_policy, b.outbound_reason, b.emergencies, *b.arguments.values(), b.pitch, *b.discovery, *steps])
+
+
+def unwritten(question: str, text: str) -> str:
+    """הנושא הרגיש שהלקוח שואל עליו ושהעסק לא כתב עליו דבר, או ריק."""
+    return next((name for name, asks in _ASKS.items() if re.search(asks, question) and not re.search(asks, text) and not re.search(_TOPICS[name], text)), "")
+
+
+def _does(*roots: str) -> re.Pattern:
+    """בקשה לפעולה: "לנתק", "תנתקי", "ננתק", "צריך לנתק"."""
+    return re.compile(rf"(?<![א-ת])(?:ל|ת|נ|ש?ת|ש?נ|וה?)(?:{'|'.join(roots)})(?:י|ו)?(?![א-ת])")
+
+
+# פעולות שמבקשים מלקוח בפתרון תקלה. המודל אוהב להמציא כאן צעדים משלו
+_DO = {name: _does(*roots.split()) for name, roots in {
+    "ניתוק": "נתק תק הוציא וציא", "חיבור": "חבר הכניס כניס חזיר החזיר", "כיבוי": "כבות כבה אתחל אפס", "הדלקה": "הדליק דליק הפעיל פעיל", "החלפה": "החליף חליף",
+    "בדיקה": "בדוק וודא", "לחיצה": "לחוץ לחץ", "תוכנה": "התקין תקין מחוק הוריד עדכן היכנס יכנס הגדיר", "הזזה": "הזיז זיז קרב הרחיק פתוח"}.items()}
+
+
 @dataclass
 class Violation:
     kind: str
@@ -59,9 +88,8 @@ class Violation:
 class Guard:
     def __init__(self, business: Business):
         self.b = business
-        text = " ".join([*business.facts(), business.about, business.cancel_policy, business.outbound_reason, business.emergencies,
-                         *business.arguments.values(), business.pitch, *business.discovery, *(s for p in business.problems for s in (*(x for st in p.steps for x in st.parts), p.solved, p.escalate))])
-        self.base = text
+        text = self.base = written(business)
+        self.questions = [q for q, _ in business.faq if len(q.split()) >= 3]
         self.numbers = set(number_words(text)) | {float(u) for p in business.products if (u := p.unit_price())}
         self.latin = {w.lower() for w in re.findall(r"[A-Za-z]+", text + " " + business.name)}
 
@@ -104,6 +132,10 @@ class Guard:
         if (m := _FAKE.search(s)) and m.group(0) not in allowed_text:
             return Violation("fake_action", m.group(0), "אין לך גישה למערכת ואין מה לבדוק ברקע. לא לבקש להמתין ולא לתאר פעולה. פשוט לענות.")
 
+        if s.rstrip().endswith("?") and any(_same(s, q) for q in self.questions):
+            return Violation("question", s, "זו שאלה שלקוחות שואלים, לא שאלה שלך. להגיב למה שהלקוח אמר עכשיו.")
+        if state.mode == "support" and state.stage == "steps" and (extra := self._own_step(s, state)):
+            return Violation("step", extra, "הצעדים כתובים מראש, ואסור להוסיף עליהם. רק לעזור בצעד שהלקוח נמצא בו עכשיו.")
         if _LINK.search(s) and not _LINK.search(allowed_text) and not _NEG.search(s) and not (state.did("payment_link") or state.did("send_info")):
             return Violation("link", s, "אין לך איך לשלוח קישור. לא להבטיח אותו.")
         for kind, rx in _CLAIMS.items():
@@ -122,6 +154,14 @@ class Guard:
                     return Violation("slot", s, f"המועד הזה לא פנוי. להציע רק: {options}.")
         return None
 
+    def _own_step(self, sentence: str, state: State) -> str:
+        """פעולה שהמודל מבקש מהלקוח, ושלא כתובה בצעד הנוכחי: "ננסה לחבר אותו למחשב"."""
+        problem = next((p for p in self.b.problems if p.id == state.problem), None)
+        if not problem or state.step < 0:
+            return ""
+        step = " ".join(problem.steps[state.step].parts)
+        return next((m[0] for name, does in _DO.items() if (m := does.search(sentence)) and not does.search(step)), "")
+
     def allowed_latin(self, word: str) -> bool:
         return word.lower() in self.latin
 
@@ -129,3 +169,9 @@ class Guard:
 def state_phrases(state: State, now) -> list[str]:
     from .calendar import phrase
     return [phrase(s, now) for s in state.slots]
+
+
+def _same(a: str, b: str) -> bool:
+    """אותה שאלה, גם אם נוספו לה "אז" או "ו" בהתחלה."""
+    x, y = ({stem(w) for w in re.findall(r"[א-ת]+", re.sub(r"^\s*(?:אז |אוקיי,? |רגע,? |ו(?=מה|איפה|איך|יש|זה|אפשר))+", "", q))} for q in (a, b))
+    return len(y) >= 2 and len(x & y) >= 0.7 * len(x | y)

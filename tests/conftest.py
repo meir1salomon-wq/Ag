@@ -12,6 +12,7 @@ from sochen.store import Store
 
 ROOT = Path(__file__).parent.parent
 NOW = datetime(2026, 12, 23, 11, 20)          # יום רביעי
+Conversation.strict = True                    # תקלה בקוד מפילה בדיקה, ולא מתחבאת מאחורי "סליחה, לא שמעתי"
 
 
 def says(text: str, *keys: str) -> bool:

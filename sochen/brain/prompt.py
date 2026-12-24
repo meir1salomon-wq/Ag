@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..hebrew.numbers import FEM
-from . import examples, sense
+from . import examples
 from .business import Business, fill
 
 _RULES = """איך מדברים:
@@ -49,4 +49,4 @@ def system_prompt(b: Business) -> str:
     if b.knowledge and len(b.knowledge) < 3500:
         info += ["", b.knowledge.strip()]
     shown = "ככה זה נשמע (שיחות של עסקים אחרים, רק בשביל הסגנון):\n" + examples.show([e for e in examples.BANK if e.customer in _SHOWN], g, None)
-    return "\n".join([who, "", fill(_RULES, g), "", *info, "", shown, "", sense.section(b.modes)])
+    return "\n".join([who, "", fill(_RULES, g), "", *info, "", shown])

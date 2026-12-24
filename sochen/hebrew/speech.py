@@ -92,7 +92,7 @@ def resolve_gender_slashes(text: str, gender: str | None) -> str:
 
     def whole(m: re.Match) -> str:
         a, b = m.group(1), m.group(2)
-        fem_first = a[-1] in "ית" and not b[-1] in "ית"
+        fem_first = a[-1] in "ית" and b[-1] not in "ית"
         masc, fem = (b, a) if fem_first else (a, b)
         return fem if female else masc
 

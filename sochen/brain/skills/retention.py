@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from ...hebrew.patterns import rx
-from .. import sense
 from ..business import Offer
 from ..plan import Plan
 
@@ -50,6 +49,8 @@ class Retention:
             s.stage = "offer"
             return self._offer(text, sig, short)
 
+        if "what_now" in sig and s.offers_used:              # "אז מה עושים?"
+            return Plan(scripted=self.line("retention_activate"))
         out = "cancel" in sig or bool(_OUT.search(text)) and not _STAY.search(text)
         wants_out = out or "no" in sig
         if (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
@@ -64,7 +65,7 @@ class Retention:
         if out:
             return self._cancel()
         plan = self._probe() if not s.tries.get("probe") and "no" not in sig else self._decide()
-        plan.sense = not sense.clear(sig)
+        plan.sense = self._unclear(sig)
         return plan
 
     def _terms(self, text: str, sig: set[str]) -> Plan:

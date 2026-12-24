@@ -35,22 +35,22 @@ def day_phrase(d: date, today: date) -> str:
         return "מחר"
     if delta == 2:
         return "מחרתיים"
-    if delta < 7:
-        return f"ביום {DAY_NAMES[d.weekday()]}"
-    return f"ביום {DAY_NAMES[d.weekday()]}, {cardinal(d.day, MASC)} ב{_MONTHS[d.month - 1]}"
+    day = "בשבת" if d.weekday() == 5 else f"ביום {DAY_NAMES[d.weekday()]}"
+    return day if delta < 7 else f"{day}, {cardinal(d.day, MASC)} ב{_MONTHS[d.month - 1]}"
 
 
-def phrase(slot: Slot, now: datetime) -> str:
-    """"מחר בעשר בבוקר", "ביום ראשון בחמש וחצי אחר הצהריים"."""
-    return f"{day_phrase(slot.start.date(), now.date())} ב{clock(slot.start.hour, slot.start.minute)}"
+def phrase(slot: Slot, now: datetime, heard: When | None = None) -> str:
+    """"מחר בעשר בבוקר", "ביום ראשון בחמש וחצי אחר הצהריים". מה שהרגע נאמר (``heard``) לא נאמר שוב: "ביום ראשון, אין בעיה. יש בשש"."""
+    hour = f"ב{clock(slot.start.hour, slot.start.minute, with_part=not (heard and heard.part))}"
+    return hour if heard and heard.day == slot.start.date() else f"{day_phrase(slot.start.date(), now.date())} {hour}"
 
 
-def pair(a: Slot, b: Slot, now: datetime) -> tuple[str, str]:
+def pair(a: Slot, b: Slot, now: datetime, heard: When | None = None) -> tuple[str, str]:
     """שני מועדים בלי חזרות: "ביום ראשון בשש" או "בשבע בערב", ולא "ביום ראשון... ביום ראשון"."""
-    one, two = phrase(a, now), phrase(b, now)
+    one, two = phrase(a, now, heard), phrase(b, now, heard)
     if a.start.date() != b.start.date():
         return one, two
-    two = f"ב{clock(b.start.hour, b.start.minute)}"
+    two = phrase(b, now, When(day=b.start.date(), part=heard.part if heard else None))
     part = day_part(a.start.hour)
     if part and part == day_part(b.start.hour) and one.endswith(part):
         one = one[: -len(part)].rstrip()
@@ -67,18 +67,22 @@ def confirm_phrase(slot: Slot, now: datetime) -> str:
 
 
 def when_phrase(w: When, now: datetime) -> str:
-    """בקשת זמן של לקוח, בניסוח שאפשר לחזור עליו: "מחר בערב", "ביום שני בעשר בבוקר"."""
-    out = [day_phrase(w.day, now.date())] if w.day else ["בשבוע הבא"] if w.week_offset else []
+    """בקשת זמן של לקוח, בניסוח שאפשר לחזור עליו: "מחר בערב", "ביום שני בעשר בבוקר", "בעוד שעתיים"."""
+    if w.said.startswith("בעוד "):
+        return w.said
+    out = [w.said] if w.said else [w.name or day_phrase(w.day, now.date())] if w.day else ["בשבוע הבא"] if w.week_offset else []
     if w.hour is not None:
         out.append(f"ב{clock(w.hour, w.minute)}")
     elif w.part:
-        out.append({4: "מוקדם בבוקר", 7: "בבוקר", 12: "בצהריים", 15: "אחר הצהריים", 16: "לקראת ערב", 18: "בערב", 20: "בלילה"}[w.part[0]])
+        out.append({4: "מוקדם בבוקר", 7: "בבוקר", 12: "בצהריים", 15: "אחר הצהריים", 17: "לקראת ערב", 18: "בערב", 20: "בלילה"}[w.part[0]])
     return " ".join(out)
 
 
 def when_due(w: When, now: datetime) -> datetime:
     """מתי באמת להתקשר: השעה שביקשו, או תחילת חלק היום."""
     day = w.day or (now.date() + timedelta(days=7) if w.week_offset else now.date())
+    if w.days and not w.day:
+        day = next(d for i in range(1, 8) if (d := now.date() + timedelta(days=i)).weekday() in w.days)
     hour = w.hour if w.hour is not None else (w.part[0] if w.part else 10)
     due = datetime.combine(day, time(hour, w.minute))
     if due <= now:
@@ -164,7 +168,16 @@ class Calendar:
         for k in taken or ():
             self.taken[k] = self.taken.get(k, 0) + 1
 
-    def free(self, now: datetime) -> list[Slot]:
+    def covers(self, now: datetime, when: When) -> bool:
+        """האם אנחנו בכלל עובדים בזמן הזה. "כבר תפוס" ו"אנחנו סגורים" הן שתי תשובות שונות."""
+        return any(when.matches(s.start) for s in self.free(now, full=True))
+
+    def reaches(self, now: datetime, d: date) -> bool:
+        """האם היומן כבר פתוח לתאריך הזה."""
+        return d <= now.date() + timedelta(days=self.days)
+
+    def free(self, now: datetime, full: bool = False) -> list[Slot]:
+        """המועדים הפנויים. ``full``: גם מה שכבר תפוס או קרוב מדי."""
         out, first = [], now + self.lead
         for i in range(self.days + 1):
             d = now.date() + timedelta(days=i)
@@ -174,7 +187,7 @@ class Calendar:
             t, end = datetime.combine(d, rng[0]), datetime.combine(d, rng[1])
             while t + timedelta(minutes=self.minutes) <= end:
                 s = Slot(t, self.minutes)
-                if t >= first and self.taken.get(s.key, 0) < self.capacity:
+                if full or t >= first and self.taken.get(s.key, 0) < self.capacity:
                     out.append(s)
                 t += timedelta(minutes=self.minutes)
         return out

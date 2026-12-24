@@ -21,22 +21,23 @@ from ..hebrew.patterns import rx
 from . import examples, sense, signals
 from .business import Business, Product, _num, fill
 from .calendar import Calendar, Slot, hours_answer, is_open, phrase
+from .guard import unwritten, written
 from .knowledge import Knowledge, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
 from .skills.details import Details
 from .skills.retention import Retention
-from .skills.sales import Sales
+from .skills.sales import COST, Sales
 from .skills.support import Support
 from .state import State
 
 _START = {"sales": "discover", "retention": "reason", "support": "identify"}
 _OPENER = rx(r"^(?:אז |ו(?!ואו))?([א-ת']+)")
 _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!]*$")
-_COST = rx(r"(?<![א-ת])ה?(?:מחיר(?:ים)?|עול(?:ה|ים|ות)|עלות|תעריף)(?![א-ת])")
 _TOLD_PRICE = rx(r"כמה (?:זה )?(?:אמרת|אמרתם|היה)")
 _AND_IF = rx(r"^(?:(?:אוקיי|אוקי|טוב|סבבה|הבנתי|אה+)[,. ]+)?(?:ו?אם |ו?מה (?:עם|לגבי|אם|בנוגע) |ו[א-ת])")
 _WORN = rx(r"מתאי(?:ם|מה|מים)|[תנ]תאים|להתאים|נתאם")          # מילה שחוקה: פעם אחת בשיחה היא בסדר, בפעם השלישית שומעים אותה
+_BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:ים)?|מתי|באיזו שעה|להגיע|לבוא|לקפוץ|לקבוע|להיפגש|נפגש|משהו|ו?מה (?:עם|לגבי|בנוגע)")      # שאלה על זמן פנוי, ולא סתם שאלה שיש בה שעה
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
@@ -44,6 +45,7 @@ class Director(Details, Sales, Retention, Support):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
+        self.guard_text = written(business)
         self.know = Knowledge(business.facts(), [(q, a) for q, a in business.faq])
         self.rng = random.Random(seed if seed is not None else call_id)
         self.s = State(mode="" if mode == "auto" else mode)
@@ -58,6 +60,7 @@ class Director(Details, Sales, Retention, Support):
         self._worn = False                                  # כבר נאמר "מתאים"
         self._used: dict[str, int] = {}
         self._given: set[str] = set()                       # פרטים שהלקוח מסר בתור הזה
+        self.heard = sense.Reading()                        # מה המאגר אומר על התור הזה, כשהכללים לא בטוחים
         self._turn: tuple[str, set[str], tuple] | None = None      # נקודת החזרה, אם המודל הבין אחרת
 
     # ------------------------------------------------------------ עזרים
@@ -172,9 +175,28 @@ class Director(Details, Sales, Retention, Support):
         self.focus(self.last_reply)
         self.focus(text)
         sig = signals.detect(text)
-        self._learn(text, sig)
+        self.heard = self._read(text, sig)
+        sig = sense.apply(self.heard.sure, sig)
         self._turn = text, sig, self.mark()
+        self._learn(text, sig)
         return self._next_move(text, sig)
+
+    def _read(self, text: str, sig: set[str]) -> sense.Reading:
+        """כשהכללים לא בטוחים, משווים למאגר המשפטים. "כן" ו"לא" ושם או מספר שביקשנו מובנים מההקשר, ולא משם."""
+        words = len(re.findall(r"[א-ת]+", text))
+        if sense.clear(sig) or not words or words <= 2 and sig & {"yes", "no", "greeting_only"} or self.s.waiting in ("who", "phone_ok") \
+                or self.s.waiting in ("name", "phone") and (words <= 3 or find_phone(text)):
+            return sense.Reading()
+        if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text)):
+            return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
+        r = sense.read(text, self.s.mode, sig)
+        if r.sure and r.sure.key == "when" and "question" in sig and not _BOOKING.search(text):
+            return sense.Reading(options=(r.sure, *(sense.MOVES[k] for k in ("question", "story"))))     # "יש ריקוד לילדים אחר הצהריים?" שואלת על ריקוד
+        return r
+
+    def _unclear(self, sig: set[str]) -> bool:
+        """האם כדאי לשאול את המודל מה הלקוח עשה."""
+        return bool(self.heard.options) and not sense.clear(sig)
 
     def _next_move(self, text: str, sig: set[str]) -> Plan:
         plan = self._decide_move(text, sig)
@@ -185,7 +207,7 @@ class Director(Details, Sales, Retention, Support):
         return plan
 
     def _decide_move(self, text: str, sig: set[str]) -> Plan:
-        plan = self._must(text, sig) or self._repair(text, sig)
+        plan = self._must(text, sig) or self._repair(text, sig) or self._call_me(text, sig)
         if not plan and self.s.waiting:
             plan = self._collect(text, sig)
         plan = plan or self._parting(text, sig) or self._feelings(text, sig) or self._volunteered(text, sig)
@@ -206,6 +228,11 @@ class Director(Details, Sales, Retention, Support):
         if not told or plan.end or plan.lead:
             return
         plan.lead = self.line(f"lead_{told}")
+        if plan.note and plan.brief and not plan.free and (rest := plan.suffix or plan.ask or plan.later):
+            # המודל היה רק מגיב, וכבר הגבנו. "אוי, לא נעים. מבינה, זה מתיש" נשמע כמו שתי נציגות באותו קו
+            plan.scripted, plan.note, plan.suffix, plan.sense = rest, "", "", False
+            plan.ask = plan.ask if plan.scripted != plan.ask else ""
+            plan.open, plan.later = plan.open and plan.scripted != plan.later, plan.later if plan.scripted != plan.later else ""
         if plan.note:
             plan.note += f"\nכבר אמרת ללקוח עכשיו: \"{plan.lead}\" להמשיך משם. לא לברך, לא לנחם ולא להתנצל שוב."
 
@@ -233,19 +260,20 @@ class Director(Details, Sales, Retention, Support):
             plan.note += f"\nכבר אמרת: \"{plan.lead}\" לא להתנצל שוב."
         return plan
 
-    def understood(self, word: str) -> Plan | None:
+    def understood(self, move: sense.Move | None) -> Plan | None:
         """המודל אמר מה הלקוח עשה. אם הכללים פספסו את זה, חוזרים לנקודה שלפני ההחלטה ומחליטים מחדש.
 
         None כשאין הבדל, ואז ממשיכים בתשובה שהמודל כבר התחיל לנסח.
         """
-        if not self._turn:
+        if not self._turn or not move:
             return None
         text, sig, before = self._turn
-        new = sense.apply(word, sig)
+        new = sense.apply(move, sig)
         if new == sig or len(self.s.actions) != len(before[0].actions):
             return None
         now = self.mark()
         self.back(before)
+        self._learn(text, new)
         plan = self._next_move(text, new)
         if not (plan.scripted or plan.end) and new - sig <= {"question"} and not plan.facts and not plan.price:
             self.back(now)                                   # שאלה שאין עליה מידע: אין מה להחליף
@@ -280,8 +308,11 @@ class Director(Details, Sales, Retention, Support):
         if (em := find_email(text)):
             s.email = em
         # "דנה כהן, אפס חמש ארבע...": שם וטלפון ביחד, גם אם לא שאלנו עליהם. וגם "דנה כהן" לבד, כשחיכינו דווקא לשעה
+        first = (re.findall(r"[א-ת']+", text) or [""])[0]
+        if s.waiting == "name" and first not in KNOWN and find_when(text, self.now(), bare=True):
+            return                                           # "בשש", אחרי שכבר נקבע: זו שעה, ולא שם
         named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if ph else text
-        alone = s.waiting == "slot" and len(text.split()) <= 3 and re.findall(r"[א-ת']+", text)[:1] and re.findall(r"[א-ת']+", text)[0] in KNOWN
+        alone = s.waiting == "slot" and len(text.split()) <= 3 and first in KNOWN
         if (nm := find_name(named, asked=bool(s.waiting in ("name", "phone") or ph or alone) and not s.name)):
             if nm != s.name:
                 self._given.add("name")
@@ -365,10 +396,14 @@ class Director(Details, Sales, Retention, Support):
         """סוג השיחה נקבע ממה שהלקוח אומר, ויכול להשתנות באמצע."""
         s, m = self.s, self.b.modes
         interested = bool(sig & {"buy", "price_question", "what_offer", "discount", "best_value", "advice"} or any(k.startswith("obj:") for k in sig)
+                          or "when" in sig and self.b.goal == "book"
                           or self._wants(text) or self._needs(text))
         trouble = "support" in m and (sig & {"problem", "billing"} and (self.b.problems or sig & {"billing", "existing"}))
         # מתעניין שמתאר תקלה אצל הספק הנוכחי שלו הוא עדיין מתעניין
-        committed = s.mode == "sales" and (s.closes or s.pitched or s.objections or s.learned) and "existing" not in sig
+        # "ואם אני רוצה החזר באמצע?" שואל מי ששוקל לקנות, ולא מי שחויב בטעות
+        what_if = "billing" in sig and (signals.IF.search(text) or s.mode == "sales" and "question" in sig and re.search("אפשר|יש לכם|נותנים", text))
+        charged = "billing" in sig and not what_if
+        committed = s.mode == "sales" and (s.closes or s.pitched or s.objections or s.learned or what_if) and "existing" not in sig and not charged
         new = None
         if "cancel" in sig:
             new = "retention"
@@ -524,7 +559,21 @@ class Director(Details, Sales, Retention, Support):
             return best
         if "price_question" in sig or self.s.priced and _AND_IF.search(text) and self._named(text, sure=True):
             return self._price(text)
-        return self.fill(hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text))
+        return self.fill(hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text)) or self._delicate(text)
+
+    def _delicate(self, text: str) -> str:
+        """כסף חזרה, אחריות, ביטוח: טעות כאן עולה לעסק ביוקר. מה שלא כתוב לא נמסר למודל לניסוח, אלא נאמר ישר שמבררים."""
+        topic = unwritten(text, self.guard_text)
+        if not topic:
+            return ""
+        near = self.fill(self.b.arguments.get("commitment", "")) if topic in ("החזר כספי", "קנס") else ""
+        return self._unknown(text, self.line("fallback_unknown"), near)
+
+    def _unknown(self, text: str, said: str, near: str = "") -> str:
+        """אין תשובה, ואומרים את זה. השאלה נרשמת לבעל העסק, והלקוח יקבל אליה תשובה. ``near``: הדבר הקרוב שכן ידוע."""
+        self.s.owed = text
+        self.store.add_gap(self.b.id, text, self.call_id, self.now())
+        return f"{said} {self.line('known_near')} {near}" if near else said
 
     # ------------------------------------------------------------ בניית ההנחיה למודל
 
@@ -552,17 +601,17 @@ class Director(Details, Sales, Retention, Support):
         self._shown |= {e.customer for e in example}
         return Plan(note=self._render(n, examples.show(example, self.b.agent.gender, self.s.address)), facts=" ".join(n.facts), price=price,
                     suffix=suffix, ask="" if unknown and not suffix else ask, later=ask if unknown else "", open=unknown and not suffix and not n.asks,
-                    free=n.asks, brief=not asks, sense=not sense.clear(sig))
+                    free=n.asks, brief=not asks, sense=self._unclear(sig))
 
     def _examples_for(self) -> str:
         """רגעים שנקבעים מהשיחה ולא מהמשפט: למה הלקוח עוזב."""
         return f"cancel_{self.s.cancel_reason}" if self.s.mode == "retention" and self.s.cancel_reason else ""
 
-    def _price(self, text: str) -> str:
-        """משפט מחיר מדויק: המוצרים שהלקוח שאל עליהם, ואם לא ציין אז הזול ביותר ועוד אחד."""
+    def _price(self, text: str, recap: bool = False) -> str:
+        """משפט מחיר מדויק: המוצרים שהלקוח שאל עליהם, ואם לא ציין אז הזול ביותר ועוד אחד. ``recap``: לחזור על מה שכבר נאמר."""
         priced = [p for p in self.b.products if p.price]
         told = [p for p in priced if p.id in self.s.priced]
-        if told and _TOLD_PRICE.search(text):                # "כמה אמרת?"
+        if told and (recap or _TOLD_PRICE.search(text)):     # "כמה אמרת?"
             hits = told[:2]
         else:
             about = [p for p in priced if p.id == self.s.focus]
@@ -578,7 +627,7 @@ class Director(Details, Sales, Retention, Support):
         """
         priced = [p for p in self.b.products if p.price]
         words = {p.id: set(tokens(f"{p.name} {p.per} {p.say}")) for p in priced}
-        asked = set(tokens(_COST.sub("", text)))
+        asked = set(tokens(COST.sub("", text)))
         score = {i: sum(1 / sum(t in o for o in words.values()) for t in asked & w) for i, w in words.items()}
         best = max(score.values(), default=0)
         hits = [p for p in priced if best and score[p.id] == best]
@@ -599,7 +648,8 @@ class Director(Details, Sales, Retention, Support):
             return ""
         best = each[0]
         self.s.focus = best.id
-        fits = f" זה משתלם ל{best.fits.rstrip('.')}." if best.fits else ""
+        told = set(tokens(best.spoken))                      # "פעמיים בשבוע... משתלם למי שרוצה פעמיים בשבוע" לא אומר כלום
+        fits = f" זה משתלם ל{best.fits.rstrip('.')}." if best.fits and len(set(tokens(best.fits)) - told) >= 2 else ""
         return f"{self.line('best_value')} {best.spoken}, יוצא {_num(best.unit_price())} ₪ ל{best.unit}.{fits}"
 
     def _render(self, n: Note, example: str = "") -> str:
