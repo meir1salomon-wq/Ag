@@ -23,6 +23,8 @@ _COMPLETE_ALONE = set("""
 """.split())
 _QUESTION = re.compile(r"^(?:אז |ו|אבל |תגיד(?:י)? |תגידו )?(?:כמה|מה|מתי|איפה|איך|למה|מי|האם|איזה|איזו|אפשר|יש לכם|יש לך|אתם|זה)(?![א-ת])")
 _HESITATION = re.compile(r"(?:^|\s)(?:א+מ+|אה+|המ+|ש+נ?י+ה|רגע|תן לי לחשוב|תני לי לחשוב)[\s.,…]*$")
+_AHA = re.compile(r"^(?:אהה+|אה[ -]?ה?א|מממ*|אה[ -]הא)[\s.,!…]*$")      # "אהה" לבד הוא "כן", לא היסוס
+_OPEN = re.compile(r"(?<![א-ת])(?:ב?מה (?!השם|שמך|המספר|מספר|הטלפון|מתאים|נוח|עדיף)|איך |למה |ספרי? |ספרו |מאיפה |מי )")
 
 BACKCHANNEL = re.compile(
     r"^(?:(?:כן|אה+|אהה|אהא|אה-הא|מממ?|המ+|אוקיי|אוקי|אוקיי|או קיי|בסדר|הבנתי|נכון|ברור|טוב|יופי|סבבה|בטח|"
@@ -58,14 +60,32 @@ def is_noise(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -
     return len(words) >= 6 and len(set(words)) <= max(1, len(words) // 6)   # חזרתיות היא סימן להזיה
 
 
-def pause_after(text: str, waiting: str | None = None) -> float:
-    """כמה שניות שקט צריך אחרי המילים האלה כדי לדעת שהלקוח סיים. ``waiting``: מה הסוכן ביקש ממנו."""
+def invites_story(question: str) -> bool:
+    """"מה קרה?" ו"ספר לי" מזמינים סיפור, עם הפסקות באמצע. "ראשון או שני?" לא."""
+    last = re.split(r"(?<=[.!?])\s+", question.strip())[-1]
+    return bool(_OPEN.search(last)) and "?" in last and not re.search(r"(?<![א-ת])או(?![א-ת])", last)
+
+
+def pause_after(text: str, waiting: str | None = None, story: bool = False, rhythm: float = 0.0) -> tuple[float, float]:
+    """כמה שניות שקט צריך אחרי המילים האלה: ממתי להתחיל לחשוב על תשובה, וממתי לומר אותה.
+
+    ``waiting``: איזה פרט הסוכן ביקש. ``story``: הסוכן שאל שאלה פתוחה. ``rhythm``: ההפסקות הרגילות של הלקוח באמצע משפט.
+    """
     if 2 <= partial_digits(text) < 9:
-        return 1.7                          # מי שמכתיב מספר עוצר בין הקבוצות
+        return 1.7, 1.7                     # מי שמכתיב מספר עוצר בין הקבוצות
     kind = completeness(text)
-    if kind == UNSURE and waiting:          # תשובה קצרה לשאלה ישירה, למשל שם
-        return 0.5
-    return {COMPLETE: 0.32, UNSURE: 0.7, INCOMPLETE: 1.4}[kind]
+    if kind == UNSURE:                      # תשובה קצרה לשאלה ישירה, למשל שם
+        return (0.5, 0.5) if waiting else (0.7, 0.7)
+    if kind == INCOMPLETE:
+        return 1.4, 1.4
+    if len(text.split()) < 4 or is_question_like(text):
+        return 0.28, 0.28
+    # משפט שלם יכול להיות גם רק תחילתו של סיפור. חושבים מיד, ומחכים עוד רגע לפני שמדברים
+    return 0.32, max(0.8 if story else 0.55, min(1.0, 1.2 * rhythm))
+
+
+def is_question_like(text: str) -> bool:
+    return text.rstrip(" .!").endswith("?") or bool(_QUESTION.match(text.strip()))
 
 
 def completeness(text: str) -> str:
@@ -74,6 +94,8 @@ def completeness(text: str) -> str:
     words = re.findall(r"[א-ת'\"]+|\d+|[A-Za-z]+", t)
     if not words:
         return UNSURE
+    if _AHA.match(raw):
+        return COMPLETE
     if raw.endswith(("...", "…", ",", "-")) or _HESITATION.search(t):
         return INCOMPLETE
     digits = partial_digits(t)

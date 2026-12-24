@@ -217,7 +217,7 @@ class Director(Details, Sales, Retention, Support):
         if "card_details" in sig:
             return Plan(scripted=self.line("card_details"))
         if "hold" in sig:
-            return Plan(scripted=self.line("hold"))
+            return Plan(scripted=self.line("hold"), wait=45.0)
         if "want_human" in sig:
             return self._handoff()
         if "where_number" in sig and s.turn <= 6:
@@ -361,6 +361,13 @@ class Director(Details, Sales, Retention, Support):
         if s.booked:
             return Plan(scripted=self.line("goodbye_booked", slot=phrase(s.booked, self.now())), end=True)
         return Plan(scripted=self.line("goodbye"), end=True)
+
+    def nudge(self) -> str:
+        """השארנו ללקוח מקום לדבר, והוא מחכה לנו. ממשיכים בשאלה אחת שמקדמת."""
+        s = self.s
+        if s.mode == "sales" and not s.booked and s.stage in ("discover", "match", "close"):
+            return self._next_question("")
+        return self.line("anything_else")
 
     # ------------------------------------------------------------ שיחה חופשית
 

@@ -2,6 +2,7 @@
 
 import pytest
 
+from sochen.brain.plan import Plan
 from voice_kit import VoiceCall
 
 
@@ -38,11 +39,10 @@ def test_customer_barges_in(studio):
         await c.wait(1.5)
         c.t = c.session._clock()
         await c.say("רגע, אבל יש לכם חניה שם?")
-        c.stopped = [t for t, _ in c.line.audio if c.t < t][-1] if c.line.cleared else None
         await c.agent_done()
         c.session.hangup()
     c = studio(long).play(customer)
-    assert c.line.cleared == 1
+    assert len(c.line.of("cut")) == 1
     cut = c.said[1]
     assert cut.endswith("...") and 2 <= len(cut.split()) < len(long.split()) / 2
     assert "חניון" in c.said[2]
@@ -73,7 +73,7 @@ def test_listening_sounds_do_not_stop_the_agent(studio):
         await c.agent_done()
         c.session.hangup()
     c = studio().play(customer)
-    assert c.line.cleared == 0 and len(c.customer) == 1 and not c.said[1].endswith("...")
+    assert not c.line.of("cut") and len(c.customer) == 1 and not c.said[1].endswith("...")
 
 
 def test_thinking_pause_is_one_sentence(studio):
@@ -189,7 +189,7 @@ def test_own_echo_is_not_an_interruption(studio):
         await c.wait(0.5)
         c.session.hangup()
     c = studio().play(customer)
-    assert c.line.cleared == 0 and c.session._echoes >= 1 and c.customer == []
+    assert not c.line.of("cut") and c.session._echoes >= 1 and c.customer == []
 
 
 def test_filler_covers_a_slow_model(studio):
@@ -321,3 +321,138 @@ def test_transfer_to_a_person(isp, answers):
     else:
         apology = next(x for x in c.said if "לא זמין" in x)
         assert "אפשר לעזור בינתיים" in apology and tickets[0]["phone"] == "0501234567" and c.result["outcome"] == "callback"
+
+
+# ---- הקשבה כמו בן אדם
+
+LONG = "יש לנו קבוצות קטנות של עד שמונה מתאמנים, מדריכות מוסמכות, ומכשירים חדשים שמתאימים לכל רמה."
+
+
+def over(c, words, seconds, after=1.2):
+    """הלקוח אומר משהו תוך כדי תשובה ארוכה של הסוכן."""
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן")
+        await c.agent_talking()
+        await c.wait(after)
+        c.at = c.now
+        await (c.say(words, seconds) if words else c.noise(seconds))
+        await c.agent_done()
+        c.end = c.now
+        c.session.hangup()
+    return c.play(customer)
+
+
+@pytest.mark.parametrize("seconds", [0.3, 0.6, 0.8, 1.0])
+@pytest.mark.parametrize("words", ["אהה", "כן כן", "אוקיי הבנתי", "בסדר"])
+def test_the_agent_finishes_the_sentence_when_the_customer_only_listens(studio, words, seconds):
+    c = over(studio(LONG), words, seconds)
+    assert not c.line.of("cut") and len(c.customer) == 1 and c.said[1].startswith("יש לנו קבוצות קטנות")
+    assert max(c.line.silences(c.at, c.end)) < seconds + 0.6           # עצר, הקשיב, והמשיך
+
+
+@pytest.mark.parametrize("seconds", [0.4, 0.8, 2.0])
+def test_noise_never_leaves_dead_air(studio, seconds):
+    c = over(studio(LONG), "", seconds)
+    assert not c.line.of("cut") and len(c.customer) == 1
+    assert max(c.line.silences(c.at, c.end)) < seconds + 0.6
+
+
+def test_a_real_interruption_still_stops_the_agent_fast(studio):
+    c = over(studio(LONG), "רגע, אבל יש לכם חניה שם?", 1.6)
+    first_silence = c.line.silences(c.at + 0.2, c.end, 0.3)[0]
+    assert len(c.line.of("cut")) == 1 and c.said[1].endswith("...") and "חניון" in c.said[2]
+    stopped = next(k * 0.02 for k in range(round((c.at + 0.1) / 0.02), round(c.end / 0.02)) if k not in c.line.heard)
+    assert stopped - c.at < 0.75 and first_silence > 0.3
+
+
+def test_a_short_word_can_also_stop_the_agent(studio):
+    c = over(studio(LONG), "כמה?", 0.3)
+    assert len(c.line.of("cut")) == 1 and len(c.customer) == 2
+
+
+def test_murmur_over_a_retention_offer_is_not_consent(studio):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני רוצה לבטל את המנוי")
+        await c.agent_done()
+        await c.say("זה נהיה לי יקר מדי")
+        await c.agent_talking()
+        await c.wait(3.0)
+        await c.say("כן, כן", 0.6)
+        await c.agent_done()
+        c.stage = c.conv.state.stage
+        await c.say("כן", 0.3)
+        await c.agent_done()
+        c.session.hangup()
+    c = studio("הבנתי.").play(customer)
+    assert c.stage == "offer" and c.conv.state.outcome == "retained"      # ההסכמה נספרת רק אחרי שהשאלה נשמעה
+
+
+def test_breathing_in_the_middle_of_a_story_is_not_the_end(studio):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני עובדת מהבית כבר שלוש שנים")
+        await c.wait(0.65)
+        c.spoke = len([1 for t, a in c.line.audio if t > c.now - 0.65 and abs(a).max() > 1e-3])
+        await c.say("והגב שלי פשוט הרוס")
+        await c.agent_done()
+        c.session.hangup()
+    c = studio("אז הגב תפוס.").play(customer)
+    assert c.spoke == 0 and c.customer == ["אני עובדת מהבית כבר שלוש שנים והגב שלי פשוט הרוס"]
+
+
+def test_long_story_gets_a_listening_sound(studio):
+    async def customer(c):
+        await c.agent_done()
+        c.at = c.now
+        for part in ("אז ככה, לפני כמה שנים התחלתי להתאמן ואז", "נולדו הילדים והכול נעצר כי", "לא היה לי זמן לשום דבר"):
+            await c.say(part, 5.5)
+            await c.wait(0.7)
+        await c.agent_done()
+        c.session.hangup()
+    c = studio("כל הכבוד על ההחלטה.").play(customer)
+    nods = [t for t, *_ in c.mouth.said if t in ("אהה.", "כן.", "הבנתי.")]
+    assert 1 <= len(nods) <= 3 and len(c.customer) == 1 and not any("אהה" in x for x in c.said)
+
+
+def test_uh_huh_is_an_answer_when_the_agent_waits_for_one(studio):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("כמה עולה שיעור ניסיון?")
+        await c.agent_done()
+        await c.wait(0.4)
+        await c.say("אהה", 0.4)
+        c.at = c.now
+        await c.agent_talking()
+        c.took = c.now - c.at
+        c.session.hangup()
+    c = studio("סבבה.").play(customer)
+    assert c.customer[-1] == "אהה" and c.took < 0.95          # בלי ההשהיה של היסוס, 1.4 שניות
+
+
+@pytest.mark.parametrize("delay", [3.0, 7.0])
+def test_a_slow_model_never_means_a_long_silence(studio, delay):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני שוקלת להתחיל להתאמן באופן קבוע אחרי הרבה זמן")
+        c.at = c.now
+        await c.agent_done()
+        c.end = c.now
+        c.session.hangup()
+    c = studio("איזה יופי של החלטה.", llm_delay=delay).play(customer)
+    assert max(c.line.silences(c.at, c.end)) < 2.9 and c.said[-1].startswith("איזה יופי של החלטה")
+
+
+def test_silence_after_the_agent_left_room_is_filled_gently(studio):
+    async def customer(c):
+        await c.agent_done()
+        c.conv.last_plan = Plan(scripted="אנחנו עובדים בקבוצות קטנות.", open=True)
+        c.conv.state.mode, c.conv.state.stage = "sales", "match"
+        await c.wait(0.1)
+        c.at = c.now
+        await c.agent_talking()
+        c.took = c.now - c.at
+        c.session.hangup()
+    c = studio().play(customer)
+    assert 1.5 < c.took < 2.4 and c.said[-1].endswith("?") and "שומעים" not in c.said[-1]

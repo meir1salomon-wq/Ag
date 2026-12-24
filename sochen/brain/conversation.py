@@ -52,7 +52,7 @@ class Say:
     """משפט אחד לומר. ``text`` לתצוגה ולתיעוד, ``speech`` מוכן להקראה."""
     text: str
     speech: str
-    source: str = "llm"        # scripted | llm
+    source: str = "llm"        # scripted | llm | lead (תגובה קצרה לפני התשובה)
 
 
 class _Changed(Exception):
@@ -88,6 +88,7 @@ class Conversation:
         self.last_plan: Plan | None = None
         self._pending: list[str] = []
         self._undo: tuple | None = None
+        self._quiet = 0                      # כמה פעמים כבר שאלנו "שומעים אותי?"
         self._owe_notice = False
         store.start_call(self.id, business.id, direction, channel, phone, self.started)
 
@@ -153,6 +154,7 @@ class Conversation:
         masked = "[מספר כרטיס הוסתר]" in text
         self.history.append({"role": "user", "content": text})
         self.store.add_turn(self.id, self._at(), "customer", text)
+        self._quiet = 0
         plan = self.director.plan("מספר הכרטיס שלי הוא" if masked else text)
         self._pending = []
         if self._owe_notice and not plan.end:
@@ -165,7 +167,7 @@ class Conversation:
             self.ended, self.transfer = plan.end, plan.transfer
             if plan.lead:
                 self._pending.append(plan.lead)
-                yield self.say(plan.lead, "scripted")
+                yield self.say(plan.lead, "lead")
             if plan.scripted:
                 if plan.sense and (better := await self._second_look()):
                     plan = better
@@ -378,16 +380,29 @@ class Conversation:
     def is_voicemail(text: str) -> bool:
         return "voicemail" in _signals(text)
 
-    def silence(self, count: int) -> Say | None:
-        """הלקוח שותק. פעמיים בודקים שהוא על הקו, ובשלישית נפרדים."""
-        if count > 2:
-            self.ended = True
-            self.state.outcome = self.state.outcome or "no_answer"
-            text = self.director.line("silence_goodbye")
+    def silence(self) -> Say:
+        """הלקוח שותק. אם השארנו לו מקום, ממשיכים מעצמנו. אחרת בודקים פעמיים שהוא על הקו, ובשלישית נפרדים."""
+        if self._gave_room():
+            self.last_plan.open = False
+            text = self.director.nudge()
         else:
-            text = self.director.line("still_there")
+            self._quiet += 1
+            if self._quiet > 2:
+                self.ended = True
+                self.state.outcome = self.state.outcome or "no_answer"
+                text = self.director.line("silence_goodbye")
+            else:
+                text = self.director.line("still_there_step" if self._working() else "still_there")
         self._record(text, "scripted")
         return self.say(text, "scripted")
+
+    def _gave_room(self) -> bool:
+        return bool(self.last_plan and self.last_plan.open and not self.ended)
+
+    def _working(self) -> bool:
+        """הלקוח באמצע צעד של פתרון תקלה: הוא לא נעלם, הוא הולך לנתב."""
+        s = self.state
+        return s.mode == "support" and s.stage == "steps" and s.step >= 0
 
     def transfer_failed(self) -> Say:
         """הנציג האנושי לא ענה. חוזרים ללקוח ואומרים לו את זה."""
@@ -399,11 +414,15 @@ class Conversation:
 
     @property
     def patience(self) -> float:
-        """כמה שניות שקט מותר לפני שבודקים אם הלקוח על הקו. מי שמאתחל נתב צריך זמן."""
-        s = self.state
-        if self.last_plan and self.last_plan.scripted and "על הקו" in self.last_plan.scripted:
-            return 45.0
-        return 40.0 if s.mode == "support" and s.stage == "steps" and s.step >= 0 else 9.0
+        """כמה שניות של שתיקה מותרות לפני שאומרים משהו. מי שמאתחל נתב צריך זמן, ומי שנשאל "כן או לא" ענה מזמן."""
+        p = self.last_plan
+        if self._gave_room():
+            return 1.9
+        if p and p.wait:
+            return p.wait
+        if self._working():
+            return 40.0
+        return 6.5 if self.director.last_reply.rstrip().endswith("?") else 9.0
 
     def not_heard(self) -> Say:
         text = self.director.line("not_heard")

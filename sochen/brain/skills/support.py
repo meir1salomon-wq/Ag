@@ -50,7 +50,7 @@ class Support:
         lost = bool(sig & {"question", "lost"}) or bool(_LOST.search(text))
         if not last and not works:
             if _NOT_YET.search(text):
-                return Plan(scripted=self.line("hold"))
+                return Plan(scripted=self.line("hold"), wait=45.0)
             if verdict is not False and not lost:              # עשה את מה שביקשנו. ממשיכים לדבר הבא
                 s.part += 1
                 return Plan(scripted=f"{self.line('support_part')} {self.fill(step.parts[s.part])}", sense=not verdict and not _DID.search(text))

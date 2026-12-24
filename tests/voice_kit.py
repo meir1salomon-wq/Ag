@@ -98,12 +98,32 @@ class Line:
         self.events, self.audio, self.cleared, self.closed = [], [], 0, False
         self.echo = 0.0
         self.agent_answers = True
+        self.heard: dict[int, np.ndarray] = {}       # מה נשמע אצל הלקוח בכל 20 מילישניות
+        self._end = 0.0
 
     async def send(self, pcm):
-        self.audio.append((asyncio.get_running_loop().time(), from_pcm(pcm)))
+        now, audio = asyncio.get_running_loop().time(), from_pcm(pcm)
+        self.audio.append((now, audio))
+        self._end = max(self._end, now)
+        for i in range(0, len(audio), 320):
+            self.heard[round(self._end / 0.02)] = audio[i: i + 320]
+            self._end += 0.02
 
     async def clear(self):
         self.cleared += 1
+        now = asyncio.get_running_loop().time()
+        self.heard = {k: v for k, v in self.heard.items() if k * 0.02 <= now}
+        self._end = now
+
+    def silences(self, start, end, least=0.0):
+        """השתיקות של הסוכן, בין שני רגעים, כפי שהלקוח שומע אותן."""
+        out, since = [], start
+        for k in range(round(start / 0.02), round(end / 0.02)):
+            if k in self.heard and np.abs(self.heard[k]).max() > 1e-3:
+                if k * 0.02 - since > least:
+                    out.append(round(k * 0.02 - since, 2))
+                since = (k + 1) * 0.02
+        return [*out, round(end - since, 2)] if end - since > least else out
 
     async def notify(self, kind, **data):
         self.events.append((round(asyncio.get_running_loop().time() - 1000, 2), kind, data))
@@ -162,10 +182,8 @@ class VoiceCall:
                     self._speech[0] = rest
                 else:
                     self._speech.pop(0)
-            elif self.line.echo:
-                past = [a for t, a in self.line.audio[-40:] if t <= loop.time() - 0.2]
-                if past and self.session.player.active:
-                    x = self.line.echo * past[-1][:step]
+            elif self.line.echo and (past := self.line.heard.get(round((loop.time() - 0.2) / 0.02))) is not None:
+                x[: len(past)] = self.line.echo * past
             self.session.feed(to_pcm(x))
             i += 1
             await asyncio.sleep(max(0, start + i * step / RATE - loop.time()))
@@ -183,8 +201,18 @@ class VoiceCall:
         while self._speech:
             await asyncio.sleep(0.02)
 
+    async def noise(self, seconds):
+        """רעש שזיהוי הדיבור טועה בו: כלב, דלת, טלוויזיה. התמלול לא מוצא בו מילים."""
+        self._speech.append(np.random.default_rng(1).uniform(-0.3, 0.3, int(RATE * seconds)).astype(np.float32))
+        while self._speech:
+            await asyncio.sleep(0.02)
+
     async def wait(self, seconds):
         await asyncio.sleep(seconds)
+
+    @property
+    def now(self):
+        return asyncio.get_running_loop().time()
 
     async def agent_talking(self):
         while not self.session.player.active:

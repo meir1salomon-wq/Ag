@@ -254,8 +254,8 @@ def test_interruption_keeps_only_what_was_heard(studio):
 
 def test_silence_ends_politely(studio):
     c = studio()
-    assert not c.c.ended and c.c.silence(1) and c.c.silence(2)
-    assert "הקו נותק" in c.c.silence(3).text and c.c.ended
+    assert not c.c.ended and c.c.silence() and c.c.silence()
+    assert "הקו נותק" in c.c.silence().text and c.c.ended
 
 
 def test_returning_customer_is_recognized(studio):

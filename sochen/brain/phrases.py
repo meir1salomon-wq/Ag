@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 from ..hebrew.numbers import FEM, MASC
+from ..hebrew.parse import spoken_digits
 from ..hebrew.sentences import split_sentences
 from ..hebrew.speech import to_speech
 from .business import Business, fill
 from .playbook import LINES, OBJECTIONS
+
+_WHEN = re.compile(r"\d{1,2}[:.]\d\d|\d{1,2}[./]\d{1,2}|(?<![א-ת])ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|(?<![א-ת])בשעה ")
+
+
+def pace(text: str) -> float:
+    """מהירות ההקראה: מספר טלפון לאט, כדי שאפשר יהיה לרשום. יום ושעה מעט לאט. וכל השאר בקצב רגיל."""
+    if sum(c.isdigit() for c in spoken_digits(text)) >= 7:
+        return 0.85
+    return 0.94 if _WHEN.search(text) else 1.0
+
 
 # מה שנאמר בכל שיחה קודם לכול, ורק אחריו השאר
 _FIRST = ("greeting", "notice", "filler", "how_help", "not_heard", "still_there", "ask_", "bot_yes", "goodbye", "hold", "calm")

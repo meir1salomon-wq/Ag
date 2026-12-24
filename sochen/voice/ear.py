@@ -22,6 +22,7 @@ class Ear:
         self.run = 0.0           # דיבור רצוף ברגע זה
         self.voiced = 0.0        # סך הדיבור באמירה
         self.quiet = 0.0         # שקט רצוף מאז המילה האחרונה
+        self.breaks: deque[float] = deque(maxlen=12)      # הפסקות שהלקוח עשה באמצע דיבור. לכל אדם קצב משלו
 
     def push(self, frame: np.ndarray) -> bool:
         """מוסיף 32 מילישניות. מחזיר True ברגע שהלקוח התחיל לדבר."""
@@ -37,9 +38,18 @@ class Ear:
         self._frames.append(frame)
         if speech:
             self.voiced += TICK
-        # הבהוב של חלון אחד הוא לא דיבור, ולא מאפס את השקט
-        self.quiet = 0.0 if self.run >= 2 * TICK else self.quiet + TICK
+        if self.run < 2 * TICK:              # הבהוב של חלון אחד הוא לא דיבור, ולא מאפס את השקט
+            self.quiet += TICK
+            return False
+        if self.quiet > 0.2:
+            self.breaks.append(self.quiet)
+        self.quiet = 0.0
         return False
+
+    @property
+    def rhythm(self) -> float:
+        """כמה ארוכות ההפסקות הרגילות של הלקוח הזה בתוך משפט. 0 כשעוד לא יודעים."""
+        return sorted(self.breaks)[len(self.breaks) * 3 // 4] if len(self.breaks) >= 3 else 0.0
 
     def audio(self) -> np.ndarray:
         return np.concatenate(self._frames) if self._frames else np.zeros(0, np.float32)
