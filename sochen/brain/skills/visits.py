@@ -13,6 +13,7 @@ from ...hebrew.patterns import rx
 from ..calendar import Slot, confirm_phrase, phrase
 from ..plan import Plan
 
+_TO_IT = rx(r"(?<![א-ת])ל(?:שיעור|תור|פגישה|אימון|טיפול|ביקור|תספורת|בדיקה|ייעוץ)")
 _NO_MORE = rx(r"(?<![א-ת])(?:לבטל|ביטול|תבטל[ויי]?|מבטלת?|בטל[ויי]?)(?![א-ת])")
 
 
@@ -26,14 +27,20 @@ class Visits:
         if s.waiting in ("who", "slot", "drop", "late", "visit_ok"):
             return None
         want = next((k for k in ("cancel", "move", "when") if f"visit_{k}" in sig), "")
-        if not want and sig & {"visit_miss", "visit_late", "cancel"} and "membership" not in sig and ("existing" in sig or self._known_visit()):
+        if "visit_have" in sig:
+            s.tries["has_visit"] = 1
+        mine = "existing" in sig or s.tries.get("has_visit") or self._known_visit() or "visit_late" in sig and _TO_IT.search(text) and "question" not in sig
+        if not want and sig & {"visit_miss", "visit_late", "cancel"} and "membership" not in sig and mine:
             if "visit_late" in sig:
                 return self._running_late(text)
             # "אני לא אוכל להגיע מחר", ו"אני רוצה לבטל" של מי שיש לו מועד ביומן
             want = "move" if "visit_miss" in sig else "cancel" if s.mode != "retention" and self._known_visit() else ""
+        if not want and "visit_have" in sig and "question" not in sig and not s.waiting and s.mode in ("", "service"):      # "יש לי שיעור מחר בשש", ועוד לא אמר מה הוא צריך
+            s.mode, s.client = "service", True
+            return Plan(scripted=self.line("visit_what"))
         if not want:
             return None
-        s.visit = want
+        s.visit, s.visit_said = want, text
         return self._visit_go(text)
 
     def _running_late(self, text: str) -> Plan:
@@ -41,7 +48,8 @@ class Visits:
         self.act("ticket", topic="מאחר")
         self.store.open_ticket(self.b.id, "question", "לקוח הודיע שהוא מאחר", text, self.call_id, self.now(), s.name, s.phone)
         s.outcome = s.outcome or "ticket"
-        return Plan(scripted=self.line("running_late"), end=True)
+        rule = self.fill(self.know.answer("מה קורה אם אני מאחר"))
+        return Plan(scripted=f"{rule} {self.line('running_late_told' if rule else 'running_late')}".strip(), end=True)
 
     def _known_visit(self) -> bool:
         return bool(self.s.booked or self.s.phone and self.store.next_booking(self.b.id, self.s.phone, self.now()))
@@ -65,7 +73,7 @@ class Visits:
             s.booking_id, s.name = found["id"], s.name or found["name"]
             s.booked = Slot.at(found["slot"], self.calendar().minutes)
         s.waiting, s.phone_confirmed = None, True
-        return getattr(self, f"_visit_{s.visit}")(text)
+        return getattr(self, f"_visit_{s.visit}")(text if find_when(text, self.now()) else s.visit_said or text)
 
     @staticmethod
     def _same_name(saved: str, said: str) -> bool:

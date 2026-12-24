@@ -17,6 +17,10 @@ from .said import Said
 _SURE, _LIKELY, _GAP = 0.3, 0.18, 0.1
 
 
+_FLIPS = {"friend", "sent", "ad", "knows", "compliment", "decided", "better", "gift", "timing", "good", "curious"}
+_DIDNT = re.compile(r"^(?:אבל |כי |ו)?(?:אני |אנחנו )?(?:אף פעם )?לא [א-ת]+(?:תי|נו)(?![א-ת])")
+
+
 @cache
 def _told() -> Said:
     return Said({k: v["heard"] for k, v in STORIES.items() if v.get("heard")})
@@ -33,6 +37,8 @@ def theme(text: str, strict: bool = False) -> str:
         (key, score), (_, second) = _told().rank(part)[:2]
         if score > sure and (score >= _SURE or not strict and score >= _LIKELY and score - second >= _GAP):
             best, sure = key, score
+    if best in _FLIPS and _DIDNT.match(text):                # "לא שמעתי עליכם" הוא לא "שמעתי עליכם מחברה"
+        return ""
     return best if STORIES.get(best, {}).keys() - {"heard"} else ""          # הערת אגב מוכרת, ואין לה תגובה כתובה
 
 

@@ -62,6 +62,8 @@ class Sales:
         if s.stage == "discover" and _NOTHING.match(text) and not s.tries.get("ask_again") and _OPEN_Q.search(asked := re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]):
             s.tries["ask_again"] = 1                        # "כמה אנשים אתם בבית?" "כן"
             return Plan(scripted=f"{self.line('ask_again')} {asked}")
+        if s.stage == "discover" and _NOTHING.match(text) and not self.last_reply.rstrip().endswith("?") and (q := self._discovery(text)):      # "אוקיי" אחרי תשובה: ממשיכים
+            return Plan(scripted=self.fill(q))
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
         if s.tries.get("send_offer") == s.turn - 1 and "no" in sig and kind in (None, "send_info", "no_need") and not s.objections.get("send_info"):      # "לא, תגידו לי את זה עכשיו"
             return Plan(scripted=self.line("inside_which"))

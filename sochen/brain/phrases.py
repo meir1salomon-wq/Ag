@@ -28,12 +28,20 @@ _OFTEN = ("greeting", "notice", "filler", "wait_", "nod", "how_help", "not_heard
           "anything_else", "lead_", "slot_", "support_", "advance_", "hello", "ack", "good_time", "outbound_go", "repair", "how_sounds")
 
 
+# נאמר פעם בהמון שיחות: מוכן אחרון, ומוקלט פעם אחת
+_SELDOM = ("support_go_on", "support_gift", "support_account", "support_lost", "support_upgrade", "support_request", "support_no_show", "support_complaint")
+
+
+def _often(key: str) -> bool:
+    return key.startswith(_OFTEN) and not key.startswith(_SELDOM)
+
+
 def _templates(b: Business) -> Iterator[tuple[str, int]]:
     """כל המשפטים, ולכל אחד כמה פעמים להקליט אותו: מה שנאמר בכל שיחה ואין לו הרבה ניסוחים, יותר."""
-    for k in sorted(LINES, key=lambda k: not k.startswith(_OFTEN)):
+    for k in sorted(LINES, key=lambda k: not _often(k)):
         v = b.lines.get(k) or LINES[k]
         options = [v] if isinstance(v, str) else v
-        takes = max(1, TAKES - (len(options) - 1) // 2) if k.startswith(_OFTEN) else 1
+        takes = max(1, TAKES - (len(options) - 1) // 2) if _often(k) else 1
         yield from ((x, takes) for x in options)
     leads = b.lines.get("discovery_lead") or LINES["discovery_lead"]
     yield from ((f"{lead} {q}", 2) for q in b.discovery[:1] for lead in leads)         # משפט אחד, אז גם מקריאים אותו כמשפט אחד

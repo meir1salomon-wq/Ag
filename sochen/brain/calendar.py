@@ -99,15 +99,25 @@ _HOURS_Q = re.compile(r"שעות (?:ה)?(?:פתיחה|פעילות|עבודה|ש
                       r"(?:פתוחים|סגורים|עובדים) (?:גם )?(?:ב|היום|מחר|עכשיו)|(?:יש|אפשר) (?:לכם )?(?:גם )?(?:שיעור|שיעורים|תורים|תור|אימונים|פגישות|להגיע|לבוא)(?: לכם| אצלכם| גם)* (?:ב)?(?:יום )?(?:שבת|בשבת|שישי|בשישי)")
 
 
+_PART = re.compile(r"(?<![א-ת])ב(בוקר|צהריים|אחר הצהריים|ערב|לילה)(?![א-ת])")
+_PARTS = {"בוקר": (0, 11), "צהריים": (12, 15), "אחר הצהריים": (14, 18), "ערב": (18, 23), "לילה": (21, 24)}
+_PART_Q = re.compile(r"(?:יש|אפשר|פתוחים|עובדים|קיימים|מתקיימים)(?: לכם| אצלכם| גם)* (?:שיעור|שיעורים|אימון|אימונים|תורים|תור|פגישות|טיפולים|קבוצות|חוגים|קבלה|להגיע|לבוא)?(?: לכם| אצלכם| גם)* ?ב(?:בוקר|צהריים|אחר הצהריים|ערב|לילה)(?![א-ת])")
+
+
 def _span(r: tuple[time, time]) -> str:
     return f"מ{clock(r[0].hour, r[0].minute)} עד {clock(r[1].hour, r[1].minute)}"
 
 
 def hours_answer(config: dict, question: str, now: datetime) -> str:
     """"אתם פתוחים בשישי?" — תשובה מתוך שעות הפעילות שהעסק הגדיר."""
-    if not config.get("hours") or not _HOURS_Q.search(question):
+    if not config.get("hours") or not (_HOURS_Q.search(question) or _PART_Q.search(question)):
         return ""
     hours = {str(k): _parse_range(v) for k, v in config["hours"].items() if v}
+    if feast := re.search(r"(?<![א-ת])[בה]{0,2}(ערבי? )?ה?חג(?:ים)?(?![א-ת])", question):
+        eve_of = hours.get("שישי") or next(iter(hours.values()))
+        return f"בערב חג אנחנו פתוחים {_span((eve_of[0], min(eve_of[1], time(13))))}." if feast[1] else "בחג אנחנו סגורים."
+    if part := _PART.search(question):
+        return _part_answer(hours, part[1])
     m = re.search(r"(?<![א-ת])ב?(?:יום )?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)(?![א-ת])", question)
     day = m.group(1) if m else None
     if not day and (r := re.search(r"היום|עכשיו|מחר", question)):
@@ -116,6 +126,27 @@ def hours_answer(config: dict, question: str, now: datetime) -> str:
         when = "בשבת" if day == "שבת" else f"ביום {day}"
         return f"{when} אנחנו פתוחים {_span(hours[day])}." if day in hours else f"{when} אנחנו סגורים. {hours_text(hours)}"
     return hours_text(hours)
+
+
+def _part_answer(hours: dict[str, tuple[time, time]], part: str) -> str:
+    """"יש לכם שיעורים בערב?": כן או לא, ועד מתי."""
+    a, b = _PARTS[part]
+    days = [d for d in _WEEK if d in hours and d != "שבת" and hours[d][0].hour < b and hours[d][1].hour > a]
+    if not days:
+        return f"לא, {hours_text(hours)}"
+    edge = 0 if part == "בוקר" else 1
+    groups: list[list[str]] = []
+    for d in days:
+        if groups and hours[groups[-1][-1]][edge] == hours[d][edge] and _WEEK.index(d) == _WEEK.index(groups[-1][-1]) + 1:
+            groups[-1].append(d)
+        else:
+            groups.append([d])
+    said = []
+    for g in groups[:2]:
+        t = hours[g[0]][edge]
+        names = "בכל יום" if len(groups) == 1 and len(g) >= 5 else f"בימים {g[0]} עד {g[-1]}" if len(g) > 2 else f"בימים {g[0]} ו{g[1]}" if len(g) == 2 else f"ביום {g[0]}"
+        said.append(f"{names} {'מ' if edge == 0 else 'עד '}{clock(t.hour, t.minute)}")
+    return f"כן, {', ו'.join(said)}."
 
 
 def hours_text(hours: dict[str, tuple[time, time]]) -> str:

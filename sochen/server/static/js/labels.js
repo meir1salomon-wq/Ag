@@ -25,7 +25,7 @@ export const objection = (k) => ({
 
 export const TICKETS = {
   order: ["לשלוח קישור לתשלום", "send"], send_info: ["לשלוח פרטים", "send"], support: ["תקלה", "settings-2"], retention: ["הטבת שימור", "users"],
-  cancel: ["בקשת ביטול", "circle-alert"], callback: ["לחזור ללקוח", "phone-outgoing"], question: ["להחזיר תשובה", "message-square"],
+  cancel: ["בקשת ביטול", "circle-alert"], complaint: ["תלונה", "circle-alert"], callback: ["לחזור ללקוח", "phone-outgoing"], question: ["להחזיר תשובה", "message-square"],
 };
 
 export const mode = (k) => ({ sales: "מכירה", support: "תמיכה", retention: "שימור לקוח", service: "שירות" }[k] ?? "");

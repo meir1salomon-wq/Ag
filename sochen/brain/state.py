@@ -22,6 +22,9 @@ class State:
     email: str | None = None
     client: bool = False              # אמר שהוא כבר לקוח. לא מוכרים לו מה שכבר יש לו
 
+    picking: str = ""                 # על מה הוא בוחר מוצר: שדרוג, המשך אחרי ניסיון, מתנה
+    leaving: bool = False             # ביקש לעזוב. בלי זה לא מזכירים לו ביטול
+
     asked: list[str] = field(default_factory=list)                 # שאלות בירור שכבר נשאלו
     learned: list[tuple[str, str]] = field(default_factory=list)   # (שאלה, תשובת הלקוח)
     objections: dict[str, int] = field(default_factory=dict)
@@ -38,6 +41,7 @@ class State:
     booking_id: int | None = None
     booked: Slot | None = None
     moving: Slot | None = None        # המועד הישן, בזמן שמחפשים אחר במקומו. הוא תקף עד שנקבע חדש
+    visit_said: str = ""              # מה ביקש, לפני ששאלנו לאיזה מספר זה רשום: "אפשר להזיז ליום ראשון?"
     visit: str = ""                   # מה לעשות עם מועד שכבר נקבע: move | cancel | when
 
     problem: str | None = None

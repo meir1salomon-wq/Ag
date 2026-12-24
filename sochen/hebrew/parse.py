@@ -128,6 +128,8 @@ def find_name(text: str, asked: bool = False) -> str | None:
         words = re.findall(r"[א-ת'\"-]{2,}", head)
         if re.search(r"(?<![א-ת])(?:לא|אין|בלי)(?![א-ת])", text) and not (words and words[0] in KNOWN):
             return None                                    # "אה לא, זה לא מסתדר לי"
+        if re.match(r"\s*(?:כן[, ]+)?אני\s", text) and words and words[0] not in KNOWN and (words[0][0] == "מ" or len(words) > 2):
+            return None                                    # "אני מחכה מהבוקר"
         if words and words[0] in KNOWN and not (len(words) > 1 and words[1] in ("לא", "כבר")):
             return ok(" ".join(words[:3]))
         if 1 <= len(words) <= 3 and len(words) == len(head.split()) and len(t.split()) <= 4:
