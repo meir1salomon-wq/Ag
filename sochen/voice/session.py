@@ -475,7 +475,7 @@ class VoiceSession:
             await self.out.notify("timing", wait=round(wait, 2), **marks)
         self._story = 0.0
         await self.out.notify("card", **self.conv.card())
-        if not self.conv.ended and (not self._warm or self._warm.done()):
+        if not self.conv.ended and not self.conv.economy and (not self._warm or self._warm.done()):
             self._warm = asyncio.create_task(self.conv.warm())
 
     async def _speak(self, say: Say, filler: asyncio.Task | None = None) -> None:

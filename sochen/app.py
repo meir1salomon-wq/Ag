@@ -164,7 +164,7 @@ class App:
 
     def _make_llm(self) -> LLM:
         c = self.cfg.llm
-        return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key)
+        return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key, economy=c.economy)
 
     def _make_stt(self) -> Any:
         from .stt import Whisper

@@ -194,6 +194,10 @@ class Store:
             return
         self._run("update tickets set details=trim(coalesce(details,'') || char(10) || ?, char(10)) where call_id=? and kind=?", (text, call_id, kind))
 
+    def withdraw_order(self, call_id: str) -> bool:
+        return bool(self._run("""update tickets set status='withdrawn', title='בקשת הזמנה שנמשכה'
+                                 where call_id=? and kind='order' and status='open'""", (call_id,)).rowcount)
+
     def withdraw_cancel(self, call_id: str) -> None:
         self._run("""update tickets set status='withdrawn', title='בקשת ביטול שנמשכה',
                      details=trim(coalesce(details,'') || char(10) || ?, char(10))

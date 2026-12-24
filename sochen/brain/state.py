@@ -22,6 +22,17 @@ class State:
     email: str | None = None
     client: bool = False              # אמר שהוא כבר לקוח. לא מוכרים לו מה שכבר יש לו
 
+    basket: dict[str, int] = field(default_factory=dict)
+    order_started: bool = False
+    order_step: str = ""             # pick | delivery | overage | contact | trim | confirm
+    order_turn: int = 0
+    approved_overage: str = ""       # אישור חריגה תקף רק לסיכום הספציפי
+    delivery: str = ""               # pickup | delivery
+    budget: float | None = None
+    monthly_budget: bool = False
+    recommended: str | None = None
+    compared: list[str] = field(default_factory=list)  # סדר ההצגה בשיחה
+    addon_id: str = ""
     picking: str = ""                 # על מה הוא בוחר מוצר: שדרוג, המשך אחרי ניסיון, מתנה
     leaving: bool = False             # ביקש לעזוב. בלי זה לא מזכירים לו ביטול
 

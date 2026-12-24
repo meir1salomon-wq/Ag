@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,7 @@ class Product:
     per: str = ""                 # "לחודש", "חד פעמי"
     units: int = 0                # כמה יחידות כלולות, לחישוב מחיר ליחידה
     unit: str = ""
+    benefit: str = ""             # תועלת ללקוח, בניסוח שאושר על ידי העסק
     fits: str = ""                # למי זה מתאים
     match: list[str] = field(default_factory=list)      # מה שלקוח כזה אומר על עצמו: "חמישה", "עובד מהבית". עוזר לבחור על מה להמליץ
     details: str = ""
@@ -38,8 +40,14 @@ class Product:
     minutes: int = 0              # כמה זמן זה לוקח. מוצר עם משך נכנס ליומן בשמו: "ניקוי אצל שיננית"
 
     @property
+    def monthly(self) -> bool:
+        return bool(re.search(r"(?<![א-ת])(?:לחודש|בחודש|חודשי|כל חודש)(?![א-ת])", self.per))
+
+    @property
     def spoken(self) -> str:
         """המוצר והמחיר, כמו שאומרים אותם בשיחה."""
+        if self.price is None:
+            return f"{self.name}, המחיר לפי הצעת מחיר"
         return self.say.rstrip(".") or f"{self.name} זה {_num(self.price or 0)} ₪{f' {self.per}' if self.per else ''}"
 
     def unit_price(self) -> float | None:
@@ -52,6 +60,8 @@ class Product:
         if (u := self.unit_price()) and self.unit:
             parts.append(f"יוצא {_num(u)} ₪ ל{self.unit}")
         text = ", ".join(parts) + "."
+        if self.benefit:
+            text += f" {self.benefit.rstrip('.')}."
         if self.details:
             text += f" {self.details.rstrip('.')}."
         if self.fits:
@@ -130,6 +140,7 @@ class Business:
     about: str = ""
     area: str = ""
     goal: str = "lead"
+    delivery_fee: float | None = None  # חנות עם איסוף חינם ומשלוח במחיר קבוע
     products: list[Product] = field(default_factory=list)
     discovery: list[str] = field(default_factory=list)
     needs: list[tuple[list[str], str]] = field(default_factory=list)       # (מילים שהלקוח אומר, מה חשוב לומר לו)
@@ -175,6 +186,10 @@ class Business:
         return ", ".join(dict.fromkeys(w for w in words if w))[:300]
 
 
+def _amount(value: object) -> bool:
+    return type(value) in (int, float) and value >= 0 and (type(value) is int or math.isfinite(value)) and round(value, 2) == value
+
+
 def _num(x: float) -> str:
     return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}".rstrip("0")
 
@@ -186,10 +201,10 @@ def _require(data: dict, key: str, path: Path) -> Any:
 
 
 _KEYS = {
-    "": {"name", "category", "area", "goal", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
+    "": {"name", "category", "area", "goal", "delivery_fee", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
          "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
-    "products": {"id", "name", "price", "per", "units", "unit", "fits", "match", "details", "addon", "say", "minutes"},
+    "products": {"id", "name", "price", "per", "units", "unit", "benefit", "fits", "match", "details", "addon", "say", "minutes"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons", "more"}, "needs": {"match", "say"},
     "steps": {"id", "ask", "do", "check", "answers", "next", "help"}, "answers": {"match", "next"},
     "problems": {"id", "name", "match", "steps", "solved", "escalate"},
@@ -258,18 +273,23 @@ def load(path: str | Path) -> Business:
     agent = Agent(name=str(a.get("name", "נועה")), gender=gender, voice=str(a.get("voice", "noa" if gender == FEM else "adam")),
                   style=str(a.get("style", Agent.style)), speed=float(a.get("speed", 1.0)), guess_gender=bool(a.get("guess_gender", True)))
 
+    delivery_fee = data.get("delivery_fee")
+    if delivery_fee is not None and not _amount(delivery_fee):
+        raise BusinessError(f"בקובץ {file}: מחיר המשלוח צריך להיות סכום לא שלילי בשקלים.")
     products = []
     for i, p in enumerate(data.get("products") or []):
-        if not isinstance(p, dict) or not p.get("name"):
+        if not isinstance(p, dict) or not str(p.get("name") or "").strip():
             raise BusinessError(f"בקובץ {file}: למוצר מספר {i + 1} אין שם.")
         price = p.get("price")
-        if price is not None and not isinstance(price, (int, float)):
-            raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, בלי ₪ ובלי מילים.")
+        if price is not None and not _amount(price):
+            raise BusinessError(f"בקובץ {file}: המחיר של '{p['name']}' צריך להיות מספר בלבד, לא שלילי ועד שתי ספרות אחרי הנקודה.")
         products.append(Product(id=str(p.get("id", f"p{i + 1}")), name=str(p["name"]), price=price, per=str(p.get("per", "")),
-                                units=int(p.get("units", 0)), unit=str(p.get("unit", "")), fits=str(p.get("fits", "")), match=[str(m) for m in p.get("match") or []],
+                                units=int(p.get("units", 0)), unit=str(p.get("unit", "")), benefit=str(p.get("benefit", "")), fits=str(p.get("fits", "")), match=[str(m) for m in p.get("match") or []],
                                 details=str(p.get("details", "")), say=str(p.get("say", "")), minutes=int(p.get("minutes") or 0),
                                 addon=bool(p.get("addon", False))))
 
+    if len({p.id for p in products if p.id.strip()}) != len(products):
+        raise BusinessError(f"בקובץ {file}: לכל מוצר צריך להיות מזהה נפרד ולא ריק.")
     goal = str(data.get("goal", "lead"))
     if goal not in GOALS:
         raise BusinessError(f"בקובץ {file}: goal צריך להיות אחד מ: {', '.join(GOALS)}.")
@@ -288,7 +308,7 @@ def load(path: str | Path) -> Business:
     return Business(
         id=file.parent.name, name=str(_require(data, "name", file)), category=str(_require(data, "category", file)),
         agent=agent, about=str(data.get("about", "")).strip(), area=str(data.get("area", "")), goal=goal,
-        products=products, discovery=[str(q) for q in data.get("discovery") or []],
+        products=products, delivery_fee=delivery_fee, discovery=[str(q) for q in data.get("discovery") or []],
         policies=[str(p) for p in data.get("policies") or []],
         faq=[(str(f["q"]), str(f["a"])) for f in data.get("faq") or []],
         arguments={str(k): str(v) for k, v in (data.get("arguments") or {}).items()},
