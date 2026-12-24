@@ -156,3 +156,36 @@ def test_classifier_cache_is_optional(tmp_path):
 
     groups = {"a": "כמה", "b": "מתי"}
     assert Said(groups, tmp_path).rank("מתי") == Said(groups).rank("מתי")
+
+
+def test_sparse_scores_match_dense_reference():
+    """השוואה עצמאית לחישוב המלא הקודם, כולל שורה ריקה וחזרה על מילה."""
+    import zlib
+
+    import numpy as np
+
+    from sochen.brain.said import Said, _features, _SIZE
+
+    groups = {"price": "כמה עולה\nמחיר מחיר\n123", "buy": "בוא נסגור\nרוצה לקנות"}
+    model = Said(groups)
+
+    def dense(text):
+        v = np.zeros(_SIZE, np.float32)
+        for f in _features(text):
+            h = zlib.crc32(f.encode())
+            v[h % _SIZE] += 1 if h >> 16 & 1 else -1
+        return np.sign(v) * np.sqrt(np.abs(v))
+
+    m = np.array([dense(t) for lines in groups.values() for t in lines.splitlines()])
+    rare = (np.log((1 + len(m)) / (1 + (m != 0).sum(0))) + 1).astype(np.float32)
+    m *= rare
+    m /= np.maximum(1e-9, np.linalg.norm(m, axis=1, keepdims=True))
+    which = np.array([0, 0, 0, 1, 1])
+    sizes = np.bincount(which)
+    target = np.eye(2)[which] - 0.5
+    weights = m.T @ np.linalg.solve(m @ m.T + np.diag(np.sqrt(sizes[which] / sizes.mean())), target)
+    for text in ("אפשר לדעת כמה עולה", "אני רוצה לקנות", "מחיר מחיר מחיר", "123"):
+        x = dense(text) * rare
+        expected = x @ weights / max(np.linalg.norm(x), 1e-9)
+        actual = dict(model.rank(text))
+        np.testing.assert_allclose([actual[k] for k in groups], expected, atol=1e-6)

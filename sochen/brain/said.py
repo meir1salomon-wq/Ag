@@ -34,19 +34,17 @@ def _features(text: str) -> list[str]:
     return out + [f"c{w[i:i + 3]}" for w in (f"<{x}>" for x in words) for i in range(len(w) - 2)]
 
 
-def _counts(texts: list[str]) -> np.ndarray:
-    m = np.zeros((len(texts), _SIZE), np.float32)
-    for row, text in zip(m, texts, strict=True):
-        for f in _features(text):
-            h = zlib.crc32(f.encode())
-            row[h % _SIZE] += 1 if h >> 16 & 1 else -1
-        # בכל שורה רק קומץ תאים לא אפסיים. לא מקצים שלושה עותקים של כל המאגר.
-        if len(texts) == 1:
-            return np.sign(m) * np.sqrt(np.abs(m))
-        nonzero = np.flatnonzero(row)
-        values = row[nonzero]
-        row[nonzero] = np.sign(values) * np.sqrt(np.abs(values))
-    return m
+def _counts(text: str) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for f in _features(text):
+        h = zlib.crc32(f.encode())
+        j = h % _SIZE
+        counts[j] = counts.get(j, 0) + (1 if h >> 16 & 1 else -1)
+    return {j: n for j, n in counts.items() if n}
+
+
+def _scale(counts: np.ndarray, rare: np.ndarray) -> np.ndarray:
+    return np.sign(counts) * np.sqrt(np.abs(counts)) * rare
 
 
 class Said:
@@ -93,24 +91,52 @@ class Said:
             pass  # תיקייה לקריאה בלבד או דיסק מלא. המסווג בזיכרון כבר מוכן.
 
     def _train(self) -> None:
+        # לכל משפט יש כמה עשרות מאפיינים מתוך אלפים. שומרים רק את התאים הפעילים
+        # ומחשבים את אותה מטריצת דמיון לפי משפטים שחולקים מאפיין.
         texts = [x for k in self.keys for x in self.lines[k]]
         which = np.repeat(np.arange(len(self.keys)), [len(self.lines[k]) for k in self.keys])
-        m = _counts(texts)
-        self._rare = (np.log((1 + len(m)) / (1 + (m != 0).sum(0))) + 1).astype(np.float32)
-        m = self._scale(m)
-        size = np.bincount(which)
-        target = np.eye(len(self.keys))[which] - 1 / len(self.keys)
-        # קבוצה קטנה נחשבת קצת יותר לכל משפט, כדי שלא תיבלע בגדולות
-        self._weights = (m.T @ np.linalg.solve(m @ m.T + np.diag(np.sqrt(size[which] / size.mean())), target)).astype(np.float32)
+        rows, columns, values = [], [], []
+        for i, text in enumerate(texts):
+            for j, count in _counts(text).items():
+                rows.append(i)
+                columns.append(j)
+                values.append(count)
+        row, col = np.array(rows, dtype=np.intp), np.array(columns, dtype=np.intp)
+        data = np.array(values, dtype=np.float32)
+        del rows, columns, values
+        frequency = np.bincount(col, minlength=_SIZE)
+        self._rare = (np.log((1 + len(texts)) / (1 + frequency)) + 1).astype(np.float32)
+        data = _scale(data, self._rare[col])
+        norms = np.sqrt(np.bincount(row, weights=data * data))
+        data /= np.maximum(1e-9, norms[row])
 
-    def _scale(self, m: np.ndarray) -> np.ndarray:
-        m *= self._rare
-        m /= np.maximum(1e-9, np.linalg.norm(m, axis=1, keepdims=True))
-        return m
+        size = np.bincount(which)
+        gram = np.zeros((len(texts), len(texts)), dtype=np.float64)
+        np.fill_diagonal(gram, np.sqrt(size[which] / size.mean()))
+        by_feature = np.argsort(col, kind="stable")
+        end = 0
+        for count in frequency[frequency > 0]:
+            start, end = end, end + count
+            idx = by_feature[start:end]
+            active = row[idx]
+            gram[np.ix_(active, active)] += np.outer(data[idx], data[idx])
+        target = np.eye(len(self.keys))[which] - 1 / len(self.keys)
+        coefficients = np.linalg.solve(gram, target)
+        weights = np.zeros((_SIZE, len(self.keys)))
+        ends = np.cumsum(np.bincount(row, minlength=len(texts)))
+        start = 0
+        for i, end in enumerate(ends):
+            weights[col[start:end]] += data[start:end, None] * coefficients[i]
+            start = end
+        self._weights = weights.astype(np.float32)
 
     def rank(self, text: str, among: tuple[str, ...] | None = None) -> list[tuple[str, float]]:
         """המהלכים האפשריים, מהסביר ביותר, עם ציון. סביב 0 זה ניחוש, מ-0.4 ומעלה זה כמעט תמיד נכון."""
-        score = (self._scale(_counts([text])) @ self._weights)[0]
+        counts = _counts(text)
+        indices = np.fromiter(counts, dtype=np.intp)
+        values = _scale(np.fromiter(counts.values(), dtype=np.float32), self._rare[indices])
+        values /= max(1e-9, np.linalg.norm(values))
+        score = values @ self._weights[indices]
         found = [(k, float(v)) for k, v in zip(self.keys, score, strict=True) if among is None or k in among]
         return sorted(found, key=lambda x: -x[1])
 
