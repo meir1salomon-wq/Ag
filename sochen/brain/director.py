@@ -76,6 +76,7 @@ _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!
 _EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
 _WHAT_ABOUT = rx(r"(?<![א-ת])מה (?:לגבי|עם|בנוגע ל)")
 _MOVE = rx(r"צריכה? (?:קצת |כבר )?(?:לזוז|לרוץ|ללכת)[\s.!]*$")
+_WHICH_PLAN = rx(r"איז(?:ה|ו) (?:תוכנית|מסלול|חבילה|מנוי|מוצר|שירות)(?: [א-ת]+){0,3} (?:מדברים|מדובר|מדברת?|הכוונה|התכוונת)(?![א-ת])")
 _TOPIC = rx(r"(?<![א-ת])(?:על|לגבי|בקשר ל|בנוגע ל|בעניין) ?(?P<what>[א-ת].*)$")
 _FOCUSED = rx(r"(?:משהו|דברים|פרטים|תשוב(?:ה|ות)|מידע|הסבר) (?:קצת |עוד |הרבה |טיפה )*יותר (?:ממוקד|ספציפי|מפורט|מדויק|ברור)(?:ים|ת|ות|ה)?(?![א-ת])")
 _TOLD_PRICE = rx(r"כמה (?:זה )?(?:אמרת|אמרתם|היה)")
@@ -807,6 +808,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)):
             self.s.focus = offered[0].id                     # "יש אפשרות לקנות כרטיסייה?"
             return f"כן, {offered[0].spoken}."
+        if plan := self._which_plan(text):
+            return self._once(plan, text)
         if "compare" in sig and (two := self._compare(text)):
             return two
         if "what_else" in sig and (more := self._what_else()):
@@ -822,8 +825,17 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
 
     def _on_topic(self, text: str) -> str:
         """"רוצה לדעת על ההחזר במקרה של פציעה" היא שאלה על דבר אחד, ולא "מה אתם מציעים?"."""
+        if plan := self._which_plan(text):
+            return plan
         m = _TOPIC.search(text)
         return self.fill(self.know.answer(m["what"])) or self._delicate(m["what"]) if m else ""
+
+    def _which_plan(self, text: str) -> str:
+        """"על איזו תוכנית מדברים?": המוצר שעל הפרק, המחיר שלו ומה יש בו."""
+        s = self.s
+        p = next((p for p in self.b.products if p.price and p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) if _WHICH_PLAN.search(text) else None
+        s.focus = p.id if p else s.focus
+        return f"{p.spoken}. {p.details}".strip() if p else ""
 
     def _names_us(self, text: str) -> bool:
         """"אז בואי נגיד על פילאטיס מכשירים": אמר על מה הוא מתקשר, ועוד לא מה הוא רוצה לדעת."""

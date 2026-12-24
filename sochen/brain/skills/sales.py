@@ -33,6 +33,7 @@ _PAYS = rx(r"(?<![א-ת])(?:ו)?(?:משלמת?|משלמים|עולה לי|עול
 _FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:אני |אנחנו )?(?:משלמת?|משלמים|מקבלת?|מקבלים)(?![א-ת])")
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
 _RIGHT_NOW = rx(r"(?<![א-ת])(?:עכשיו|כבר היום|מיד|על המקום)(?![א-ת])")
+_IS_IT_ENOUGH = rx(r"(?<![א-ת])(?:מספיק|מתאים|טוב|בסדר|כדאי|עדיף|מומלץ)(?:ה|ים)?(?![א-ת])")
 _LIKES = rx(r"(?:נשמע|נראה)(?: לי)?(?: ממש| מאוד| די| באמת| סך הכול)* (?:מעניין|טוב|מעולה|נחמד|מדהים|מגניב|יפה|נהדר|מצוין|כיף|סבבה)(?![א-ת])|^(?:(?:זה|ממש|וואו|מאוד|אה)[ ,]+)*(?:מעניין|נחמד|יפה|מגניב)[\s.!]*$")
 _ASKS_WHEN = rx(r"(?<![א-ת])(?:מתי|תוך כמה|כמה זמן|כמה מהר|באיזה יום|באיזו שעה|איזה (?:ימים|שעות))(?![א-ת])")
 ARRIVAL = rx(r"(?<![א-ת])(?:ל|ש?ה|ש|מ|כשה)?(?:התקין|התקנה|מתקינים|תתקינו|יתקינו|טכנאי|שליח|משלוח|הגיע|מגיעים|יגיעו?|תגיעו|יבואו?|תבואו|תשלחו|שולחים|מתחילים|התחיל|מתחברים|התחבר|יחברו|תחברו)(?![א-ת])")
@@ -112,7 +113,7 @@ class Sales:
         if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and (product := self._fit(asked=True) if _FOR_ME.search(text) else self._fit(sure=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
             return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
-        if "what_offer" in sig and s.tries.get("pitch") and "whats_in" not in sig and (more := self._tell_more()):
+        if "what_offer" in sig and s.tries.get("pitch") and not sig & {"whats_in", "price_question"} and (more := self._tell_more()):
             return self._answered(more, text)
         if "price_question" in sig and not (s.pitched or s.priced or self._named(text)) and (product := self._fit(sure=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id      # כבר סיפר מי הוא. מי ששואל עכשיו "כמה זה?" רוצה את המחיר שלו, ולא מחירון
@@ -346,6 +347,8 @@ class Sales:
         if s.pitched > 1 or not product:
             return self._toward(text, sig)
         s.focus = product.id
+        if "question" in sig and s.tries.get("which") and _IS_IT_ENOUGH.search(text):      # "שני אנשים, מה מספיק לנו?": ההמלצה היא התשובה
+            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
         if "question" in sig and not self.know.search(text):         # אין לנו תשובה. מי ששמע "לא יודעת" לא רוצה לשמוע באותה נשימה המלצה
             s.pitched -= 1
             return self._llm(self._stage_note("answer"), text, sig)
@@ -382,6 +385,10 @@ class Sales:
             self.store.open_ticket(self.b.id, "order", "לשלוח קישור לתשלום", s.topic, self.call_id, self.now(), s.name, s.phone)
             s.outcome = "ordered"
         s.outcome = s.outcome or "lead"
+        if s.phone and s.name and s.phone_confirmed and self.b.goal != "order" and "buy" in sig:      # הפרטים כבר אצלנו, ועכשיו הוא גם החליט
+            self._lead("רוצה לסגור")
+            s.outcome, s.stage, s.tries["more"] = "lead", "wrap", 1
+            return Plan(scripted=f"{self.line('close_done')} {self.line('anything_else')}")
         if s.phone and s.name:
             return self._after_details()
         say = say or self.line("close_gift" if gift else "close_order" if self.b.goal == "order" else "close_now" if _RIGHT_NOW.search(text) else "close_lead")

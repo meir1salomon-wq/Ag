@@ -183,3 +183,32 @@ def test_asking_for_a_person_is_not_asking_what_we_are(text):
 @pytest.mark.parametrize("text", ["אתה אדם נחמד", "זה מתאים לאדם מבוגר", "כל אדם שמתחיל צריך זמן"])
 def test_a_person_in_passing(text):
     assert "ask_bot" not in detect(text)
+
+
+# ------------------------------------------------------------ כבר החליט
+
+
+def test_he_decided_after_we_have_his_details(isp):
+    c = isp()
+    c.talk("אני רוצה להצטרף", "שניים", "כן בואו נעשה את זה", "דנה לוי", "0521234567", "כן", "מה זה כולל?")
+    said = c.say("נשמע טוב, בוא נסגור")
+    assert says(said, "close_done") and "בהודעה" not in said
+
+
+def test_is_it_enough_for_two(isp):
+    c = isp()
+    c.say("היי, חברה המליצה לי עליכם ואני רוצה להתחיל")
+    assert "99" in quiet(c, "אנחנו שניים, מה מספיק לנו?")
+
+
+def test_which_plan_are_we_talking_about(isp):
+    c = isp()
+    c.say("כמה זה עולה")
+    said = quiet(c, "זה נשמע סביר, אבל אני צריך לדעת על איזה תוכנית מדברים")
+    assert "סיב 600" in said and "נתב" in said
+
+
+def test_price_beats_tell_me_more(isp):
+    c = isp()
+    c.talk("ספר לי מה אתם מציעים", "כמה זה עולה")
+    assert "₪" in quiet(c, "אז אני צריך לתת כתובת כדי שתסביר לי את המחיר?")
