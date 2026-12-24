@@ -1,0 +1,96 @@
+"""הזיכרון של הקול: מה שכבר הוקרא נשמע מיד, בכמה גוונים, ולא תופס את כל הדיסק."""
+
+import asyncio
+import os
+
+import numpy as np
+import pytest
+
+from sochen.audio.pack import RATE, pack, unpack
+from sochen.brain.business import load
+from sochen.brain.phrases import predictable
+from sochen.tts import TAKES, Mouth, Phrase
+
+
+class Engine:
+    """מנוע מדומה: כל הקראה היא צליל אחר, כדי שאפשר יהיה להבחין ביניהן."""
+    name, rate = "fake", 44100
+
+    def __init__(self):
+        self.made: list[tuple] = []
+
+    def voices(self):
+        return ["noa"]
+
+    def synthesize(self, text, voice, listener, speed):
+        self.made.append((text, listener, speed))
+        t = np.arange(int(self.rate * 0.5)) / self.rate
+        return np.pad(0.3 * np.sin(2 * np.pi * (200 + 40 * len(self.made)) * t), 20000).astype(np.float32)      # שקט מיותר משני הצדדים
+
+
+def pitch(x):
+    return round(int(np.argmax(np.abs(np.fft.rfft(x[4000:20000])))) * RATE / 16000)
+
+
+def test_packed_speech_keeps_its_length_and_sound():
+    t = np.arange(RATE) / RATE
+    x = (0.4 * np.sin(2 * np.pi * 220 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))).astype(np.float32)
+    data = pack(x)
+    y = unpack(data)
+    assert len(y) == len(x) and np.corrcoef(x[2000:-2000], y[2000:-2000])[0, 1] > 0.98
+    assert len(data) < 2 * len(x) / 10
+    with pytest.raises(ValueError):
+        unpack(b"not audio")
+
+
+def test_a_phrase_is_read_once_and_then_ready(tmp_path):
+    engine = Engine()
+    first = asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))
+    assert abs(len(first) / RATE - 0.58) < 0.02                                    # בלי השקט שהמנוע הוסיף, ובקצב של הנגן
+    again = asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa"))                # תוכנה שנפתחה מחדש
+    assert len(engine.made) == 1 and pitch(again) == pitch(first)
+
+
+def test_common_phrases_do_not_sound_identical_every_time(tmp_path):
+    engine = Engine()
+    mouth = Mouth(engine, tmp_path)
+    assert asyncio.run(mouth.prepare([Phrase("אהה.", takes=3), Phrase("כתובת.")], "noa")) == 4
+    assert [x[0] for x in engine.made] == ["אהה.", "כתובת.", "אהה.", "אהה."]              # קודם הכול פעם אחת, ורק אז הגוונים
+    heard = [pitch(asyncio.run(mouth.say("אהה.", "noa"))) for _ in range(4)]
+    assert len(set(heard)) == 3 and heard[3] == heard[0] and len(engine.made) == 4
+    assert asyncio.run(mouth.prepare([Phrase("אהה.", takes=3)], "noa")) == 0
+
+
+def test_a_phrase_is_read_again_only_if_it_sounds_different(tmp_path):
+    engine = Engine()
+    mouth = Mouth(engine, tmp_path)
+    for who in ("m", "f"):
+        asyncio.run(mouth.say("כמה זה עולה.", "noa", who, keep=True))
+        asyncio.run(mouth.say("מה נוח לך?", "noa", who, keep=True))
+    assert [x[0] for x in engine.made].count("כמה זה עולה.") == 1 and [x[0] for x in engine.made].count("מה נוח לך?") == 2
+
+
+def test_a_broken_file_is_read_again(tmp_path):
+    engine = Engine()
+    asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))
+    next(tmp_path.glob("*.opus")).write_bytes(b"OggS")
+    assert len(asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))) and len(engine.made) == 2
+
+
+def test_old_wordings_are_deleted_first(tmp_path):
+    mouth = Mouth(Engine(), tmp_path)
+    asyncio.run(mouth.prepare([Phrase("ניסוח ישן."), Phrase("ניסוח חדש.")], "noa"))
+    for f in tmp_path.glob("*.opus"):
+        os.utime(f, (1, 1))
+    asyncio.run(mouth.prepare([Phrase("ניסוח חדש.")], "noa"))
+    size = max(f.stat().st_size for f in tmp_path.glob("*.opus"))
+    mouth.prune(limit_mb=1.5 * size / 1_000_000)
+    assert len(list(tmp_path.glob("*.opus"))) == 1 and Mouth(Engine(), tmp_path)._recall(mouth._key("ניסוח חדש.", "noa", None, 1.0)) is not None
+
+
+@pytest.mark.parametrize("name", ["studio-liba", "galnet"])
+def test_what_is_prepared_in_advance(name):
+    phrases = predictable(load(f"businesses/{name}"))
+    assert not [p.text for p in phrases if "$" in p.text or "<" in p.text or "{" in p.text]
+    takes = {p.text: p.takes for p in phrases}
+    assert takes["אהה."] >= 2 and max(takes.values()) == TAKES and len(phrases) < 3000

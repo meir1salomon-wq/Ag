@@ -21,7 +21,8 @@ from typing import Protocol
 
 import numpy as np
 
-from ..audio.pcm import trim
+from ..audio.pack import RATE, pack, unpack
+from ..audio.pcm import resample, trim
 
 log = logging.getLogger("sochen.tts")
 
@@ -50,8 +51,10 @@ class Engine(Protocol):
 
 
 class Mouth:
-    def __init__(self, engine: Engine, folder: Path | None = None, keep: int = 400):
-        self.engine, self.rate, self.folder, self.keep = engine, engine.rate, folder, keep
+    rate = RATE
+
+    def __init__(self, engine: Engine, folder: Path | None = None, keep: int = 100):
+        self.engine, self.folder, self.keep = engine, folder, keep
         self._memory: OrderedDict[str, np.ndarray] = OrderedDict()
         self._turns: dict[str, int] = {}
         self._pool = ThreadPoolExecutor(1, "tts")
@@ -63,8 +66,11 @@ class Mouth:
         who = listener if _TO_YOU.search(text) else None
         return hashlib.sha1(f"{self.engine.name}|{text}|{voice}|{who}|{speed:.3f}".encode()).hexdigest()[:20]
 
+    def _file(self, key: str) -> Path | None:
+        return self.folder / f"{key}.opus" if self.folder else None
+
     def _has(self, key: str) -> bool:
-        return key in self._memory or bool(self.folder) and (self.folder / f"{key}.npy").exists()
+        return key in self._memory or bool(f := self._file(key)) and f.exists()
 
     def _recall(self, key: str) -> np.ndarray | None:
         """משפט שכבר הוקרא. אם יש לו כמה הקלטות, בכל פעם נשמעת אחרת."""
@@ -79,10 +85,10 @@ class Mouth:
         if key in self._memory:
             self._memory.move_to_end(key)
             return self._memory[key]
-        path = self.folder / f"{key}.npy" if self.folder else None
+        path = self._file(key)
         if path and path.exists():
             try:
-                audio = np.load(path).astype(np.float32) / 32767.0
+                audio = unpack(path.read_bytes())
             except (OSError, ValueError):
                 path.unlink(missing_ok=True)       # קובץ שנקטע באמצע כתיבה
                 return None
@@ -97,7 +103,8 @@ class Mouth:
 
     def _make(self, text: str, voice: str, listener: str | None, speed: float) -> np.ndarray:
         t = time.perf_counter()
-        audio = trim(np.asarray(self.engine.synthesize(text, voice, listener, speed), np.float32), self.rate)
+        made = np.asarray(self.engine.synthesize(text, voice, listener, speed), np.float32)
+        audio = resample(trim(made, self.engine.rate), self.engine.rate, self.rate)
         log.debug("הוקראו %.1f שניות תוך %.2f: %s", len(audio) / self.rate, time.perf_counter() - t, text)
         return audio
 
@@ -117,14 +124,14 @@ class Mouth:
 
     def _store(self, key: str, audio: np.ndarray) -> None:
         self._remember(key, audio)
-        if self.folder:
-            tmp = self.folder / f"{key}.tmp.npy"
-            np.save(tmp, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
-            tmp.replace(self.folder / f"{key}.npy")
+        if path := self._file(key):
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(pack(audio))
+            tmp.replace(path)
 
     def prune(self, limit_mb: int = 400) -> None:
-        """מוחק את ההקראות שלא נגעו בהן הכי הרבה זמן, אם הן תופסות יותר מדי מקום."""
-        files = sorted(self.folder.glob("*.npy"), key=lambda p: p.stat().st_mtime, reverse=True) if self.folder else []
+        """מוחק את ההקראות שלא היה בהן צורך הכי הרבה זמן, אם הן תופסות יותר מדי מקום."""
+        files = sorted(self.folder.glob("*.opus"), key=lambda p: p.stat().st_mtime, reverse=True) if self.folder else []
         total = 0
         for f in files:
             total += f.stat().st_size
@@ -140,7 +147,11 @@ class Mouth:
         for take in range(TAKES):
             for p in phrases:
                 key = f"{self._key(p.text, voice, p.listener, speed * p.pace)}-{take}"
-                if take >= p.takes or self._has(key):
+                if take >= p.takes:
+                    continue
+                if self._has(key):
+                    if path := self._file(key):
+                        path.touch()                 # עדיין בשימוש. מה שנשאר מאחור הוא ניסוחים ישנים, ואותם prune ימחק
                     continue
                 while self._live:
                     await asyncio.sleep(0.2)

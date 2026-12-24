@@ -184,11 +184,11 @@ class App:
         """מקריא מראש את המשפטים הצפויים של כל עסק, כדי שיישמעו מיד."""
         if not self.mouth or not hasattr(self.mouth, "prepare"):
             return
-        self.mouth.prune()
         for b in list(self.businesses.values()):
             made = await self.mouth.prepare(predictable(b), b.agent.voice, b.agent.speed)
             if made:
                 log.info("%s: הוכנו מראש %d משפטים", b.name, made)
+        self.mouth.prune(200 + 60 * len(self.businesses))            # עסק אחד צריך בערך 30 מגה
 
     # ------------------------------------------------------------ עסקים
 

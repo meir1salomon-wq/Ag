@@ -28,13 +28,15 @@ _OFTEN = ("greeting", "notice", "filler", "wait_", "nod", "how_help", "not_heard
           "anything_else", "lead_", "slot_", "support_", "advance_", "hello", "ack", "good_time", "outbound_go", "repair", "how_sounds")
 
 
-def _templates(b: Business) -> Iterator[tuple[str, bool]]:
-    """כל המשפטים, ולכל אחד האם הוא נאמר בכל שיחה."""
+def _templates(b: Business) -> Iterator[tuple[str, int]]:
+    """כל המשפטים, ולכל אחד כמה פעמים להקליט אותו: מה שנאמר בכל שיחה ואין לו הרבה ניסוחים, יותר."""
     for k in sorted(LINES, key=lambda k: not k.startswith(_OFTEN)):
         v = b.lines.get(k) or LINES[k]
-        yield from ((x, k.startswith(_OFTEN)) for x in ([v] if isinstance(v, str) else v))
+        options = [v] if isinstance(v, str) else v
+        takes = max(1, TAKES - (len(options) - 1) // 2) if k.startswith(_OFTEN) else 1
+        yield from ((x, takes) for x in options)
     leads = b.lines.get("discovery_lead") or LINES["discovery_lead"]
-    yield from ((f"{lead} {q}", True) for q in b.discovery[:1] for lead in leads)      # משפט אחד, אז גם מקריאים אותו כמשפט אחד
+    yield from ((f"{lead} {q}", 2) for q in b.discovery[:1] for lead in leads)         # משפט אחד, אז גם מקריאים אותו כמשפט אחד
     rest = [b.pitch, *b.discovery, *(say for _, say in b.needs), *(a for _, a in b.faq)]
     rest += [x for p in b.problems for st in p.steps for x in st.parts]
     rest += [x for o in b.offers for x in (o.say, o.more) if x]
@@ -43,7 +45,7 @@ def _templates(b: Business) -> Iterator[tuple[str, bool]]:
             said = step.get("say") or []
             if b.arguments.get(kind) or not step.get("needs_argument"):
                 rest += [x.replace("$argument", b.arguments.get(kind, "")) for x in ([said] if isinstance(said, str) else said)]
-    yield from ((x, False) for x in rest)
+    yield from ((x, 1) for x in rest)
 
 
 def predictable(b: Business) -> list[Phrase]:
@@ -52,10 +54,10 @@ def predictable(b: Business) -> list[Phrase]:
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
              "cheapest": f"{cheap.name} ב-{cheap.price:g} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
     seen: dict[tuple[str, str | None], Phrase] = {}
-    for t, often in _templates(b):
+    for t, takes in _templates(b):
         for who in (None, FEM, MASC):
             for part in split_sentences(" ".join(fill(t, b.agent.gender, who, **known).split())) if t else ():
                 speech = to_speech(part, who, b.pronounce)
                 if "$" not in part:
-                    seen.setdefault((speech, who), Phrase(speech, who, pace(part), TAKES if often else 1))
+                    seen.setdefault((speech, who), Phrase(speech, who, pace(part), takes))
     return list(seen.values())
