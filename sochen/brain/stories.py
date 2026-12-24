@@ -22,13 +22,16 @@ def _told() -> Said:
     return Said({k: v["heard"] for k, v in STORIES.items() if v.get("heard")})
 
 
-def theme(text: str) -> str:
-    """על מה הסיפור, או ריק כשלא בטוחים. במשפט ארוך מספיק שחלק אחד ברור."""
+def theme(text: str, strict: bool = False) -> str:
+    """על מה הסיפור, או ריק כשלא בטוחים. במשפט ארוך מספיק שחלק אחד ברור.
+
+    ``strict``: כשהלקוח עונה "כן" או "לא" לשאלה שלנו, רוב מה שאחריהן הוא פרט ולא סיפור, ולכן צריך להיות בטוחים יותר.
+    """
     parts = [p for p in re.split(r"[.,!?]", text) if len(p.split()) > 1]
     best, sure = "", 0.0
     for part in dict.fromkeys([text, *parts]):
         (key, score), (_, second) = _told().rank(part)[:2]
-        if score > sure and (score >= _SURE or score >= _LIKELY and score - second >= _GAP):
+        if score > sure and (score >= _SURE or not strict and score >= _LIKELY and score - second >= _GAP):
             best, sure = key, score
     return best if STORIES.get(best, {}).keys() - {"heard"} else ""          # הערת אגב מוכרת, ואין לה תגובה כתובה
 

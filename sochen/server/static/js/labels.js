@@ -4,7 +4,7 @@ import { h, icon } from "./ui.js";
 const OUTCOMES = {
   booked: ["נקבע מועד", "good"], ordered: ["הזמנה", "good"], lead: ["התקבלו פרטים", "good"], solved: ["התקלה נפתרה", "good"], retained: ["לקוח שנשאר", "good"],
   callback: ["לחזור ללקוח", "warn"], ticket: ["עבר לטיפול", "warn"], info_sent: ["לשלוח פרטים", "warn"], cancelled: ["בקשת ביטול", "bad"],
-  transferred: ["הועבר לנציג", ""], info: ["קיבל תשובות", ""], not_interested: ["אין עניין", ""], opt_out: ["לא להתקשר יותר", "bad"],
+  transferred: ["הועבר לנציג", ""], info: ["קיבל תשובות", ""], not_interested: ["אין עניין", ""], undecided: ["עוד מתלבט", ""], opt_out: ["לא להתקשר יותר", "bad"],
   visit_cancelled: ["ביטל מועד", "warn"], no_answer: ["אין מענה", ""], voicemail: ["תא קולי", ""], busy: ["תפוס", ""], wrong_number: ["טעות במספר", ""], bad_number: ["מספר לא תקין", "bad"],
   failed: ["החיוג נכשל", "bad"], interrupted: ["נקטעה", ""], minor: ["ענה ילד", ""],
 };

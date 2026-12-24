@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ...hebrew.parse import find_when, number_words
 from ...hebrew.patterns import rx
-from .. import stories
+from .. import signals, stories
 from ..business import Product
 from ..knowledge import tokens
 from ..plan import Note, Plan
@@ -22,9 +22,11 @@ _ORDER = ("not_interested", "settled", "gone", "pressure", "bad_experience", "ti
           "not_for_me", "cheaper", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
 # "כמה אנשים אתם בבית?" כשהוא כבר אמר "אנחנו שניים". אין דבר שנשמע יותר כמו טופס
 _HOW_MANY = rx(r"כמה (?:אנשים|נפשות|אתם|תהיו|סועדים|אורחים|משתתפים)(?![א-ת])")
+_YES_NO = rx(r"^(?:אה+[, ]*)?(?:כן|לא|אין|יש)(?![א-ת])(?! (?:יודעת?|בטוחה?))")
 _N = r"(?:שני|שתי|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|\d+)"
 _PEOPLE = rx(rf"(?:אנחנו|אנו|נהיה|נבוא|היינו) (?:רק |בערך |כבר )?(?:זוג|שנינו|שתינו|{_N})(?![א-ת])|(?<![א-ת])(?:זוג|לבד|משפחה של)(?![א-ת])|(?<![א-ת]){_N} (?:אנשים|נפשות|ילדים|סועדים|אורחים|שותפים|מבוגרים)|רק אני(?![א-ת])")
 _PAYS = rx(r"(?<![א-ת])(?:ו)?(?:משלמת?|משלמים|עולה לי|עולה לנו|יורד לי|יורד לנו|גובים ממני|גובים מאיתנו|לוקחים ממני|לוקחים לי)(?![א-ת])")
+_FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:אני |אנחנו )?(?:משלמת?|משלמים|מקבלת?|מקבלים)(?![א-ת])")
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
 _RIGHT_NOW = rx(r"(?<![א-ת])(?:עכשיו|כבר היום|מיד|על המקום)(?![א-ת])")
 _ASKS_WHEN = rx(r"(?<![א-ת])(?:מתי|תוך כמה|כמה זמן|כמה מהר|באיזה יום|באיזו שעה|איזה (?:ימים|שעות))(?![א-ת])")
@@ -54,6 +56,9 @@ class Sales:
         if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
             return self._answered(confirmed, text)
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
+        if s.tries.get("send_offer") == s.turn - 1 and "yes" in sig and not kind:      # "שאשלח לך את זה כתוב?" "כן"
+            s.objections["send_info"] = 1
+            return self._objection("send_info", text, sig)
         if not kind and self.last_reply.endswith("?") and len(text.split()) <= 4 and (s.stage in ("match", "close") or s.refusals or s.objections):
             kind = next((k for k, word in _BARE.items() if word.search(text)), None)      # "מה מפריע לך בזה?" "המחיר"
         if s.tries.get("refused") == s.turn - 1 and (plan := self._after_refusal(kind, text, sig)):
@@ -90,7 +95,7 @@ class Sales:
             return self._chat(text, sig)
         if self._about_time(text, sig):
             return self._close(text, sig)
-        if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and _FOR_ME.search(text) and (product := self._fit(asked=True)):
+        if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and (product := self._fit(asked=True) if _FOR_ME.search(text) else self._fit(sure=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
             return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
         if "what_offer" in sig and s.tries.get("pitch") and "whats_in" not in sig and (more := self._tell_more()):
@@ -126,6 +131,8 @@ class Sales:
         """"אני משלם היום 140": משווים ביושר למה שעולה אצלנו, כשמדובר באותו דבר, מחיר לחודש."""
         ours = min((p.price for p in self.b.products if p.price and not p.addon and "חודש" in p.per), default=0)
         theirs = next((n for n in number_words(text) if 20 <= n <= 5000), 0)
+        if theirs in {p.price for p in self.b.products} or _FOR_WHAT.search(text):      # "על מה אני משלם 99?": זה המחיר שלנו
+            return ""
         if not (ours and theirs and _PAYS.search(text)) or _PER_VISIT.search(text) or "לי" in text.split() and "כמה" in text:
             return ""
         return self.line("pays_more" if theirs > ours * 1.05 else "pays_less", theirs=f"{theirs:g}", ours=f"{ours:g}")
@@ -171,7 +178,8 @@ class Sales:
             return "", ""
         if key := self._moment(sig):                         # התגובה עצמה נאמרת ב-_react
             return "", self._story_line(key, "ask")
-        key = stories.theme(text)
+        answering = bool(_YES_NO.match(text)) and any(self.fill(q) in self.last_reply for q in self.b.discovery)
+        key = stories.theme(text, strict=answering) or ("fact" if answering and len(text.split()) <= 9 else "")
         if key in s.themes:                                  # הוא ממשיך באותו עניין. "נשמע מתיש" פעמיים כבר נשמע כמו הקלטה
             key = "fact"
         if not key and len(text.split()) <= 4 and any(self.fill(q) in self.last_reply for q in self.b.discovery):
@@ -210,6 +218,8 @@ class Sales:
     def _answered(self, answer: str, text: str) -> Plan:
         """תשובה, ואחריה השאלה שמקדמת. אם אין מה לשאול כרגע, פשוט משאירים ללקוח מקום."""
         q = self._next_question(text)
+        if answer.endswith("?"):                             # התשובה כבר נגמרת בשאלה משלה
+            return Plan(scripted=answer)
         return Plan(scripted=answer, ask=q, open=not q)
 
     def _tell_more(self) -> str:
@@ -438,7 +448,8 @@ class Sales:
             # "אני מרמת גן, זה רחוק?" היא שאלה, והתשובה של העסק באה ראשונה
             return Plan(scripted=self.fill(self._pick(f"asked_{kind}", o["asked"]), argument=arg), beat=0.4)
         ready = step.get("say") and (arg or not step.get("needs_argument"))
-        if ready and not many and not asks and len(text.split()) <= 10 and not sig & {"mood:angry", "mood:sad"}:
+        short = len(text.split()) <= (14 if kind in ("consult", "think", "time", "send_info", "later") else 10) or kind == "commitment" and signals.IF_I_LEAVE.search(text)      # "מה קורה אם אני מבטלת באמצע החודש?" היא שאלה אחת, גם כשהיא ארוכה
+        if ready and not many and not asks and short and not sig & {"mood:angry", "mood:sad"}:
             # התנגדות נקייה: התשובה כבר כתובה היטב, ונאמרת בלי להמתין למודל. רגע של שתיקה לפניה, כמו מי ששקל את הדברים
             if then:
                 s.waiting = then

@@ -526,6 +526,8 @@ class Conversation:
         bits = [f"אמר: \"{s.topic}\"."] if s.topic else []
         if s.outcome == "retained":
             bits.append("רצה לבטל, ונשאר לקוח.")
+        if s.outcome == "undecided":
+            bits.append("חשב לבטל, ועוד לא החליט. שום דבר לא בוטל.")
         bits += [text for kind, text in _DONE.items() if s.did(kind)]
         if s.booked:
             bits.append(f"נקבע {self.director.calendar().what} ל-{s.booked.start:%d.%m בשעה %H:%M}.")

@@ -6,10 +6,10 @@ from ...hebrew.patterns import rx
 from ..plan import Plan
 
 # "כן, דבר", "יש לי שתי דקות": אפשר להתחיל
-_GO = rx(r"(?:יש|תן|תני) לי (?:רק )?(?:דקה|דקותיים|שתי דקות|חמש דקות|כמה דקות|רגע|קצת זמן)|(?<![א-ת])(?:ב?קצרה|בקיצור)(?![א-ת])|אני (?:מקשיבה?|שומעת?)|"
+_GO = rx(r"(?<![א-ת])השארתי (?:לכם |אצלכם )?(?:את ה?)?(?:פרטים|מספר|הודעה)(?![א-ת])|(?:יש|תן|תני) לי (?:רק )?(?:דקה|דקותיים|שתי דקות|חמש דקות|כמה דקות|רגע|קצת זמן)|(?<![א-ת])(?:ב?קצרה|בקיצור)(?![א-ת])|אני (?:מקשיבה?|שומעת?)|"
          r"^(?:כן|אוקיי|טוב|בטח|יאללה|היי|שלום)[\s,.!]+(?:דברי?|תגידי?|תדברי?|מדברת?|זה אני|זאת אני|אני)(?![א-ת])")
 # "במה אוכל לעזור?": לא הבין למה התקשרנו
-_WHAT_FOR = rx(r"במה (?:אוכל|אפשר|אני יכולה?) לעזור|מה (?:רצית|רציתם|העניין|הסיפור)(?![א-ת])|(?:על מה|במה|בקשר למה) (?:מדובר|העניין|השיחה)|למה (?:אתם |אתה |את )?(?:התקשרת|התקשרתם|מתקשרים|מתקשרת?)")
+_WHAT_FOR = rx(r"מה (?:אתם|אתן|אתה|את) (?:רוצים|רוצה|צריכים|צריכה?|מוכרים|מוכרת?|מציעים|מציעה?)(?: ממני)?(?![א-ת])|במה (?:אוכל|אפשר|אני יכולה?) לעזור|מה (?:רצית|רציתם|העניין|הסיפור)(?![א-ת])|(?:על מה|במה|בקשר למה) (?:מדובר|העניין|השיחה)|למה (?:אתם |אתה |את )?(?:התקשרת|התקשרתם|מתקשרים|מתקשרת?)")
 # "לא בטוחה שאני צריכה", "תלוי במה": עוד לא סירוב, ועוד לא הסכמה
 _MAYBE = rx(r"לא (?:כל כך |ממש )?(?:בטוחה?|יודעת?)|^(?:אולי|תלוי)(?![א-ת])|תלוי (?:ב|ל)?מה")
 
@@ -17,6 +17,9 @@ _MAYBE = rx(r"לא (?:כל כך |ממש )?(?:בטוחה?|יודעת?)|^(?:אול
 class Outbound:
     def _outbound(self, text: str, sig: set[str]) -> Plan | None:
         s, words = self.s, len(text.split())
+        if self.direction == "outbound" and sig & {"obj:later", "obj:time"} and not (s.pitched or s.learned or s.waiting) and words <= 8 and "question" not in sig:
+            s.mode, s.stage = "sales", "discover"               # "לא עכשיו, לא מתאים לי": קודם כול מתי כן
+            return self._objection("time", text, {"obj:time"})
         if self.direction == "outbound" and s.tries.get("go") and s.asked and words <= 6 and _GO.search(text) and not sig & {"question", "no"} \
                 and self.fill(s.asked[-1]) in self.last_reply:         # שאלנו, והוא עוד ב"יש לי שתי דקות"
             s.learned = [(q, a) for q, a in s.learned if a != text.strip()]
@@ -46,4 +49,4 @@ class Outbound:
         if self.b.pitch and not s.tries.get("pitch") and (why or not self._why()):      # עוד לא אמרנו למה התקשרנו
             s.tries["pitch"] = 1
             return Plan(lead=self.line("outbound_about"), scripted=self.fill(self.b.pitch), ask=self._next_question(text))
-        return Plan(scripted=self.line("outbound_go"), ask=self._next_question(text))
+        return Plan(scripted=f"{self.line('outbound_go')} {self._next_question(text)}")      # "אז ככה." בלי ההמשך משאיר אותו תלוי באוויר

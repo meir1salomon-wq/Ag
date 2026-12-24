@@ -209,6 +209,8 @@ class Support:
             self.store.open_ticket(self.b.id, "support", problem.name if problem else {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים"}.get(about, "פנייה לתמיכה"),
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")
+        if about == "billing":
+            text = f"{self.line('billing_sorry')} {text}"
         if s.name and s.phone:
             s.stage = "wrap"
             return Plan(scripted=f"{text} {self.line('anything_else')}")

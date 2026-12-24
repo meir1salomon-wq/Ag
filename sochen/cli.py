@@ -216,7 +216,7 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
 # ------------------------------------------------------------------ לקוחות מדומים
 
 _OUTCOMES = {"booked": "נקבעה פגישה", "lead": "השאיר פרטים", "ordered": "הזמין", "callback": "לחזור אליו", "info_sent": "מחכה לפרטים", "info": "קיבל תשובות",
-             "retained": "נשאר לקוח", "cancelled": "ביטל", "solved": "התקלה נפתרה", "ticket": "נפתחה פנייה", "transferred": "הועבר לנציג",
+             "retained": "נשאר לקוח", "undecided": "עוד מתלבט", "cancelled": "ביטל", "solved": "התקלה נפתרה", "ticket": "נפתחה פנייה", "transferred": "הועבר לנציג",
              "visit_cancelled": "ביטל מועד", "not_interested": "לא מעוניין", "opt_out": "ביקש שלא יתקשרו", "no_answer": "לא ענה"}
 
 

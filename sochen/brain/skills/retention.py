@@ -15,15 +15,29 @@ _PLACES = (r"(?:ה?צפון|ה?דרום|ה?מרכז|ה?שרון|ה?גליל|ה?�
 _REASONS = {
     "pause": rx(r"פציעה|נפצעתי|ניתוח|הריון|בהיריון|לידה|ילדתי|מילואים|קיבלתי צו|נוסע|טס(?:ה|ים)?(?![א-ת])|חו\"ל|חופש|לתקופה|בינתיים|חולה|מחלה"),
     "moving": rx(rf"(?:עובר(?:ת|ים)?|עברתי|עברנו) (?:עכשיו |בקרוב |השבוע |החודש )?(?:לגור|עיר|כתובת|ל?{_PLACES})|מעבר דירה|רחוק"),
-    "unhappy": rx(r"לא (?:מרוצה|מרוצים|עובד|טוב(?! לי המחיר)|אהבתי|נהנית|נהנה|משהו)|שירות גרוע|תקלות|מאוכזב|בעיות|איטי|מתנתק|גרוע"),
+    "unhappy": rx(r"לא (?:כל כך |ממש |באמת |הכי |היה |הייתה |היו )*(?:מרוצה|מרוצים|עובד|טוב(?! לי המחיר)|אהבתי|נהנית|נהנה|משהו|נחמדה?|אדיבה?|מקצועית?|קשובה?|סבלנית?|נעימה?|הוגנת?|מתייחסים|מתייחסת?|התייחסו|התייחסה|"
+                  r"חזרו אליי|חוזרים אליי|עונים|ענו לי)|שירות (?:גרוע|על הפנים|מזעזע)|תקלות|מאוכזבת?|אכזב(?:ה|תם|ו)|בעיות|איטי|מתנתק|גרוע|על הפנים|זלזול|מזלזלת?|מזלזלים|זלזלה?|צעקה? עליי|חוצפ(?:ה|נית?)|גסת?(?: רוח)?|"
+                  r"יחס (?:גרוע|מזלזל|קר|לא)|נפגעתי|נעלבתי|פגעה? בי|התעלמ(?:ה|ו)|מתעלמים|נמאס|סיוט"),
     "competitor": rx(r"הצעה|מתחר|(?:חברה|ספק|סטודיו|מקום|מכון|רשת) אחרת?|(?:עובר(?:ת|ים)?|עברתי|עברנו) ל|מצאתי|נפתח(?:ה)? (?:לי |לנו |אצלי )?(?:ליד|מתחת|קרוב|סטודיו|מכון)|מציעים לי"),
     "not_using": rx(r"לא (?:כל כך |ממש |באמת )?(?:משתמש|מגיע|מנצל|מספיקה?(?= (?:להגיע|לבוא|ללכת|לנצל|להתאמן|להשתמש))|הולך|הולכת|באה|בא )|אין לי זמן|לא יוצא לי|בקושי|עמוס|לא צריכ|לא צריך|יושב שם"),
     "price": rx(r"יקר|מחיר|כסף|תקציב|זול|הוצאות|התייקר|העל(?:יתם|ו) (?:לי )?(?:את )?(?:ה)?מחיר|לשלם|משלמת? (?:יותר מדי|המון|סתם)"),
 }
+# "סתם", "סיבות אישיות": לא רוצה לספר, ולא חוקרים
+_PRIVATE = rx(r"^(?:סתם|ככה|פשוט ככה|אין סיבה|בלי סיבה|זה אישי|סיבות? אישיות?|מסיבות? אישיות?|לא משנה|לא רוצה (?:להסביר|לפרט|להגיד))(?![א-ת])")
+_FREEZE = rx(r"(?<![א-ת])(?:להקפיא|תקפיא[יו]?|הקפאה|הקפאת|לעצור לתקופה|הפסקה)(?![א-ת])")
+_FREE = rx(r"(?:בלי|ללא) (?:שום )?(?:תשלום|עלות)|לא משלמים|בחינם|לא עולה")
+_COSTS = rx(r"עול(?:ה|ים) (?:לי )?(?:כסף|משהו|לי)|בתשלום|צריך לשלם|תשלום על|משלמים על|כמה זה עולה|בחינם|יחייבו|תחייבו|חיוב")
+_SPAN = r"(?:שבועיים|שלושה שבועות|חודש וחצי|חודשיים|שלושה חודשים|ארבעה חודשים|חמישה חודשים|חצי שנה|שנה)"
+_LONGER = rx(rf"(?:אפשר|צריכה?|רוצה|תנו לי|עדיף|ומה עם|יש) (?:גם |עד |להקפיא |לעשות |את זה |ל)*(?:{_SPAN}|יותר(?! זול))|(?:חודש|שבוע|זה) (?:זה )?(?:ממש )?לא (?:מספיק|יספיק)|יותר (?:מחודש|משבוע|זמן|מזה)|לתקופה (?:יותר )?ארוכה")
+# כבר נרשם ביטול, והוא מתחרט או רוצה לחשוב
+_HOLD_ON = rx(r"(?<![א-ת])(?:נשקול|אשקול|אחשוב|נחשוב|לחשוב על זה|אדבר עם|נדבר עם|אתייעץ|להתייעץ|אולי (?:לא|אשאר|נשאר)|בעצם (?:לא|אשאר|נשאר)|תעצר[יו]?|תעצור|רגע לא|התחרטתי|חזרתי בי|תשאיר[יו]? את זה)(?![א-ת])|(?:אל|לא) (?:ת|ל)בטל[יו]?|(?:לא|בלי) (?:לסגור|סופי)")
+_THINK = rx(r"(?<![א-ת])(?:נשקול|אשקול|אחשוב|נחשוב|לחשוב|אדבר עם|נדבר עם|לדבר עם|אתייעץ|נתייעץ|להתייעץ|אבדוק|נבדוק)(?![א-ת])")
+_WITH_SOMEONE = rx(r"(?<![א-ת])(?:(?:א|נ|ל)דבר עם|(?:את|נת|להת)ייעץ)(?![א-ת])")
+_HAVENT = rx(r"^(?:אה+[, ]*|כן[, ]*|פשוט )?אין לי(?![א-ת])")
 _INSISTS = rx(r"פשוט (?:ת)?בטל|רק (?:ל)?בטל|תבטלו? (?:לי )?(?:את זה |את המנוי |בבקשה )?(?:ו)?(?:זהו|כבר|עכשיו|ודי|וזהו)|בטל[יו]? (?:ו)?(?:זהו|די|כבר|עכשיו)|"
                       r"לא (?:רוצה|מעוניינת?) (?:לשמוע|הצעות|להישאר|כלום)|החלטתי|סופית?|בלי (?:הצעות|שכנועים|משחקים)|תבטלי? (?:ו)?די")
 _OUT = rx(r"(?<![א-ת])(?:ת|ל|נ|א)בטלי?ו?(?![א-ת])|(?<![א-ת])ביטול|להתנתק|לעזוב|(?<![א-ת])(?:ת|ל)נתקי?ו?(?![א-ת])|(?<![א-ת])(?:ת|ל)סגו?רי?ו? (?:לי )?(?:את )?(?:זה|המנוי|החשבון|הקו)")
-_STAY = rx(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכה?|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
+_STAY = rx(r"להשאיר|להישאר|נשאר(?:ת|ים)?|תשאיר|תשאירי|תשאירו|נמשיך|ממשיכה?|(?<![א-ת])ת(?:עש[וי]|פעיל[יו]?)(?![א-ת])|תקפיא|להקפיא|בואי? ננסה|ניתן לזה")
 _WRITTEN = rx(r"(?:לראות|לקבל|לקרוא|רוצה|תשלחו?|תשלחי|שלחו?|אפשר) (?:לי |לנו )?(?:את )?(?:כל )?(?:ה)?(?:פרטים|תנאים|הצעה|זה)(?: ה?[א-ת]+)?(?: של ההצעה)?(?: בכתב| במייל| בהודעה| בווטסאפ)|(?:לראות|לקבל|לקרוא) (?:קודם )?(?:את )?(?:כל )?ה(?:פרטים|תנאים|הצעה)|(?<![א-ת])בכתב(?![א-ת])")
 _SENSED = {"obj:price": "price", "obj:competitor": "competitor", "obj:cheaper": "competitor", "obj:time": "not_using"}      # מה שהמודל הבין, בשפה של השימור
 _REASON_NAMES = {"price": "המחיר", "not_using": "לא משתמשים בשירות", "moving": "מעבר דירה או מרחק", "unhappy": "חוסר שביעות רצון",
@@ -40,8 +54,15 @@ class Retention:
                 return self._ask("phone", self.line("no_rush"))
             s.stage = "wrap"
             return Plan(scripted=self.line("read_first"))
+        if s.did("cancel") and s.stage == "process" and _HOLD_ON.search(text) and not _INSISTS.search(text):
+            return self._hold_on()
         if s.stage == "process" or _INSISTS.search(text) or "firm_no" in sig:
             return self._cancel()
+        if not s.offers_used and _FREEZE.search(text) and "question" not in sig and (offer := next((o for o in self.b.offers if _FREEZE.search(o.say)), None)):
+            s.cancel_reason, s.stage = "pause", "offer"          # מבקש להקפיא, ולא לעזוב. לא שואלים "מה קרה?", פשוט עושים
+            s.offers_used.append(offer.id)
+            s.released.append(offer.say)
+            return Plan(scripted=f"{self.line('freeze_ok')} {self.fill(offer.say)} {self.line('retention_activate')}")
         reasons = [k for k, pattern in _REASONS.items() if pattern.search(text)] or [r for k, r in _SENSED.items() if k in sig]
         if sig & {"cheapest", "discount"} and "price" not in reasons:
             reasons.append("price")
@@ -50,6 +71,8 @@ class Retention:
         short = len(text.split()) <= 12 and "question" not in sig and not sig & {"mood:angry", "mood:sad"}
 
         if s.stage == "reason":
+            if not reason and s.tries.get("reason") and _PRIVATE.search(text):
+                return self._cancel()
             if not reason and not s.tries.get("reason"):
                 s.tries["reason"] = 1
                 if short:
@@ -62,13 +85,25 @@ class Retention:
         if "what_now" in sig and s.offers_used:              # "אז מה עושים?"
             return Plan(scripted=self.line("retention_activate"))
         out = "cancel" in sig or bool(_OUT.search(text)) and not _STAY.search(text)
-        wants_out = out or "no" in sig
+        no = "no" in sig and not (reason and _HAVENT.match(text))      # "אין לי זמן לזה" הוא סיבה, ולא "לא"
+        wants_out = out or no
+        if s.offers_used and not out and s.tries.get("thinking") == s.turn - 1:      # "לשלוח לך את ההצעה בכתב?"
+            if "yes" in sig:
+                return self._in_writing()
+            if no or sig & {"obj:think", "obj:later", "obj:consult", "mood:happy"}:
+                s.stage, s.outcome = "wrap", s.outcome or "undecided"
+                return Plan(scripted=self.line("no_rush_call"), open=True)
+        if s.offers_used and not wants_out and "question" not in sig and not s.tries.get("thinking") and (_WITH_SOMEONE.search(text) or "obj:consult" in sig or s.tries.get("probe") and _THINK.search(text)):
+            s.tries["thinking"], s.outcome = s.turn, s.outcome or "undecided"
+            return Plan(scripted=self.line("retention_think"))
+        if s.offers_used and not out and "cancel" not in sig and _LONGER.search(text):
+            return self._more_than_that(text)
         if sig & {"discount", "cheapest"} and s.offers_used and not out and not self._answers("price"):      # "אין משהו יותר זול?"
             s.stage = "decide"
             return Plan(scripted=f"{self.line('retention_no_more')} {self.line('retention_decide')}")
         if s.offers_used and not wants_out and ("obj:send_info" in sig or _WRITTEN.search(text)):
             return self._in_writing()
-        if (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
+        if "question" not in sig and (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
             return self._keep()
         if "question" in sig and not wants_out and "cheapest" not in sig:
             return self._terms(text, sig)
@@ -82,7 +117,7 @@ class Retention:
             return self._offer(text, sig, short)
         if out:
             return self._cancel()
-        plan = self._probe() if not s.tries.get("probe") and "no" not in sig else self._decide()
+        plan = self._probe() if not s.tries.get("probe") and not no else self._decide()
         plan.sense = self._unclear(sig)
         return plan
 
@@ -90,15 +125,34 @@ class Retention:
         """האם יש לעסק הטבה שעוד לא הוצעה, ומתאימה לסיבה הזאת."""
         return any(reason in o.reasons and o.id not in self.s.offers_used for o in self.b.offers)
 
+    def _more_than_that(self, text: str) -> Plan:
+        """רוצה יותר ממה שההצעה נותנת: "אפשר חודשיים?". לא ממציאים ולא מסרבים, שואלים את הצוות ומפעילים בינתיים את מה שיש."""
+        s = self.s
+        said = self.line("offer_limit_again" if s.owed else "offer_limit")
+        s.stage, s.owed = "offer", " ".join(f"{s.owed}, {text}".strip(" ,").split())
+        self.store.add_gap(self.b.id, text, self.call_id, self.now())
+        return Plan(scripted=f"{said} {self.line('offer_meanwhile')}")
+
+    def _hold_on(self) -> Plan:
+        """הביטול כבר נרשם, והוא רוצה לחשוב. עוצרים אותו באמת, ולא רק אומרים."""
+        s = self.s
+        s.actions = [a for a in s.actions if a["kind"] != "cancel"]
+        self.act("cancel_held")
+        self.store.add_to_ticket(self.call_id, "cancel", "לא לבצע! הלקוח ביקש באותה שיחה לעצור את הביטול ולחשוב.")
+        s.stage, s.outcome, s.waiting = "wrap", "undecided", None
+        return Plan(scripted=self.line("cancel_held"), open=True)
+
     def _terms(self, text: str, sig: set[str]) -> Plan:
         """שאלה על ההצעה היא סימן טוב. את התנאים אומר הקוד, במילים שהעסק אישר, והמודל לא מנסח אותם."""
         s = self.s
         activate = self.line("retention_activate" if s.offers_used else "retention_check")
         if s.offers_used and self._is_so(text, " ".join(f"{o.say} {o.more}" for o in self.b.offers if o.id == s.offers_used[-1])):      # "זה קבוע לשנה, נכון?"
             return Plan(scripted=f"{self.line('right')} {activate}")
+        offer = next((o for o in self.b.offers if s.offers_used and o.id == s.offers_used[-1]), None)
+        if offer and _COSTS.search(text) and _FREE.search(f"{offer.say} {offer.more}"):      # "וזה עולה כסף?"
+            return Plan(scripted=f"{self.line('offer_free')} {activate}")
         if answer := self._known_answer(text, sig):
             return Plan(scripted=f"{answer} {activate}")
-        offer = next((o for o in self.b.offers if s.offers_used and o.id == s.offers_used[-1]), None)
         if offer:
             said = offer.more if offer.more and not s.tries.get("terms") else self.line("offer_terms", offer=offer.say.rstrip("."))
             s.tries["terms"] = 1
@@ -130,7 +184,12 @@ class Retention:
         left = [o for o in self.b.offers if o.id not in s.offers_used]
         offer: Offer | None = next((o for o in left if s.cancel_reason in o.reasons), None) or next((o for o in left if not o.reasons), None)
         if not offer:
-            return self._decide() if self.b.arguments.get(s.cancel_reason or "") else self._cancel()
+            if self.b.arguments.get(s.cancel_reason or ""):
+                return self._decide()
+            if s.tries.get("probe"):
+                return self._cancel()
+            s.tries["probe"], s.stage = 1, "decide"              # לפני שרושמים, מילה אנושית ושאלה אחת. מי שעונה "לא" מבוטל מיד
+            return Plan(scripted=f"{self.line(f'retention_{s.cancel_reason}')} {self.line('retention_anything')}", beat=0.4)
         s.offers_used.append(offer.id)
         s.released.append(offer.say)
         said, check = self.fill(offer.say), self.line("retention_check")
@@ -155,7 +214,8 @@ class Retention:
         s.stage, s.outcome = "kept", "retained"
         offer = next((o for o in self.b.offers if s.offers_used and o.id == s.offers_used[-1]), None)
         self.act("ticket", topic="הטבת שימור")
-        self.store.open_ticket(self.b.id, "retention", "להפעיל הטבת שימור", offer.say if offer else "", self.call_id, self.now(), s.name, s.phone)
+        asked = f' הלקוח ביקש: "{s.owed}"' if s.owed else ""
+        self.store.open_ticket(self.b.id, "retention", "להפעיל הטבת שימור", f"{offer.say if offer else ''}{asked}".strip(), self.call_id, self.now(), s.name, s.phone)
         kept = self.line("retention_kept")
         if not s.name or not s.phone:
             return Plan(scripted=f"{kept} {self._ask('name' if not s.name else 'phone').scripted}")

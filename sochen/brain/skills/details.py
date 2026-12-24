@@ -115,6 +115,9 @@ class Details:
             plan = self._after_details(skip_name=True)
             plan.scripted = f"{self.line('no_name')} {plan.scripted}"
             return plan
+        if "mood:angry" in sig and not self._given and s.tries.get("calm", 0) < 2:      # "זה לא בסדר": קודם מסכימים איתו
+            s.tries["calm"] = 2
+            return self._ask("name", self.line("agree_angry"))
         if "phone" in self._given:                          # ביקשנו שם, וקיבלנו מספר. גם זה פרט
             return self._ask("name", self.line("got_phone"))
         if sig & {"yes", "buy", "mood:happy"} and s.tries.get("name", 0) < 3:
