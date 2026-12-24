@@ -41,6 +41,7 @@ from .skills.service import Service
 from .skills.orders import Orders, fulfilment, instead
 from .skills.sales import COST, Sales
 from .skills.support import Support
+from .skills.usual import Usual, topic_of
 from .skills.visits import Visits
 from .state import State
 
@@ -134,7 +135,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -356,6 +357,8 @@ class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company
         """"שולחן בשביל חמישה, מחר בשמונה", "טיפול קטן ביום ראשון": בלי "אני רוצה", וברור מה הוא רוצה."""
         if sig - {"question", "when", "yes", "mood:happy", "greeting_only"} or self.s.booked or self.s.waiting or _ALREADY.search(text) or not find_when(text, self.now()):
             return False
+        if (hit := topic_of(text)) and hit[0].key == "hours":      # "אתם עובדים בשבת?"
+            return False
         about = _TIME_WORDS.sub(" ", text)
         if tokens(about) and self.know.answer(about).startswith("כן"):      # "טסט מחר", כשכתוב "אתם עושים טסט?" "כן"
             self.s.topic = self.s.topic or " ".join(about.split()).strip(" ,.?!")
@@ -369,7 +372,7 @@ class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company
         if sense.clear(sig) or not words or words <= 2 and sig & {"yes", "no", "greeting_only"} or self.s.waiting in ("who", "phone_ok", "info") \
                 or self.s.waiting in ("name", "phone") and (words <= 3 or find_phone(text)):
             return sense.Reading()
-        if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text)):
+        if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or topic_of(text, self.b.goal)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
         r = sense.read(text, self.s.mode, sig)
         if r.sure and r.sure.key in ("busy", "busy_now", "far", "later", "tried", "competitor") and "question" not in sig and self._meant(text):
@@ -877,9 +880,9 @@ class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company
         return self.line("nudge_more" if s.tries.get("more") else "anything_else")
 
     def _more(self, said: str) -> Plan:
-        """אחרי תשובה שואלים "עוד משהו?" פעם אחת בשיחה. בפעמים הבאות פשוט משאירים מקום."""
+        """אחרי תשובה שואלים "עוד משהו?" פעם אחת בשיחה. בפעמים הבאות, ואחרי "אברר", פשוט משאירים מקום."""
         s = self.s
-        if s.tries.get("more"):
+        if s.tries.get("more") or s.tries.get("unknown") == s.turn:
             return Plan(scripted=said, open=True)
         s.tries["more"] = 1
         return Plan(scripted=said, ask=self.line("anything_else"))
@@ -981,6 +984,8 @@ class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company
             return self.fill(self.know.answer(text)) or self._unknown(text, self.line("one_place" if self.b.area else "fallback_unknown", area=self.b.area))
         if "where" in sig and (place := self.know.answer("איפה אתם נמצאים")):
             return self._once(self.fill(place), text)
+        if usual := self._usual(text, sig):                  # חניה, תשלום, שעות, נגישות
+            return usual
         if "suits" in sig and (fits := self._suits(text)):
             return fits
         if "cheapest" in sig and self.b.cheapest:
@@ -1159,7 +1164,7 @@ class Director(Advice, Orders, PriceList, Safety, Line, Details, Visits, Company
 
     def _unknown(self, text: str, said: str, near: str = "") -> str:
         """אין תשובה, ואומרים את זה. השאלה נרשמת לבעל העסק, והלקוח יקבל אליה תשובה. ``near``: הדבר הקרוב שכן ידוע."""
-        self.s.owed = text
+        self.s.owed, self.s.tries["unknown"] = text, self.s.turn
         self.store.add_gap(self.b.id, text, self.call_id, self.now())
         return f"{said} {self.line('known_near')} {near}" if near else said
 

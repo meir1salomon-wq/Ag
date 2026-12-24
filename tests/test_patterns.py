@@ -43,3 +43,13 @@ def test_name_when_asked(said, name):
 def test_a_letter_in_the_middle_of_a_word_is_left_alone():
     assert rx("הכו?ל").search("זה הכל") and rx("הכו?ל").search("זה הכול")
     assert rx("צריכה? לדעת").search("אני צריך לדעת") and rx("צריכה? לדעת").search("אני צריכה לדעת")
+
+
+def test_no_two_skills_share_a_method_name():
+    """כל המיומנויות מתחברות למנהל שיחה אחד. שם זהה בשתיים מהן היה מחליף בשקט את ההתנהגות של אחת בשנייה."""
+    from collections import Counter
+
+    from sochen.brain.director import Director
+    names = Counter(n for skill in Director.__mro__[1:-1] for n, v in vars(skill).items() if callable(v) or isinstance(v, (staticmethod, classmethod, property)) if not n.startswith("__"))
+    assert {n for n, times in names.items() if times > 1} == set()
+    assert not {n for n in names if n in vars(Director)}

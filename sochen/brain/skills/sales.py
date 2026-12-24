@@ -287,6 +287,8 @@ class Sales:
 
     def _answered(self, answer: str, text: str) -> Plan:
         """תשובה, ואחריה השאלה שמקדמת. אם אין מה לשאול כרגע, פשוט משאירים ללקוח מקום."""
+        if self.s.tries.get("unknown") == self.s.turn:       # מי שלא קיבל תשובה לא רוצה לענות על שאלה
+            return Plan(scripted=answer, open=True)
         q = self._next_question(text)
         if answer.endswith("?"):                             # התשובה כבר נגמרת בשאלה משלה
             return Plan(scripted=answer)
@@ -608,6 +610,8 @@ class Sales:
         if asks and arg and not nth and not many and o.get("asked") and len(text.split()) <= 14:
             # "אני מרמת גן, זה רחוק?" היא שאלה, והתשובה של העסק באה ראשונה
             return Plan(scripted=self.fill(self._pick(f"asked_{kind}", o["asked"]), argument=arg), beat=0.4)
+        if asks and not arg and (told := self._usual(text, sig)):      # "יש לכם המלצות?", ולעסק אין תשובה כתובה לאמון
+            return self._answered(told, text)
         if kind in ("not_for_me", "trust") and not nth and "question" not in sig and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):
             s.used_needs.append(need)                         # "אני מפחדת מרופאי שיניים": העסק כתב בדיוק מה לומר למי שמפחד
             return Plan(scripted=f"{self.line('fear_heard')} {self.fill(need)}", ask=self._next_question(text), beat=0.5)

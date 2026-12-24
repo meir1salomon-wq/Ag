@@ -33,7 +33,8 @@ _SELDOM = ("support_go_on", "support_gift", "support_account", "support_lost", "
 
 
 # רק אצל עסק שמזמינים אצלו בטלפון
-_ORDERS = ("order_", "ask_address", "ask_street", "ask_city", "shipping_", "link_", "done_payment", "next_ordered")
+_ORDERS = ("order_", "ask_address", "ask_street", "ask_city", "shipping_", "link_", "done_payment", "next_ordered",
+           "pay_by_link", "pay_usually", "ships_", "collect_yes", "not_today", "stock_checked")
 
 
 def _often(key: str) -> bool:

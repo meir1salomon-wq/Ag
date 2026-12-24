@@ -19,6 +19,16 @@ PLACE = re.compile(rf"(?<![א-ת])(?:ש?(?:ב|ל|מ|וב|ול|ומ)?(?:{_ALL})|�
 _LIVES = re.compile(r"(?<![א-ת])(?:אני|אנחנו) (?:גרה?|גרים|מתגוררת?|מתגוררים)((?: (?!יש|אין|אתם|זה|האם|אפשר|מגיעים|ו?רציתי|ו?רוצה|ו?רוצים|ואתם|ויש|אז)[א-ת\"'-]+){1,6})")
 
 
+_PLAIN = re.compile(rf"(?:{_ALL}|{_ALSO})$")
+
+
+def place_in(text: str) -> str:
+    """"אתם שולחים לאילת?" ← "אילת"."""
+    hit = PLACE.search(text)
+    name = _PLAIN.search(hit[0]) if hit else None
+    return name[0] if name else ""
+
+
 def unplaced(text: str, own: str = "") -> str:
     """מחליף שם של יישוב ב"באזור", חוץ מהמקום של העסק עצמו (``own``)."""
     text = _LIVES.sub(" באזור ", text)

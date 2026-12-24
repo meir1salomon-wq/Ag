@@ -706,6 +706,8 @@ class Orders:
             or self._known_answer(text, sig | {"question"})
         if not answer:
             answer = self._unknown(text, self.line("order_question"))
+        elif s.tries.get("unknown") == s.turn:               # באמצע הזמנה התשובה מגיעה יחד עם הקישור, ולא בשיחה נפרדת
+            answer = self.line("order_question")
         if not s.basket:
             items = [self._item(k) for k in s.choices]
             s.waiting = "pick"

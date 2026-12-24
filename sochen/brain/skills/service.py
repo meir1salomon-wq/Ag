@@ -6,6 +6,7 @@ from ...hebrew.patterns import rx
 from ..business import Product
 from ..plan import Plan
 from .money import MY_CASE, figures
+from .usual import topic_of
 
 _COMPLAIN = rx(r"להתלונן|תלונה|מתלוננת?")
 # "השירות היה נוראי": עוד לא סיפר מה קרה. "חיכינו שעה לאוכל": כבר סיפר
@@ -30,6 +31,7 @@ _LEANS = rx(r"(?<![א-ת])(?:אולי|נראה|נשמע|הכי טוב|חשבתי
 _NTH = {0: rx(r"(?<![א-ת])הראשונה?(?![א-ת])"), 1: rx(r"(?<![א-ת])השני(?:ה|יה|יי?ה)?(?![א-ת])"), 2: rx(r"(?<![א-ת])השלישית?(?![א-ת])"), -1: rx(r"(?<![א-ת])האחרונה?(?![א-ת])")}
 
 _GIFT = rx(r"(?:לקנות|להזמין|לתת|להביא|מחפשת?|רוצה|רציתי|צריכה?|יש לכם|אפשר|זו|זאת|זה) (?:[א-ת]+ ){0,3}?(?:במתנה|מתנה|שובר(?:י מתנה)?|גיפט)(?! (?:אם|כש|לחצי|ל?חודש))")
+_VOUCHER = rx(r"(?:שובר|שוברים|כרטיס) ?(?:מתנה)?|גיפט")      # "יש לכם שובר מתנה?" שואל אם יש דבר כזה, ועוד לא מה לקנות
 _AGE = rx(r"(?<![א-ת])(?:בת|בן|בני) ה?[א-ת0-9]+(?: ו[א-ת]+)?")
 _HOW_GIVEN = rx(r"איך (?:היא |הוא |הם |הן |זה |את זה |אני )?(?:מקבל|נות|מגיע|עובד|מוסר|מביא|נראה|נראית)|(?:יש|זה|מקבלים) (?:[א-ת]+ )?(?:שובר|כרטיס|מודפס|מעטפה|גיפט)")
 _MY_PLAN = rx(r"מה (?:קורה|המצב|נסגר) עם ה[א-ת]+ (?:שלי|שלנו)[\s?.!]*$")
@@ -173,7 +175,7 @@ class Service:
         s = self.s
         if "upgrade" in sig and s.focus and s.tries.get("choose") and not s.waiting:      # "סבבה, תשדרג אותי", אחרי ששאל כמה זה
             return self._collect_choice(text, sig)
-        kind = "gift" if _GIFT.search(text) and not s.pitched else "go_on" if s.client and "buy" in sig and self.b.goal == "book" else "upgrade" if "upgrade" in sig else ""
+        kind = "gift" if _GIFT.search(text) and not s.pitched and not ("question" in sig and _VOUCHER.search(text)) else "go_on" if s.client and "buy" in sig and self.b.goal == "book" else "upgrade" if "upgrade" in sig else ""
         if not kind or s.waiting or s.mode in ("retention", "support") or s.did("ticket") or s.mode == "sales" and (s.learned or s.pitched or "question" in sig):
             return None
         if kind == "gift" and "question" in sig and self.know.answer(text):
@@ -322,6 +324,8 @@ class Service:
         if "praise" in sig and "question" not in sig and "buy" not in sig and s.tries.get("praise", 0) < 2:
             s.mode, s.client, s.tries["praise"] = "service", True, s.tries.get("praise", 0) + 1
             return Plan(scripted=self.line("praise" if s.tries["praise"] == 1 else "praise_again"), open=True)
+        if "account" in sig and "existing" not in sig and not s.client and "question" in sig and "לקבל" not in text and (hit := topic_of(text)) and hit[0].key == "invoice":
+            return None                                      # "אפשר חשבונית?" של מי שעוד לא קנה
         kind = next((k for k in ("lost_item", "account") if k in sig), "") or ("request" if "request" in sig and _MINE.search(text) else "")
         if not kind or self.know.answer(text):
             return None

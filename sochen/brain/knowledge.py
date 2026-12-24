@@ -16,7 +16,7 @@ from ..hebrew.places import unplaced
 _STOP = set("""
 של את על עם אם כי או גם זה זאת זו הוא היא הם אני אתם אתה אנחנו יש אין לא כן מה מי איך כמה מתי למה האם לי לך לו
 לנו לכם שלי שלך שלכם שלנו אז רק עוד כל יותר אפשר רוצה צריך צריכה היה להיות עכשיו פה שם אבל אליי אליך תגידי תגיד בעצם
-אצלכם אצלנו אליכם אלייך איתכם בשביל בכלל רגע טוב תודה שלום היי סתם לדעת לשאול רציתי שאלה אוקיי בסדר אה נו כאילו ממש משהו קורה קרה
+אצלכם אצלנו אליכם אלייך איתכם בשביל בכלל רגע טוב תודה שלום היי סתם לדעת לשאול רציתי שאלה אוקיי בסדר אה נו כאילו ממש משהו קורה קרה היום
 """.split())
 _SYN = {"עולה": "מחיר", "עלות": "מחיר", "תעריף": "מחיר", "מחירון": "מחיר", "עולים": "מחיר", "לבטל": "ביטול",
         "מבטלים": "ביטול", "לעזוב": "ביטול", "כתובת": "מיקום", "נמצאים": "מיקום", "ממוקמים": "מיקום", "איפה": "מיקום", "היכן": "מיקום",
@@ -68,8 +68,11 @@ _DIGIT = {"1": "אחד", "2": "שני", "3": "שלוש", "4": "ארבע", "5": "
 _EXTRA = re.compile(r"(?<![א-ת])(?:עוד|איזשהם|איזה) תשלומים|תשלומים (?:נוספים|אחרים)")      # "יש עוד תשלומים?" שואלת על עמלות, ו"אפשר בתשלומים?" על פריסה
 
 
+_FREE = re.compile(r"(?<![א-ת])(?:ללא|בלי)(?: שום)? (?:תשלום|עלות)(?![א-ת])")      # "איסוף ללא תשלום" לא מדבר על איך משלמים
+
+
 def tokens(text: str) -> list[str]:
-    text = _EXTRA.sub("עמלה", text)
+    text = _FREE.sub("חינם", _EXTRA.sub("עמלה", text))
     words = [_DIGIT.get(w, w) for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}|\d+", text.lower())]
     return [stem(w) for w in words if w not in _STOP and not (w[0] in "ושכ" and w[1:] in _STOP)]
 
@@ -88,11 +91,16 @@ _YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח|בהחלט)[,.] (?!אב�
 _WHAT_IS = re.compile(r"(?:^|[^א-ת])מה ז(?:ה|את|ו|אומרת) (?!כולל|עולה|אומר|נותן|בדיוק|בעצם)[א-ת]+\s*\??\s*$")
 
 
+def suited(question: str, answer: str) -> str:
+    """"כמה עולה המשלוח?" לא עונים "לא, המשלוח כלול", אלא "המשלוח כלול"."""
+    return _YES_FIRST.sub("", answer) if _HOW_MUCH.search(question) else answer
+
+
 class Knowledge:
     def __init__(self, facts: list[str], faq: list[tuple[str, str]] = (), rules: list[str] = ()):
         self.rules = [(set(tokens(r)), r) for r in rules]
         self.facts, self.own = facts, " ".join(facts)
-        self.faq = [(q - _SERVE or q, set(tokens(a)), a) for x, a in ((x, a) for q, a in faq for x in q.split("?")) if (q := set(tokens(x)))]      # כמה ניסוחים של אותה שאלה, בשורה אחת
+        self.faq = [(q - _SERVE or q, set(tokens(a)), a, x.strip()) for x, a in ((x, a) for q, a in faq for x in q.split("?")) if (q := set(tokens(x)))]      # כמה ניסוחים של אותה שאלה, בשורה אחת
         self.docs = [Counter(tokens(f)) for f in facts]
         self.lens = [sum(d.values()) for d in self.docs]
         self.avg = sum(self.lens) / max(1, len(self.lens)) or 1
@@ -102,29 +110,33 @@ class Knowledge:
 
         self.common, self.rare = df, max(self.idf.values(), default=1.0)
 
-    def answer(self, question: str) -> str:
-        """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה: רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
+    def answer(self, question: str, rules: bool = True) -> str:
+        """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה."""
+        return self.match(question, rules)[1]
+
+    def match(self, question: str, rules: bool = True) -> tuple[str, str]:
+        """(השאלה כמו שהעסק כתב אותה, התשובה): רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
         there = unplaced(question, self.own)                 # "יש סיבים בפתח תקווה?" היא "יש סיבים באזור שלי?"
         asked = set(tokens(_ASIDE.sub(" ", there)))
         asked = asked - (_LIGHT if there == question else _LIGHT - {"אזור"}) or asked
-        best, top = "", 0.0
+        best, top, wrote = "", 0.0, ""
 
         def w(words: set[str]) -> float:
             return sum(self.idf.get(t, self.rare) for t in words)      # מילה שלא מוכרת לעסק היא סימן לשאלה אחרת
         what_is = _WHAT_IS.search(question)                  # "מה זה נתב?" מבקש הסבר, ולא את מה שכתוב על הנתב
-        for q, a, text in self.faq:
+        for q, a, text, asks in self.faq:
             if not asked or not q or not asked & q or what_is and len(asked) == 1:
                 continue
             ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)
             if ours >= 0.5 and theirs >= 0.62 and ours + theirs > top:
-                best, top = text, ours + theirs
-        if not best and not what_is:                         # "אפשר לשלם באשראי?", "ואם ארצה להקפיא?": כתוב בכללים של העסק
+                best, top, wrote = text, ours + theirs, asks
+        if not best and not what_is and rules and asked != set(tokens("חינם")):      # "אז כל זה בחינם?" לא שואל על שום דבר מסוים. "אפשר לשלם באשראי?", "ואם ארצה להקפיא?": כתוב בכללים של העסק
             asked = asked - _LIGHT - _MAYBE_ONE_DAY or asked
             fit = [(w(asked & words) / w(asked), r) for words, r in self.rules if any(self.common[t] <= 2 for t in asked & words)]      # "המנוי" לבד מופיע בכל מקום
             top, best = max((x for x in fit if x[0] >= 0.8), default=(0.0, ""))
         if not best and (m := _SUCH_AS.search(question)):    # "ומה לגבי משהו מעשי, כמו חניה?"
-            return self.answer(m[1])
-        return _YES_FIRST.sub("", best) if _HOW_MUCH.search(question) else best      # "כמה עולה המשלוח?" לא עונים "לא, המשלוח כלול"
+            return self.match(m[1], rules)
+        return wrote, suited(question, best)
 
     def search(self, query: str, k: int = 2, min_score: float = 1.6, must: str = "") -> list[str]:
         q = set(tokens(query))
