@@ -17,7 +17,7 @@ export default async function customers(root) {
       h("section", { class: "card" }, h("header", {}, h("h2", {}, "מועדים קרובים"), next.length > 0 && file("bookings")),
         !next.length ? empty("אין מועדים קרובים", "מועד שהסוכן קובע עם לקוח נכנס לכאן, והשעה נתפסת.")
           : [...days].map(([d, list]) => h("div", { class: "day" }, h("h3", {}, fmt.day(`${d}T12:00`)), list.map((b) => h("div", { class: "slot" }, h("time", { class: "num" }, fmt.time(b.slot)),
-            h("div", { class: "grow" }, b.name || "ללא שם", " ", h("span", { class: "soft" }, b.what, b.people > 1 && ` · ${b.people} אנשים`, many && ` · ${app.name(b.business)}`)), b.phone && h("a", { href: `tel:${b.phone}` }, phone(b.phone)), button("ביטול", { class: "plain slim", onclick: () => cancel(b) }))), h("div", { style: { height: "10px" } })))),
+            h("div", { class: "grow" }, b.name || "ללא שם", " ", h("span", { class: "soft" }, b.what, b.people > 1 && ` · ${b.people} אנשים`, many && ` · ${app.name(b.business)}`), b.note && h("div", { class: "small soft" }, b.note)), b.phone && h("a", { href: `tel:${b.phone}` }, phone(b.phone)), button("ביטול", { class: "plain slim", onclick: () => cancel(b) }))), h("div", { style: { height: "10px" } })))),
       h("section", { class: "card" }, h("header", {}, h("h2", {}, "לקוחות"), w.leads.length > 0 && file("leads")),
         !w.leads.length ? empty("עוד אין לקוחות", "מי שמשאיר שם או טלפון בשיחה נשמר כאן, עם מה שעניין אותו.")
           : h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["שם", "טלפון", "מצב", "במה מתעניינים", "עדכון אחרון", ""].map((x, i) => h("th", { class: i === 2 || i === 4 ? "hide-narrow" : "" }, x)))),

@@ -59,6 +59,7 @@ _GROUPS = {"סטודנט": "סטודנטים", "סטודנטית": "סטודנט
 _ANSWER_NOW = rx(r"(?:רוצה|רוצים|צריכה?|אפשר|תגיד[יו]?|תנו?|תני|תענ[יו]|תענה) (?:לי |לקבל |לשמוע |לדעת )*(?:את )?(?:(?:ה?(?:תשובה|תשובות|מידע|פרטים)|זה) )(?:כבר |ממש )?(?:עכשיו|כאן|פה|במקום|מיד|ישר)(?![א-ת])")
 
 
+_YOU_SEND = rx(r"(?<![א-ת])(?:שולחת?|שולחים|תשלחי?|תשלחו|לשלוח)(?![א-ת])")
 _A_QUESTION = rx(r"^(?:שאלה|עדיף לשאול|טוב ששאלת)(?![א-ת])")
 DO_YOU = rx(r"(?<![א-ת])(?:אתם|אתן) [א-ת]+ים(?: [א-ת]+){0,2}\s*\?")
 
@@ -80,7 +81,7 @@ class Sales:
             return Plan(scripted=self.line("inside_which"))
         if kind in (None, "later", "time") and _ANSWER_NOW.search(text) and not self._known_answer(text, sig):      # "לא, אני רוצה את התשובה עכשיו"
             return Plan(scripted=self.line("answer_now" if s.owed else "inside_which"), open=True)
-        if s.tries.get("send_offer") == s.turn - 1 and "yes" in sig and not kind:      # "שאשלח לך את זה כתוב?" "כן"
+        if s.tries.get("send_offer") == s.turn - 1 and ("yes" in sig or _YOU_SEND.search(text)) and kind in (None, "send_info", "pressure"):      # "שאשלח לך את זה כתוב?" "כן", "את באמת שולחת?"
             s.objections["send_info"] = 1
             return self._objection("send_info", text, sig)
         if not kind and self.last_reply.endswith("?") and len(text.split()) <= 4 and (s.stage in ("match", "close") or s.refusals or s.objections):

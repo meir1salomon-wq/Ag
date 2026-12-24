@@ -1168,6 +1168,12 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
             return []
         return hits
 
+    def _by_name(self, text: str) -> Product | None:
+        """"מה בדיוק נכלל בתפריט של העסקית?": מילה מהשם של מוצר אחד, שאין בשם של אף מוצר אחר."""
+        names, asked = {p.id: set(tokens(p.name)) for p in self.b.products}, set(tokens(text))
+        hits = [p for p in self.b.products if asked & names[p.id] - set().union(*(n for i, n in names.items() if i != p.id))]
+        return hits[0] if len(hits) == 1 else None
+
     def _by_size(self, text: str) -> Product | None:
         """"החבילה הבסיסית", "המנוי הגדול": המוצר הזול או היקר מבין אלה שמשלמים עליהם באותה צורה."""
         if not (m := _SIZE.search(text)):
@@ -1203,7 +1209,7 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         """"מה אני מקבל ב-420 האלה?": מה כלול במוצר שמדברים עליו, וכמה יוצאת כל יחידה. רק מה שהעסק כתב, ופעם אחת לכל מוצר."""
         s, told = self.s, set(number_words(text))
         priced = [p for p in self.b.products if p.price]
-        p = next((p for p in priced if p.price in told), None) or next(iter(self._named(text, sure=True)), None) \
+        p = next((p for p in priced if p.price in told), None) or next(iter(self._named(text, sure=True)), None) or self._by_name(text) \
             or next((p for p in priced if p.id == (s.focus or (s.priced or [self.b.first_step])[0])), None) \
             or next((p for p in priced if not p.addon), None)      # נאמרו שני מחירים: מתחילים מהראשון
         inside = p and (p.details or self.fill(self.b.arguments.get("price", "")))
