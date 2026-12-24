@@ -127,7 +127,7 @@ def install(cfg: Config, model: str = "", yes: bool = False) -> int:
 
 
 def _report(speed) -> None:
-    _say(f"הלקוח יחכה לתשובה {speed.wait} (הקשבה {speed.hear}, חשיבה {speed.think}, דיבור {speed.speak}).")
+    _say(f"אומדן זמן העיבוד המקומי הוא {speed.wait} (הקשבה {speed.hear}, חשיבה {speed.think}, דיבור {speed.speak}).")
     _say(speed.verdict)
     if not speed.clear:
         _say(f"שימו לב: כשהסוכן הקשיב לעצמו הוא שמע \"{speed.heard}\". ייתכן שיש בעיה בקול או בתמלול.")

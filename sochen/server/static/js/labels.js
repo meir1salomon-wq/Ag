@@ -2,7 +2,7 @@
 import { h, icon } from "./ui.js";
 
 const OUTCOMES = {
-  booked: ["נקבע מועד", "good"], ordered: ["הזמנה", "good"], lead: ["התקבלו פרטים", "good"], solved: ["התקלה נפתרה", "good"], retained: ["לקוח שנשאר", "good"],
+  booked: ["נקבע מועד", "good"], ordered: ["בקשה לתשלום", "good"], lead: ["התקבלו פרטים", "good"], solved: ["התקלה נפתרה", "good"], retained: ["לקוח שנשאר", "good"],
   callback: ["לחזור ללקוח", "warn"], ticket: ["עבר לטיפול", "warn"], info_sent: ["לשלוח פרטים", "warn"], cancelled: ["בקשת ביטול", "bad"],
   transferred: ["הועבר לנציג", ""], info: ["קיבל תשובות", ""], not_interested: ["אין עניין", ""], undecided: ["עוד מתלבט", ""], opt_out: ["לא להתקשר יותר", "bad"],
   visit_cancelled: ["ביטל מועד", "warn"], no_answer: ["אין מענה", ""], voicemail: ["תא קולי", ""], busy: ["תפוס", ""], wrong_number: ["טעות במספר", ""], bad_number: ["מספר לא תקין", "bad"],
@@ -36,6 +36,6 @@ export const QUEUE = { waiting: "ממתין", calling: "בשיחה", done: "בו
 
 /** מה הסוכן כבר עשה בשיחה, במילים. */
 export const action = (a) => ({
-  book: `נקבע: ${a.what ?? "מועד"}`, callback: `לחזור ללקוח ${a.when ?? ""}`, payment_link: "לשלוח קישור לתשלום", send_info: "לשלוח פרטים", solved: "התקלה נפתרה",
+  book: `נקבע: ${a.what ?? "מועד"}`, callback: `לחזור ללקוח ${a.when ?? ""}`, order_withdrawn: "בקשת ההזמנה נעצרה", payment_link: "לשלוח קישור לתשלום", send_info: "לשלוח פרטים", solved: "התקלה נפתרה",
   ticket: `נפתחה פנייה${a.topic ? `: ${a.topic}` : ""}`, cancel: "נרשמה בקשת ביטול", do_not_call: "המספר נחסם לשיחות יוצאות", transfer: "הועבר לנציג", emergency: "הופנה למוקד חירום",
 }[a.kind] ?? a.kind);

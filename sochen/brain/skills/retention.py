@@ -58,7 +58,29 @@ _REASON_NAMES = {"price": "המחיר", "not_using": "לא משתמשים בשי
                  "competitor": "הצעה של מישהו אחר", "pause": "הפסקה זמנית"}
 
 
+# "לא, תבטלי" הוא אישור אפשרי. "לא רוצה לבטל" שולל את הפעולה עצמה.
+_DENY_CANCEL = rx(r"(?:לא|אין לי כוונה) (?:ממש |בכלל |כרגע |באמת )?"
+                  r"(?:(?:רוצה|רוצים|רוצות|מעוניי?(?:ן|נת|נים|נות)|מתכוו(?:ן|נת|נים|נות)|ביקשתי|ביקשנו|צריך|צריכה|בא לי) )?"
+                  r"(?:בכלל |כרגע |שתנסו )?(?:לבטל|להתנתק|לעזוב|בביטול|שתבטל[יו]?|שתנתק[יו]?)|"
+                  r"(?:אל|לא) (?:תבטל[יו]?|תנתק[יו]?)|(?:החלטתי|החלטנו|מעדיפה?|רוצה) (?:שלא לבטל|לא להתנתק)")
+_KEEP = rx(r"(?:החלטתי|החלטנו|בסוף אני רוצה|בעצם אני רוצה) (?:כן )?להישאר")
+
+
 class Retention:
+    def _declines_cancel(self, text: str, sig: set[str]) -> Plan | None:
+        s = self.s
+        if not (_DENY_CANCEL.search(text) or _KEEP.search(text) and (s.leaving or "cancel" in sig)):
+            return None
+        if s.waiting in ("drop", "late") and s.booked:
+            s.waiting, s.visit, s.stage = None, "", "wrap"
+            return Plan(scripted=self.line("visit_kept"), open=True, again=True)
+        s.leaving = False
+        if s.did("cancel"):
+            return self._hold_on()
+        if s.mode == "retention":
+            s.waiting, s.stage, s.cancel_reason = None, "wrap", ""
+        return Plan(scripted=self.line("no_cancel"), open=True, again=True)
+
     def _retention(self, text: str, sig: set[str]) -> Plan:
         s = self.s
         s.leaving = s.leaving or "cancel" in sig or bool(_OUT.search(text)) and "question" not in sig
@@ -214,9 +236,10 @@ class Retention:
     def _hold_on(self) -> Plan:
         """הביטול כבר נרשם, והוא רוצה לחשוב. עוצרים אותו באמת, ולא רק אומרים."""
         s = self.s
+        s.leaving = False
         s.actions = [a for a in s.actions if a["kind"] != "cancel"]
         self.act("cancel_held")
-        self.store.add_to_ticket(self.call_id, "cancel", "לא לבצע! הלקוח ביקש באותה שיחה לעצור את הביטול ולחשוב.")
+        self.store.withdraw_cancel(self.call_id)
         s.stage, s.outcome, s.waiting = "wrap", "undecided", None
         return Plan(scripted=self.line("cancel_held"), open=True)
 

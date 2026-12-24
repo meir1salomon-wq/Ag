@@ -25,6 +25,7 @@ from .guard import unwritten, written
 from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
+from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, Details
 from .skills.line import Line, about_line
@@ -34,6 +35,7 @@ from .skills.outbound import Outbound
 from .skills.retention import Retention
 from .skills.safety import Safety
 from .skills.service import Service
+from .skills.orders import Orders
 from .skills.sales import COST, Sales
 from .skills.support import Support
 from .skills.visits import Visits
@@ -121,7 +123,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Advice, Orders, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -298,6 +300,10 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         self.focus(text)
         text = signals.without_denied(text)
         sig = self._detect(text)
+        # חירום קודם לאיסוף פרטים, למודל, למילות גישור ולתגובות כמו "מזל טוב".
+        if danger := self._danger(text, sig):
+            self.heard, self._turn = sense.Reading(), None
+            return danger
         if s.turn == 1:
             sig.discard("repair")                            # "כבר ביקשתי לבטל לפני שבועיים": זה לא משהו שפספסנו בשיחה הזאת
         if s.mode in ("", "sales", "service") and "repair" not in sig:
@@ -375,7 +381,7 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         return Plan(scripted=self._unknown(text, self.line("fallback_unknown")), open=True)
 
     def _decide_move(self, text: str, sig: set[str]) -> Plan:
-        plan = self._must(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
+        plan = self._must(text, sig) or self._advice(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
         plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig)
@@ -522,6 +528,8 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
                 and not signals.detect(parts[0]) and (signals.is_question(rest := " ".join(parts[1:])) or AND_SO.match(rest)):      # "דודי חזן. מתי הוא יתקשר?"
             named, sig = parts[0], set()
         busy = sig & _NOT_A_NAME and first not in KNOWN and not ph      # "חייבתם אותי פעמיים", כשחיכינו לשם
+        if s.order_step and ("question" in sig or any(k.startswith("obj:") for k in sig)):
+            return
         nm = find_name(named, asked=bool(s.waiting in ("name", "phone") or ph or alone) and not s.name and not busy)
         if nm and (nm.split()[0] in KNOWN or stem(nm.split()[0]) not in self.vocabulary):      # "המחיר ומה כלול" הן מילים של העסק, ולא שם
             if nm != s.name:
@@ -535,10 +543,10 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         if "voicemail" in sig and s.turn <= 2:
             s.outcome = "voicemail"
             return Plan(scripted=self.line("voicemail", reason=self._why()) if self.direction == "outbound" else self.line("goodbye"), end=True)
-        if danger := self._danger(text, sig):
-            return danger
         if "opt_out" in sig:
             return self._opt_out()
+        if refusal := self._declines_cancel(text, sig):
+            return refusal
         if "wrong_number" in sig and s.turn <= 3:
             s.outcome = "wrong_number"
             return Plan(scripted=self.line("wrong_number"), end=True)
@@ -571,7 +579,7 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
             return Plan(scripted=f"{self.line('record_off')} אז {self._resume()}")
         if "recorded" in sig:
             return Plan(scripted=f"{self.line('record_yes' if self.b.compliance.get('recording', True) else 'record_no')} אז {self._resume()}")
-        return None
+        return self._order_turn(text, sig)
 
     def _courtesy(self, text: str, sig: set[str]) -> Plan | None:
         """"מה נשמע?", "אפשר לשאול משהו?": עונים מיד וכמו בן אדם, ואם נאמר גם משהו ענייני ממשיכים ישר אליו."""
@@ -1184,7 +1192,7 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
 
     def _price_again(self, told: list[Product]) -> str:
         """שאלו שוב על מחיר שכבר נאמר, אז מה שחסר ללקוח הוא התמונה: מה זה כולל, או מה בא אחריו."""
-        if (extra := next((p for p in self.b.products if p.id == self.s.tries.get("addon")), None)) and told[0].price and extra.per == told[0].per:
+        if (extra := next((p for p in self.b.products if p.id == self.s.addon_id), None)) and told[0].price and extra.per == told[0].per:
             return self.line("price_total", main=told[0].spoken, extra=f"{extra.name} ב-{_num(extra.price)}", total=f"{told[0].price + extra.price:g}", per=extra.per)
         after = [p for p in self.b.products if p.price and not p.addon and p.price > told[-1].price and p.id not in self.s.priced]
         more = self.line("price_next" if told[0].id == self.b.first_step else "price_up", next=min(after, key=lambda p: p.price).spoken) if after else f"{told[0].details.rstrip('.')}." if told[0].details and not self._told(told[0].details) else ""

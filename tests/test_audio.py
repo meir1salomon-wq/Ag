@@ -75,3 +75,16 @@ def test_recording_is_stereo_and_small(tmp_path):
     size = wav.stat().st_size
     out = compress(wav)
     assert out.exists() and (out.suffix == ".wav" or out.stat().st_size < size / 4)
+
+
+def test_chunk_boundary_prefers_quiet_and_never_loses_samples():
+    from sochen.voice.ear import Ear, TICK
+
+    ear = Ear(lambda frame: 0.99)
+    frames = np.arange(1, 61, dtype=np.float32)[:, None] * np.ones((1, 512), np.float32)
+    frames[24] = 0
+    for frame in frames:
+        ear.push(frame)
+    chunk = ear.take_chunk(30 * TICK)
+    assert len(chunk) == 25 * 512
+    np.testing.assert_array_equal(np.concatenate([chunk, ear.audio()]), frames.flatten())

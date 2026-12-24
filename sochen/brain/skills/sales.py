@@ -368,12 +368,15 @@ class Sales:
 
     # ---- המלצה
 
-    def _fit(self, asked: bool = False, sure: bool = False) -> Product | None:
+    def _fit(self, asked: bool = False, sure: bool = False, unrestricted: bool = False) -> Product | None:
         """המוצר להמליץ עליו: הצעד הראשון שהעסק הגדיר, ואם אין אז מה שהכי מתאים למה שהלקוח סיפר.
 
         ``asked``: הלקוח ביקש המלצה בעצמו, אז מה שהוא סיפר חשוב יותר מהצעד הראשון. ``sure``: רק מוצר שהלקוח ממש תיאר את עצמו כמי שצריך אותו.
         """
         main = [p for p in self.b.products if not p.addon]
+        if self.s.budget is not None and not unrestricted:
+            main = [p for p in main if p.price is not None and p.price <= self.s.budget
+                    and (not self.s.monthly_budget or p.monthly)]
         all_said = " . ".join(self.said)
         # מילה שמופיעה בשאלות של העסק עצמו ("כמה אנשים אתם בבית?") לא מעידה על הלקוח
         said = set(tokens(all_said)) - set(tokens(" ".join([self.b.category, *self.b.discovery])))
@@ -388,12 +391,13 @@ class Sales:
 
     def _recommendation(self, product: Product) -> str:
         """דבר אחד, במילים של העסק: מה חשוב ללקוח הזה, ומה ממליצים."""
-        price = f"{_num(product.price)} ₪ {product.per}".strip() if product.price else "ללא עלות"
+        self.s.recommended = product.id
+        price = f"{_num(product.price)} ₪ {product.per}".strip() if product.price else "ללא עלות" if product.price == 0 else "לפי הצעת מחיר"
         need = [x for x in self._needs(" . ".join(self.said)) if x not in self.s.used_needs][:1]
         self.s.used_needs += need
         told = need or self._told(product.details)            # שאל קודם "מה זה כולל?", ושמע. ומי ששמע איך זה עוזר לו לא צריך באותה נשימה גם את הפרטים
         extra = self._addon()
-        parts = [*need, self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price), extra or ("" if told else product.details)]
+        parts = [*need, self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price), extra or ("" if told else product.benefit or product.details)]
         return self.fill(" ".join(x for x in parts if x))
 
     def _addon(self) -> str:
@@ -403,7 +407,10 @@ class Sales:
         p = next((p for p in self.b.products if p.addon and p.price and p.id not in self.s.priced and (len(words & set(tokens(p.fits))) >= 2 or any(self._means(" . ".join(self.said), m) for m in p.match))), None)
         if not p:
             return ""
-        self.s.tries["addon"] = p.id
+        base = next((item for item in self.b.products if item.id == self.s.focus), None)
+        if base and base.price is not None and self._over_budget([base, p]):
+            return ""
+        self.s.addon_id = p.id
         return f"{self.line('recommend_addon', name=p.name, price=f'{p.price:g} ₪ {p.per}'.strip())} {p.details}".strip()
 
     def _recommend(self, text: str, sig: set[str]) -> Plan:
@@ -442,16 +449,14 @@ class Sales:
         gift = "gift" in s.themes
         if self.b.goal == "book" and not gift:
             return self._offer_slots(text, sig)
+        if self.b.goal == "order" and "leave_details" not in sig:
+            return self._start_order(text)
         main = [p for p in self.b.products if not p.addon]
         if not gift and "leave_details" not in sig and not s.focus and not s.pitched and len(main) > 1 and not s.tries.get("which") and (q := self._discovery(text)):
             s.tries["which"], s.stage = 1, "discover"           # רוצה להתחיל, ועוד לא ברור עם מה. שאלה אחת, והמלצה
             return Plan(scripted=f"{self.line('close_which')} {self.fill(q)}")
         if focus := next((p for p in self.b.products if p.id == s.focus), None):
             s.topic = f"{focus.name}. {s.topic}" if focus.name not in s.topic else s.topic
-        if self.b.goal == "order" and not s.did("payment_link"):
-            self.act("payment_link", topic=s.topic)
-            self.store.open_ticket(self.b.id, "order", "לשלוח קישור לתשלום", s.topic, self.call_id, self.now(), s.name, s.phone)
-            s.outcome = "ordered"
         s.outcome = s.outcome or "lead"
         if s.phone and s.name and s.phone_confirmed and self.b.goal != "order" and "buy" in sig:      # הפרטים כבר אצלנו, ועכשיו הוא גם החליט
             self._lead("רוצה לסגור")
@@ -459,7 +464,7 @@ class Sales:
             return Plan(scripted=f"{self.line('close_done')} {self.line('anything_else')}")
         if s.phone and s.name:
             return self._after_details()
-        say = say or self.line("close_gift" if gift else "close_order" if self.b.goal == "order" else "close_now" if _RIGHT_NOW.search(text) else "close_lead")
+        say = say or self.line("close_gift" if gift else "close_now" if _RIGHT_NOW.search(text) else "close_lead")
         return self._ask("phone" if s.name else "name", say)
 
     def _said(self, kind: str, nth: int) -> str:

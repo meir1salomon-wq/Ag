@@ -119,6 +119,7 @@ def test_old_database_gets_the_new_columns(tmp_path):
     db.close()
     s = Store(f)
     assert s.call("x")["wave"] is None
+    assert s.call("x")["answer_wait"] is None
     s.add_gap("a", "יש חניה?", "y", NOW)
     assert s.gaps("a")[0]["times"] == 2
     s.close()
@@ -129,3 +130,13 @@ def test_one_lead_per_phone_keeps_known_details(store):
     store.save_lead("a", "c2", NOW, phone="0501234567", status="נקבעה פגישה")
     (lead,) = store.leads("a")
     assert lead["name"] == "דנה" and lead["status"] == "נקבעה פגישה" and lead["interest"] == "פילאטיס"
+
+
+def test_stats_separate_first_sound_from_answer(store):
+    for i in range(3):
+        call(store, str(i), wait=0.6)
+    store.update_call("0", answer_wait=1.0)
+    store.update_call("1", answer_wait=2.0)
+    stats = store.stats("a", 7, NOW)
+    assert stats["wait"] == 0.6 and stats["answer_wait"] == 1.5
+    assert store.call("2")["answer_wait"] is None

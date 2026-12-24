@@ -85,7 +85,9 @@ class Conversation:
         if name:
             self.state.name, self.state.gender = name, name_gender(name)
         self.director.reason = reason
-        self.system = {"role": "system", "content": system_prompt(business)}
+        self.economy = getattr(llm, "economy", False)
+        self.requests = {"warm": 0, "intent": 0, "reply": 0, "summary": 0}
+        self._system: dict | None = None
         self.history: list[dict] = []
         self.ended = False
         self.transfer = False
@@ -124,6 +126,12 @@ class Conversation:
     def _customer_said(self) -> str:
         return " ".join(m["content"] for m in self.history if m["role"] == "user")
 
+    @property
+    def system(self) -> dict:
+        if self._system is None:
+            self._system = {"role": "system", "content": system_prompt(self.b)}
+        return self._system
+
     def _messages(self, note: str = "") -> list[dict]:
         hist = [dict(m) for m in self.history[-28:]]
         if note and hist and hist[-1]["role"] == "user":
@@ -150,7 +158,9 @@ class Conversation:
 
     async def warm(self) -> None:
         await asyncio.to_thread(said)
-        await self.llm.warm(self._messages())
+        if not self.economy:
+            self.requests["warm"] += 1
+            await self.llm.warm(self._messages())
 
     async def reply(self, text: str) -> AsyncIterator[Say]:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
@@ -226,6 +236,7 @@ class Conversation:
         try:
             async with asyncio.timeout(self.think_within):
                 note = f"{sense.ask(heard.options, text)}\nלכתוב רק אותה, בלי תשובה."
+                self.requests["intent"] += 1
                 async with contextlib.aclosing(self.llm.stream(self._messages(note), max_tokens=10, temperature=0.0)) as pieces:
                     async for piece in pieces:
                         head += piece
@@ -270,6 +281,7 @@ class Conversation:
             violation, words, sounds, hanging = None, 0, "", False
             stream = SentenceStream(hurry=self.hurry)
             asked_for = f"{note}\n{sense.ask(self.director.heard.options, customer)}" if plan.sense else note
+            self.requests["reply"] += 1
             raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
             sentences = self._sentences(self._untag(raw, plan), stream)
             try:
@@ -383,6 +395,8 @@ class Conversation:
 
     def interrupted(self, heard: str) -> None:
         """הלקוח קטע את הסוכן. בהיסטוריה נשאר רק מה שהוא באמת שמע."""
+        if self.state.order_step:
+            self.state.order_turn = 0
         heard = heard.strip()
         for m in reversed(self.history):
             if m["role"] == "assistant":
@@ -407,7 +421,7 @@ class Conversation:
             return ""
         mark, count, turn = self._undo
         self._undo = None
-        if len(self.state.actions) != len(mark[0].actions) or len(self.history) <= count:
+        if self.state.actions != mark[0].actions or len(self.history) <= count:
             self.abandon()
             self.interrupted("")
             return ""
@@ -432,6 +446,8 @@ class Conversation:
 
     def silence(self) -> Say:
         """הלקוח שותק. אם השארנו לו מקום, ממשיכים מעצמנו. אחרת בודקים פעמיים שהוא על הקו, ובשלישית נפרדים."""
+        if self.state.order_step:
+            self.state.order_turn = 0  # "כן" אחרי "שומעים אותי?" אינו אישור להזמנה
         if self._gave_room():
             self.last_plan.open = False
             text = self.director.nudge(self.last_plan.later)
@@ -475,6 +491,8 @@ class Conversation:
         return 6.5 if self.state.waiting or self.director.last_reply.rstrip().endswith("?") else 9.0
 
     def not_heard(self) -> Say:
+        if self.state.order_step:
+            self.state.order_turn = 0
         text = self.director.line("not_heard")
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": "scripted"})
         return self.say(text, "scripted")
@@ -495,7 +513,10 @@ class Conversation:
         if not s.outcome:
             refused = s.refusals and s.objections.keys() & {"not_interested", "no_need"}
             s.outcome = "no_answer" if not s.turn else "not_interested" if refused else "info"
-        if s.phone and s.turn and s.mode == "sales" and not (s.booked or s.outcome in ("opt_out", "minor", "wrong_number")):
+        # מסירת מספר לאימות הזמנה אינה בקשת שיווק אחרי שהלקוח ויתר או ניתק.
+        draft_only = s.order_started and s.outcome not in ("lead", "callback")
+        if (s.phone and s.turn and s.mode == "sales" and not draft_only and not s.booked
+                and s.outcome not in ("opt_out", "minor", "wrong_number", "ordered") and not s.did("order_withdrawn")):
             self.director._lead("התעניינות" if s.outcome != "not_interested" else "לא מעוניין")
         if s.callback_ok and s.phone and not s.did("callback") and s.outcome not in ("opt_out", "not_interested", "booked"):
             s.outcome = "callback"
@@ -504,17 +525,18 @@ class Conversation:
             self.store.open_ticket(self.b.id, "question", "להחזיר תשובה ללקוח", s.owed, self.id, self.now(), s.name, s.phone)
         self.store.fill_contact(self.id, s.name, s.phone)
         summary = {"summary": self._plain_summary(), "interest": s.topic, "next_step": ""}
-        if summarize and s.turn >= 2:
+        if summarize and s.turn >= 2 and (not self.economy or self.requests["reply"]) and not (s.did("payment_link") or s.did("order_withdrawn")):
             talk = "\n".join(f"{'לקוח' if m['role'] == 'user' else 'נציג'}: {m['content']}" for m in self.history)
             ask = ("לפניך תמלול שיחת טלפון. לסכם אותה לבעל העסק, רק לפי מה שנאמר, בלי להמציא.\n"
                    "summary: עד שני משפטים, מה הלקוח רצה ומה סוכם. interest: במה הוא מתעניין. next_step: מה צריך לעשות עכשיו, או ריק.\n\n" + talk)
             try:
+                self.requests["summary"] += 1
                 made = await self.llm.json([{"role": "user", "content": ask}], SUMMARY_SCHEMA, 260)
                 summary |= {k: v for k, v in made.items() if v}
             except LLMError as e:
                 log.warning("סיכום אוטומטי נכשל: %s", e)
         ended = self.now()
-        state = s.snapshot() | {"violations": self.violations}
+        state = s.snapshot() | {"violations": self.violations, "model_requests": self.requests}
         import json as _json
         self.store.update_call(self.id, ended=ended.isoformat(timespec="seconds"), seconds=(ended - self.started).total_seconds(),
                                mode=s.mode, stage=s.stage, outcome=s.outcome, gender=s.gender, name=s.name, phone=s.phone,
@@ -528,7 +550,7 @@ class Conversation:
         if s.outcome == "retained":
             bits.append("רצה לבטל, ונשאר לקוח.")
         if s.outcome == "undecided":
-            bits.append("חשב לבטל, ועוד לא החליט. שום דבר לא בוטל.")
+            bits.append("חשב לבטל, ועוד לא החליט. שום דבר לא בוטל." if s.mode == "retention" else "ביקש זמן לחשוב על ההצעה.")
         bits += [text for kind, text in _DONE.items() if s.did(kind)]
         if s.booked:
             bits.append(f"נקבע {self.director.calendar().what} ל-{s.booked.start:%d.%m בשעה %H:%M}.")
@@ -539,7 +561,8 @@ class Conversation:
         return " ".join(bits) or "הלקוח לא אמר מה הוא צריך."
 
 
-_DONE = {"visit_moved": "העביר את המועד שלו.", "visit_cancelled": "ביטל את המועד שקבע.", "cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "הזמין, וצריך לשלוח לו קישור לתשלום.",
+_DONE = {"visit_moved": "העביר את המועד שלו.", "visit_cancelled": "ביטל את המועד שקבע.", "cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "אישר בקשה לקישור לתשלום. טרם אומת תשלום.",
+         "order_withdrawn": "ביקש לעצור את ההזמנה. הבקשה הפתוחה נעצרה.",
          "send_info": "ביקש פרטים בהודעה.", "ticket": "נפתחה פנייה לטיפול.", "solved": "התקלה נפתרה בשיחה.",
          "transfer": "הועבר לנציג.", "do_not_call": "ביקש שלא יתקשרו אליו."}
 

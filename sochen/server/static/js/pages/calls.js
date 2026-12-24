@@ -85,7 +85,8 @@ async function detail(root, id) {
     ["טלפון", c.phone && phone(c.phone)], ["אימייל", st.email], ["סוג השיחה", mode(c.mode)], ["במילים של הלקוח", st.topic],
     ["מה חשוב לו", (st.learned ?? []).map(([q, a]) => h("div", {}, a, h("div", { class: "small soft", style: { fontWeight: 400 } }, q)))],
     ["מה עיכב", Object.keys(st.objections ?? {}).map(objection).join(", ")], ["מה נעשה", (st.actions ?? []).map((a) => h("div", {}, action(a), a.kind === "book" && a.slot && `, ${fmt.when(a.slot)}`))],
-    ["מה עכשיו", st.next_step], ["זמן עד תשובה", c.wait !== null && `${fmt.num(c.wait)} שניות`],
+    ["מה עכשיו", st.next_step], ["זמן עד תשובה", c.answer_wait != null && `${fmt.num(c.answer_wait)} שניות`],
+    ["זמן עד קול ראשון", c.wait !== null && `${fmt.num(c.wait)} שניות`],
   ].filter(([, v]) => v && v.length !== 0);
 
   const block = () => ask({

@@ -12,6 +12,7 @@ import logging
 import random
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import Any, Protocol
 
 import numpy as np
@@ -81,6 +82,8 @@ class VoiceSession:
         self._frames: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
         self._turn: asyncio.Task | None = None
         self._guess: asyncio.Task | None = None      # תמלול מוקדם של האמירה הנוכחית
+        self._chunk: asyncio.Task[Heard] | None = None
+        self._chunk_failed = False
         self._prefix: list[str] = []                 # חלקים שכבר תומללו מתוך אמירה ארוכה
         self._carry = ""                             # דברי לקוח שהתשובה עליהם בוטלה כי הוא המשיך לדבר
         self._warm: asyncio.Task | None = None
@@ -98,7 +101,8 @@ class VoiceSession:
         self._hint = conv.b.hotwords()
         conv.think_within = self.tempo.react
         conv.hurry = lambda: self.player.remaining < 0.6
-        self.waits: list[float] = []                 # זמן מסוף דברי הלקוח עד תחילת התשובה
+        self.answers: list[float] = []               # בלי גישור ובלי הקדמה
+        self.waits: list[float] = []                 # זמן מסוף דברי הלקוח עד הצליל הראשון, כולל גישור
         self.closed = False
         self.reason = ""
 
@@ -138,7 +142,7 @@ class VoiceSession:
                     self.hangup("השיחה הגיעה לאורך המרבי")
         finally:
             self.closed = True
-            tasks = [t for t in (self._turn, self._guess, self._warm, playing) if t]
+            tasks = [t for t in (self._turn, self._guess, self._chunk, self._warm, playing) if t]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -156,11 +160,12 @@ class VoiceSession:
             else:                                    # ענה מישהו אחר, הקו נותק לפני הגילוי הנאות, או שהלקוח ביקש. לא שומרים
                 raw.unlink(missing_ok=True)
         result = await self.conv.finish()
-        waits = sorted(self.waits)
+        wait = round(median(self.waits), 2) if self.waits else None
+        answer = round(median(self.answers), 2) if self.answers else None
         self.conv.store.update_call(self.conv.id, recording=str(path) if path else None,
                                     wave=json.dumps(self.recorder.outline()) if path else None,
-                                    wait=round(waits[len(waits) // 2], 2) if waits else None)
-        return result | {"wait": waits[len(waits) // 2] if waits else None, "reason": self.reason}
+                                    wait=wait, answer_wait=answer)
+        return result | {"wait": wait, "answer_wait": answer, "reason": self.reason}
 
     async def _next_frame(self) -> np.ndarray:
         try:
@@ -250,8 +255,32 @@ class VoiceSession:
         if ear.run > 0:
             self._story += TICK
 
+        if self._chunk and self._chunk.done():
+            try:
+                part = self._chunk.result()
+                if is_noise(part.text, part.no_speech, part.logprob):
+                    self._chunk_failed = True
+                else:
+                    self._prefix.append(part.text)
+            except Exception:
+                log.exception("תמלול חלק מהאמירה נכשל")
+                self._chunk_failed = True
+            self._chunk = None
+
         if ear.quiet < tempo.peek:
-            self._forget_guess()                     # הלקוח המשיך לדבר, התמלול המוקדם כבר לא שלם
+            self._forget_guess()
+            if (audio := ear.take_chunk(tempo.long)) is not None:
+                if self._chunk:
+                    # התמלול מפגר ביותר מחלון שלם. לא מריצים פעולה על תור שחסרות בו מילים.
+                    self._chunk_failed = True
+                elif not self._chunk_failed:
+                    self._chunk = asyncio.create_task(self.stt.transcribe(audio, self._hint))
+            return
+        if self._chunk_failed:
+            if ear.quiet >= 0.6 and not await self._drop():
+                await self._speak_now(self.conv.not_heard())
+            return
+        if self._chunk:
             return
         if not self._guess:
             self._guess = asyncio.create_task(self.stt.transcribe(ear.audio(), self._hint))
@@ -267,6 +296,11 @@ class VoiceSession:
             if not await self._drop():
                 await self._speak_now(self.conv.not_heard())
             return
+        if self._prefix and is_noise(heard.text, heard.no_speech, heard.logprob):
+            # גם סוף חסר עלול להפוך את הכוונה. מבקשים חזרה במקום לבצע פקודה חלקית.
+            if not await self._drop():
+                await self._speak_now(self.conv.not_heard())
+            return
         text = " ".join([*self._prefix, heard.text]).strip()
         if await self._only_sound(text, heard):
             return
@@ -279,11 +313,6 @@ class VoiceSession:
             await self._heard(text, heard, speak)
         elif ear.quiet > 0.3 and completeness(text) == INCOMPLETE and not s.waiting:
             await self._nod()
-        elif ear.voiced > tempo.long and heard.text:
-            self._prefix.append(heard.text)
-            ear.keep_tail()
-            self._forget_guess()
-            ear.voiced = 0.0
 
     def _own_voice(self, seconds: float) -> bool:
         """האם מה שנשמע הוא הסוכן עצמו, שחזר דרך הרמקול."""
@@ -332,6 +361,10 @@ class VoiceSession:
         """מה שנשמע לא היה אמירה של הלקוח. ממשיכים מאיפה שהיינו. מחזיר True אם יש תשובה בדרך."""
         self._forget_guess()
         self._prefix = []
+        if self._chunk:
+            self._chunk.cancel()
+            self._chunk = None
+        self._chunk_failed = False
         self.ear.close()
         self.player.resume()
         if self._carry:                    # התשובה כבר בוטלה בגלל הרעש, אז עונים מחדש
@@ -421,7 +454,7 @@ class VoiceSession:
         try:
             async with contextlib.aclosing(self.conv.reply(text)) as sentences:
                 async for say in sentences:
-                    if "text" not in marks:
+                    if "text" not in marks and say.source != "lead":
                         marks["text"] = round(self._clock() - ended, 2)
                         player.hold(max(start, ended + self.conv.last_plan.beat) if self.conv.last_plan else start)
                     if say.source == "llm" and "llm" not in marks:
@@ -431,15 +464,18 @@ class VoiceSession:
         finally:
             filler.cancel()
         marks.setdefault("voice", round(self._clock() - ended, 2))
-        while player.first_at is None and player.active:
+        while player.answer_at is None and player.active:
             await asyncio.sleep(0.02)
         if player.first_at:
             wait = max(0.0, player.first_at - ended)
+            if player.answer_at is not None:
+                self.answers.append(max(0.0, player.answer_at - ended))
+                marks["answer"] = round(self.answers[-1], 2)
             self.waits.append(wait)
             await self.out.notify("timing", wait=round(wait, 2), **marks)
         self._story = 0.0
         await self.out.notify("card", **self.conv.card())
-        if not self.conv.ended and (not self._warm or self._warm.done()):
+        if not self.conv.ended and not self.conv.economy and (not self._warm or self._warm.done()):
             self._warm = asyncio.create_task(self.conv.warm())
 
     async def _speak(self, say: Say, filler: asyncio.Task | None = None) -> None:
@@ -450,7 +486,7 @@ class VoiceSession:
                                          keep=say.source != "llm" and not self._personal(part))
             if filler:
                 filler.cancel()
-            self.player.add(louder(audio, self.conv.state.loud), self.mouth.rate, part, self._breath())
+            self.player.add(louder(audio, self.conv.state.loud), self.mouth.rate, part, self._breath(), answer=say.source != "lead")
             self._ending = part[-1:]
 
     def _breath(self) -> float:

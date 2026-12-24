@@ -19,8 +19,9 @@ class LLMError(RuntimeError):
 
 class LLM:
     def __init__(self, base_url: str = "http://127.0.0.1:11434", model: str = "gemma4:12b", kind: str = "ollama",
-                 temperature: float = 0.6, context: int = 8192, timeout: float = 60.0, api_key: str = ""):
+                 temperature: float = 0.6, context: int = 8192, timeout: float = 60.0, api_key: str = "", economy: bool = True):
         """``kind`` הוא "ollama" (ממשק מקורי, מאפשר לקבוע גודל הקשר) או "openai" לכל שרת תואם."""
+        self.economy = economy
         self.kind, self.model, self.temperature, self.context = kind, model, temperature, context
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.http = httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers, trust_env=False,

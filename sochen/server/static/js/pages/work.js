@@ -28,7 +28,7 @@ export default async function work(root) {
         h("p", { class: "small soft" }, t.name && `${t.name} `, t.phone && phone(t.phone), !t.name && !t.phone && "בלי פרטי קשר", ` · ${many ? `${app.name(t.business)} · ` : ""}מהשיחה `, h("a", { href: `#/calls/${t.call_id}` }, fmt.when(t.created))),
         t.due && !done && h("p", { class: `small ${late ? "bad" : ""}` }, late ? "היה צריך להיות " : "עד ", fmt.when(t.due))),
       h("div", { class: "actions" }, t.phone && !done && h("a", { class: "btn slim", href: `#/dial/${t.phone}/${encodeURIComponent(t.name ?? "")}` }, icon("phone"), "להתקשר"),
-        button(done ? "לפתוח מחדש" : "טופל", { class: "slim", onclick: set(!done) }, done ? "rotate-ccw" : "check")));
+        t.status !== "withdrawn" && button(done ? "לפתוח מחדש" : "טופל", { class: "slim", onclick: set(!done) }, done ? "rotate-ccw" : "check")));
   }
 
   function gap(g, many) {
