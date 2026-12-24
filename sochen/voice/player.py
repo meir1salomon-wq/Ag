@@ -26,6 +26,7 @@ class _Piece:
     gap: int = 0                # כמה דגימות של שקט לפני המילים
     aside: bool = False         # "אהה" של הקשבה בזמן שהלקוח מדבר. לא נחשב לדיבור של הסוכן
     sent: int = 0
+    answer: bool = False
 
 
 class Player:
@@ -44,16 +45,17 @@ class Player:
         self._to16 = Resampler(rate, RATE)
         self._tape: deque[np.ndarray] = deque()
         self._past = np.zeros(RATE * 2, np.float32)
+        self.answer_at: float | None = None
         self.first_at: float | None = None    # מתי נשמע הצליל הראשון של התשובה הנוכחית
 
     # ---- הוספה ושליטה
 
-    def add(self, audio: np.ndarray, rate: int, text: str = "", gap: float = 0.0) -> None:
+    def add(self, audio: np.ndarray, rate: int, text: str = "", gap: float = 0.0, *, answer: bool = False) -> None:
         audio = resample(audio, rate, self.rate)
         space = int(gap * self.rate) if self._queue or self.active else 0
         if space:
             audio = np.concatenate([np.zeros(space, np.float32), audio])
-        self._queue.append(_Piece(audio, text, space))
+        self._queue.append(_Piece(audio, text, space, answer=answer))
         self._wake.set()
 
     def murmur(self, audio: np.ndarray, rate: int) -> None:
@@ -64,7 +66,7 @@ class Player:
 
     def new_reply(self) -> None:
         self._said = []
-        self.first_at = None
+        self.first_at = self.answer_at = None
         self._hold = 0.0
 
     def hold(self, until: float) -> None:
@@ -191,6 +193,8 @@ class Player:
                 self._said.append(p)
                 if not p.aside:
                     self.first_at = self.first_at or self._until + (size - need) / self.rate
+            if p.answer and self.answer_at is None and p.sent + need > p.gap:
+                self.answer_at = self._until + (size - need + max(0, p.gap - p.sent)) / self.rate
             speech = speech or not p.aside
             chunk = p.audio[p.sent: p.sent + need]
             p.sent += len(chunk)

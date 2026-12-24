@@ -58,9 +58,18 @@ class Ear:
         frames = self._frames[-round(seconds / TICK):]
         return np.concatenate(frames) if frames else np.zeros(0, np.float32)
 
-    def keep_tail(self) -> None:
-        """אמירה ארוכה: מה שכבר תומלל יוצא מהזיכרון, והאמירה עצמה נמשכת."""
-        self._frames = self._frames[-round(0.1 / TICK):]
+    def take_chunk(self, seconds: float) -> np.ndarray | None:
+        """חותכים פעם אחת, בלי לכלול שוב את הדגימות בתמלול הבא. תמיד נשאר סוף לתור."""
+        count = max(1, round(seconds / TICK))
+        if len(self._frames) < count + round(0.5 / TICK):
+            return None
+        # מעדיפים גבול חלש בחצי השנייה האחרונה כדי לצמצם חיתוך באמצע הברה.
+        start = max(0, count - round(0.5 / TICK))
+        power = [np.dot(frame, frame) for frame in self._frames[start:count]]
+        count -= int(np.argmin(power[::-1]))
+        part = np.concatenate(self._frames[:count])
+        del self._frames[:count]
+        return part
 
     def close(self) -> None:
         self._before.clear()

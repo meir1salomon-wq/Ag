@@ -130,3 +130,29 @@ def test_a_question_with_an_hour_in_it_is_not_a_booking(studio):
     c = studio("ריקוד לילדים אין אצלנו.")
     assert "אין אצלנו" in c.say("תגידי, יש אצלכם גם ריקוד לילדים בשעות אחר הצהריים?") and not c.s.slots
     assert says(studio().say("יש משהו פנוי מחר?"), "slot_heard")
+
+
+def test_classifier_cache_preserves_scores(tmp_path, monkeypatch):
+    from sochen.brain.said import Said
+
+    path = tmp_path / "cache" / "said.bin"
+    groups = {"price": "מה המחיר\nכמה עולה", "buy": "בוא נסגור\nרוצה לקנות"}
+    expected = Said(groups, path).rank("כמה עולה")
+    assert path.is_file()
+    with monkeypatch.context() as patch:
+        patch.setattr(Said, "_train", lambda self: pytest.fail("unexpected training"))
+        assert Said(groups, path).rank("כמה עולה") == expected
+    original = path.read_bytes()
+    path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    assert Said(groups, path).rank("כמה עולה") == expected
+    assert path.read_bytes() == original
+    groups["price"] += "\nמה העלות"
+    assert Said(groups, path).rank("מה העלות") == Said(groups).rank("מה העלות")
+    assert path.read_bytes() != original
+
+
+def test_classifier_cache_is_optional(tmp_path):
+    from sochen.brain.said import Said
+
+    groups = {"a": "כמה", "b": "מתי"}
+    assert Said(groups, tmp_path).rank("מתי") == Said(groups).rank("מתי")

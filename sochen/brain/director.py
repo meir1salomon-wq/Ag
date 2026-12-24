@@ -298,6 +298,10 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         self.focus(text)
         text = signals.without_denied(text)
         sig = self._detect(text)
+        # חירום קודם לאיסוף פרטים, למודל, למילות גישור ולתגובות כמו "מזל טוב".
+        if danger := self._danger(text, sig):
+            self.heard, self._turn = sense.Reading(), None
+            return danger
         if s.turn == 1:
             sig.discard("repair")                            # "כבר ביקשתי לבטל לפני שבועיים": זה לא משהו שפספסנו בשיחה הזאת
         if s.mode in ("", "sales", "service") and "repair" not in sig:
@@ -535,10 +539,10 @@ class Director(Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, R
         if "voicemail" in sig and s.turn <= 2:
             s.outcome = "voicemail"
             return Plan(scripted=self.line("voicemail", reason=self._why()) if self.direction == "outbound" else self.line("goodbye"), end=True)
-        if danger := self._danger(text, sig):
-            return danger
         if "opt_out" in sig:
             return self._opt_out()
+        if refusal := self._declines_cancel(text, sig):
+            return refusal
         if "wrong_number" in sig and s.turn <= 3:
             s.outcome = "wrong_number"
             return Plan(scripted=self.line("wrong_number"), end=True)

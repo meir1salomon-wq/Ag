@@ -113,7 +113,7 @@ class App:
         """המודלים נטענים ברקע, כדי שלוח הבקרה יהיה זמין מיד."""
         if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
             self.spawn(ollama_start(self.cfg.llm.url))          # אחרי הפעלה מחדש של המחשב הוא לא תמיד עולה לבד
-        self.spawn(asyncio.to_thread(said))                     # לומד לזהות מה לקוחות אומרים. שנייה אחת, ולא באמצע השיחה הראשונה
+        self.spawn(asyncio.to_thread(said, self.cfg.data / "cache" / "said.bin"))
         await self._load_models()
         await self._prepare()
 

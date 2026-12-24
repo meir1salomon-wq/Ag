@@ -204,6 +204,10 @@ def test_filler_covers_a_slow_model(studio):
     fillers = ("הבנתי,", "אוקיי,", "כן,")
     assert any(t in fillers for t, *_ in slow.mouth.said) and not any(t in fillers for t, *_ in fast.mouth.said)
     assert slow.session.waits[0] < 1.6 and fast.session.waits[0] < 1.0
+    timing = slow.line.of("timing")[0]
+    assert timing["wait"] < timing["text"] < timing["answer"]
+    assert slow.store.calls()[0]["answer_wait"] == timing["answer"]
+    assert fast.line.of("timing")[0]["answer"] == fast.line.of("timing")[0]["wait"]
 
 
 def test_outbound_waits_for_hello(studio):
@@ -488,3 +492,34 @@ def test_slower_and_louder_are_really_heard(studio):
     c = studio().play(customer)
     speeds = [speed for text, _, _, speed in c.mouth.said if "שקל" in text]
     assert speeds[0] > speeds[-1] and c.session.conv.state.loud > 1
+
+
+def test_continuous_speech_starts_stt_before_silence(studio):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני רוצה לשאול על המחיר", 35)
+        assert c.stt.calls == 2
+        assert len(c.session.ear.audio()) < 14 * 16000
+        assert not c.customer
+        await c.agent_done()
+        c.session.hangup()
+
+    c = studio().play(customer)
+    assert len(c.customer) == 1
+
+
+def test_failed_chunk_does_not_leave_a_cancel_command(studio):
+    async def customer(c):
+        await c.agent_done()
+        c.stt.broken = True
+        await c.say("אני לא רוצה", 15)
+        c.stt.broken = False
+        await c.say("לבטל את המנוי החלטתי", 2)
+        await c.agent_done()
+        assert not c.conv.state.did("cancel") and not c.customer
+        await c.say("כמה זה עולה")
+        await c.agent_done()
+        c.session.hangup()
+
+    c = studio().play(customer)
+    assert c.customer == ["כמה זה עולה"]

@@ -182,3 +182,12 @@ def test_a_business_without_a_diary_passes_it_on(businesses):
     c = Call(businesses["galnet"], phone=PHONE)
     c.say("צריך לשנות את הביקור של הטכנאי")
     assert c.s.outcome == "callback" and c.store.tickets()
+
+
+def test_negated_cancellation_keeps_appointment():
+    c = booked()
+    c.say("אני רוצה לבטל את התור שלי")
+    assert c.s.waiting == "drop"
+    c.say("לא רוצה לבטל את התור החלטתי להישאר")
+    assert not c.s.waiting and not c.s.did("visit_cancelled")
+    assert visits(c) == [(TOMORROW, "scheduled")]

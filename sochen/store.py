@@ -7,13 +7,14 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 _SCHEMA = """
 create table if not exists calls(
   id text primary key, business text not null, direction text, channel text, phone text, started text not null, ended text,
   seconds real, mode text, stage text, outcome text, gender text, name text, summary text, state text, recording text,
-  wait real, wave text);
+  wait real, answer_wait real, wave text);
 create table if not exists turns(
   id integer primary key, call_id text not null, at real, role text, text text, meta text);
 create table if not exists leads(
@@ -44,9 +45,11 @@ SILENT = {"no_answer", "voicemail", "busy", "failed", "bad_number", "wrong_numbe
 
 def _summary(rows: list[dict]) -> dict:
     talks = [r for r in rows if r["outcome"] not in SILENT]
-    waits = sorted(r["wait"] for r in rows if r["wait"] is not None)
+    waits = [r["wait"] for r in rows if r["wait"] is not None]
+    answers = [r["answer_wait"] for r in rows if r["answer_wait"] is not None]
     return {"calls": len(rows), "talks": len(talks), "won": sum(r["outcome"] in GOOD for r in rows),
-            "seconds": round(sum(r["seconds"] or 0 for r in talks)), "wait": waits[len(waits) // 2] if waits else None}
+            "seconds": round(sum(r["seconds"] or 0 for r in talks)), "wait": median(waits) if waits else None,
+            "answer_wait": median(answers) if answers else None}
 
 
 class Store:
@@ -191,8 +194,14 @@ class Store:
             return
         self._run("update tickets set details=trim(coalesce(details,'') || char(10) || ?, char(10)) where call_id=? and kind=?", (text, call_id, kind))
 
+    def withdraw_cancel(self, call_id: str) -> None:
+        self._run("""update tickets set status='withdrawn', title='בקשת ביטול שנמשכה',
+                     details=trim(coalesce(details,'') || char(10) || ?, char(10))
+                     where call_id=? and kind='cancel' and status='open'""",
+                  ("לא לבצע! הלקוח ביקש באותה שיחה לעצור את הביטול.", call_id))
+
     def close_ticket(self, ticket_id: int, status: str = "done") -> None:
-        self._run("update tickets set status=? where id=?", (status, ticket_id))
+        self._run("update tickets set status=? where id=? and status!='withdrawn'", (status, ticket_id))
 
     def tickets(self, business: str | None = None) -> list[dict]:
         where, args = ("where business=?", (business,)) if business else ("", ())
@@ -239,7 +248,7 @@ class Store:
         end = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         start = end - timedelta(days=days)
         where, args = ("and business=?", (business,)) if business else ("", ())
-        rows = self.rows(f"select outcome,seconds,started,state,wait from calls where started>=? and started<? {where} and ended is not null",
+        rows = self.rows(f"select outcome,seconds,started,state,wait,answer_wait from calls where started>=? and started<? {where} and ended is not null",
                          ((start - timedelta(days=days)).isoformat(), end.isoformat(), *args))
         current = [r for r in rows if r["started"] >= start.isoformat()]
         daily = {(start + timedelta(days=i)).date().isoformat(): [0, 0] for i in range(days)}

@@ -407,7 +407,7 @@ class Conversation:
             return ""
         mark, count, turn = self._undo
         self._undo = None
-        if len(self.state.actions) != len(mark[0].actions) or len(self.history) <= count:
+        if self.state.actions != mark[0].actions or len(self.history) <= count:
             self.abandon()
             self.interrupted("")
             return ""
