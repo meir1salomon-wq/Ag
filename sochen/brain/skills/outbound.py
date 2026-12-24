@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from ...hebrew.parse import find_when
 from ...hebrew.patterns import rx
+from ..calendar import when_phrase
 from ..plan import Plan
+from .details import BUSY
 
 # "כן, דבר", "יש לי שתי דקות": אפשר להתחיל
-_GO = rx(r"(?<![א-ת])השארתי (?:לכם |אצלכם )?(?:את ה?)?(?:פרטים|מספר|הודעה)(?![א-ת])|(?:יש|תן|תני) לי (?:רק )?(?:דקה|דקותיים|שתי דקות|חמש דקות|כמה דקות|רגע|קצת זמן)|(?<![א-ת])(?:ב?קצרה|בקיצור)(?![א-ת])|אני (?:מקשיבה?|שומעת?)|"
+_GO = rx(r"^(?:כן[, ]+|טוב[, ]+|אוקיי[, ]+)*(?:דבר[יו]?|תדבר[יו]?|תגיד[יו]?(?: מהר)?|ספר[יו]?|קדימה|(?:אבל |רק )*(?:קצר|בקצרה|מהר))[\s.!]*$|יש לך (?:רק )?(?:חצי )?(?:דקה|שתי דקות|חמש דקות|רגע|שנייה)|חיכיתי (?:ש|ל)|סוף סוף|(?:אני )?(?:מקשיבה?|שומעת?)(?: אותך)?[\s.!]*$|(?<![א-ת])השארתי (?:לכם |אצלכם )?(?:את ה?)?(?:פרטים|מספר|הודעה)(?![א-ת])|(?:יש|תן|תני) לי (?:רק )?(?:דקה|דקותיים|שתי דקות|חמש דקות|כמה דקות|רגע|קצת זמן)|(?<![א-ת])(?:ב?קצרה|בקיצור)(?![א-ת])|אני (?:מקשיבה?|שומעת?)|"
          r"^(?:כן|אוקיי|טוב|בטח|יאללה|היי|שלום)[\s,.!]+(?:דברי?|תגידי?|תדברי?|מדברת?|זה אני|זאת אני|אני)(?![א-ת])")
 # "במה אוכל לעזור?": לא הבין למה התקשרנו
 _WHAT_FOR = rx(r"מה (?:אתם|אתן|אתה|את) (?:רוצים|רוצה|צריכים|צריכה?|מוכרים|מוכרת?|מציעים|מציעה?)(?: ממני)?(?![א-ת])|במה (?:אוכל|אפשר|אני יכולה?) לעזור|מה (?:רצית|רציתם|העניין|הסיפור)(?![א-ת])|(?:על מה|במה|בקשר למה) (?:מדובר|העניין|השיחה)|למה (?:אתם |אתה |את )?(?:התקשרת|התקשרתם|מתקשרים|מתקשרת?)")
@@ -17,6 +20,19 @@ _MAYBE = rx(r"לא (?:כל כך |ממש )?(?:בטוחה?|יודעת?)|^(?:אול
 class Outbound:
     def _outbound(self, text: str, sig: set[str]) -> Plan | None:
         s, words = self.s, len(text.split())
+        if self.direction == "outbound" and BUSY.search(text) and "question" not in sig and not s.waiting:      # "לא ממש עכשיו, אני ממש עמוס"
+            s.mode, s.stage = "sales", "discover"
+            return self._objection("time", text, {"obj:time"})
+        if self.direction == "outbound" and "never_asked" in sig and s.turn <= 5 and not s.waiting:
+            s.waiting = "keep_number"
+            return Plan(scripted=self.line("never_asked"))
+        if self.direction == "outbound" and "is_sales" in sig and not s.pitched and not s.tries.get("maybe"):      # "זה מכירות?" "האמת? כן"
+            s.mode, s.stage = "sales", "discover"
+            s.tries |= {"go": 1, "maybe": s.turn, "pitch": 1}
+            return Plan(scripted=f"{self.line('yes_sales')} {self.fill(self.b.pitch or self.b.about)} {self.line('outbound_worth')}")
+        if self.direction == "outbound" and s.stage == "discover" and words <= 3 and not s.waiting and "question" not in sig and (when := find_when(text, self.now())):
+            s.waiting, s.callback_ok, s.pref, s.tries["guess"] = "callback", True, when, s.turn      # שאלנו מה מביא אותו, והוא אומר "אולי מחר"
+            return Plan(scripted=self.line("callback_check", when=when_phrase(when, self.now())))
         if self.direction == "outbound" and sig & {"obj:later", "obj:time"} and not (s.pitched or s.learned or s.waiting) and words <= 8 and "question" not in sig:
             s.mode, s.stage = "sales", "discover"               # "לא עכשיו, לא מתאים לי": קודם כול מתי כן
             return self._objection("time", text, {"obj:time"})

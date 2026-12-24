@@ -106,3 +106,75 @@ def test_what_do_you_want_to_offer_me_gets_an_offer(out):
     c = out()
     c.say("כן, במה מדובר?")
     assert "99 ₪" in c.say("ומה את רוצה להציע לי?")
+
+
+# ------------------------------------------------------------ עסוק
+
+
+@pytest.mark.parametrize("text", ["אמממ, לא ממש עכשיו, אני ממש עמוס.", "האמת שלא כל כך", "לא כרגע", "אני נורא לחוצה", "לא זמן טוב"])
+def test_busy_is_busy(out, text):
+    c = out()
+    c.say(text)
+    assert c.s.waiting == "callback" and not c.s.asked and not c.llm.calls
+
+
+def test_busy_after_he_already_said_yes(out):
+    c = out()
+    c.talk("כן", "לא ממש עכשיו, אני ממש עמוס")
+    assert c.s.waiting == "callback"
+    c.say("מחר")
+    assert c.c.ended and c.s.callback == "מחר"
+
+
+def test_busy_twice_is_not_a_quiz(out):
+    c = out()
+    c.talk("רגע, אני באמצע משהו", "לא ממש עכשיו, אני ממש עמוס")
+    assert c.c.ended and c.s.outcome == "callback" and c.s.callback == "מחר"
+
+
+def test_does_not_know_when(out):
+    c = out()
+    c.say("אני בעבודה")
+    assert says(c.say("לא יודע"), "callback_tomorrow")
+    c.say("כן")
+    assert c.s.callback == "מחר"
+
+
+def test_a_lonely_maybe_tomorrow(out):
+    c = out()
+    c.say("כן")
+    said = c.say("אולי מחר")
+    assert says(said, "callback_check") and "מחר" in said
+    c.say("כן")
+    assert c.s.callback == "מחר" and c.c.ended
+
+
+# ------------------------------------------------------------ מי שהופתע מהשיחה
+
+
+@pytest.mark.parametrize("text", ["לא זוכר שהשארתי פרטים", "לא השארתי שום פרטים", "לא השארתי פרטים"])
+def test_we_do_not_insist_that_he_asked(out, text):
+    c = out()
+    said = c.say(text)
+    assert says(said, "never_asked") and "השארת אצלנו פרטים" not in said
+    c.say("לא, תמחקי")
+    assert c.c.ended and c.s.outcome == "opt_out"
+
+
+def test_is_this_a_sales_call(out):
+    c = out()
+    said = c.say("זה מכירות?")
+    assert says(said, "yes_sales") and says(said, "outbound_worth")
+    c.say("לא")
+    assert c.c.ended
+
+
+@pytest.mark.parametrize("text", ["דבר", "יש לך דקה", "כן אבל קצר", "חיכיתי שתתקשרו", "תגיד מהר"])
+def test_more_ways_to_say_go_ahead(out, text):
+    c = out()
+    assert says(c.say(text), "outbound_go") and not c.llm.calls
+
+
+def test_which_company(out):
+    c = out()
+    assert says(c.say("איזה חברה?"), "introduce") and not c.llm.calls
