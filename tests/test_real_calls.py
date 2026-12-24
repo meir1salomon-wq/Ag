@@ -219,3 +219,83 @@ def test_steps_are_only_the_written_ones(isp, sentence, kind):
 @pytest.mark.parametrize("text", ["אנחנו כאן בשביל זה.", "אנחנו כאן כדי לעזור."])
 def test_the_brochure_voice(text):
     assert robotic(text)
+
+
+# ---- שיחות עם לקוחות מדומים: מה ששאלו שוב ושוב, ולא קיבל תשובה
+
+
+def test_what_do_i_get_for_the_money(studio):
+    c = studio()
+    c.say("כמה זה עולה?")
+    said = c.say("אני רוצה לדעת מה אני מקבל ב-420 האלה")
+    assert "שני שיעורים של שעה" in said and "52.5" in said and not c.llm.calls
+
+
+def test_whats_included_is_about_what_was_just_priced(isp):
+    c = isp()
+    c.say("כמה זה עולה?")
+    assert "נתב" in c.say("ומה זה כולל?") and not c.llm.calls
+
+
+def test_what_else_do_you_have(studio):
+    c = studio()
+    c.say("כמה זה עולה?")
+    assert "כרטיסייה" in c.say("מה עוד יש לכם?") and not c.llm.calls
+    assert says(c.say("ומה עוד יש?"), "options_done")
+
+
+def test_the_options_are_listed_for_whoever_asks(studio, isp):
+    assert "60" in studio().say("איזה מסלולים יש לכם?") and "99" in isp().say("מה החבילות שלכם?")
+
+
+def test_several_months_is_not_about_the_range_extender(isp):
+    c = isp()
+    c.say("כמה זה עולה?")
+    assert "מגדיל" not in c.say("אבל כמה זה אם אני אקח כמה חודשים?")
+
+
+@pytest.mark.parametrize("text", ["מצאתי מקום אחר זול יותר", "במקום אחר זה חצי מחיר", "אצל המתחרים שלכם זה עולה פחות", "הציעו לי יותר בזול", "יש מקום ליד הבית שעולה פחות"])
+def test_cheaper_elsewhere_is_compared_and_not_brushed_off(studio, text):
+    c = studio()
+    c.say("כמה זה עולה?")
+    said = c.say(text)
+    assert "עד 8 מתאמנים" in said and said.endswith("?") and c.s.objections == {"cheaper": 1} and not c.llm.calls
+
+
+@pytest.mark.parametrize("text", ["יש לכם משהו יותר זול?", "מה הכי זול אצלכם?"])
+def test_asking_for_something_cheaper_here_is_a_question(studio, text):
+    c = studio()
+    assert says(c.say(text), "cheapest_is") and not c.s.objections
+
+
+@pytest.mark.parametrize("text", ["טוב, תגידי מתי את יכולה להתקשר שוב", "מתי אפשר לדבר שוב?", "באיזו שעה נוח לך לחזור אליי?"])
+def test_when_can_you_call_me_is_an_agreement(studio, text):
+    c = studio()
+    c.say("כמה זה עולה?")
+    assert says(c.say(text), "callback_your_time") and not c.llm.calls
+    c.say("מחר בחמש")
+    assert c.s.callback
+
+
+def test_a_name_given_instead_of_a_number_is_kept(studio):
+    c = studio()
+    asked = c.talk("כמה זה עולה?", "תשלח לי פרטים", "מחירים")
+    assert says(asked, "send_ok") and says(asked, "ask_phone") and "מחירים" in c.store.tickets()[0]["details"]
+    said = c.say("רועי שגב")
+    assert c.s.name == "רועי שגב" and says(said, "got_name") and says(said, "ask_phone")
+    c.talk("0509876543", "כן")
+    assert c.s.phone == "0509876543" and c.s.phone_confirmed
+
+
+def test_no_need_after_offering_a_person_is_about_the_person(studio):
+    c = studio()
+    c.say("אתה רובוט?")
+    assert says(c.say("לא צריך"), "okay") and not c.s.objections
+    c = studio()
+    c.say("אתה רובוט?")
+    assert "פילאטיס מכשירים" in c.say("לא צריך. תגיד לי על הפילאטיס")
+
+
+def test_the_question_is_not_read_back_to_the_customer():
+    assert robotic("הבנתי, אתה רוצה לדעת מה כלול במנוי.") and robotic("אתה שואל על השירות, כולל היכרות אישית.")
+    assert not robotic("אתה רוצה בבוקר או בערב?")

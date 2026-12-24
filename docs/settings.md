@@ -75,6 +75,7 @@ sochen setup --model שם      להחליף מודל
 sochen doctor                לבדוק שהכול עובד
 sochen chat שם-העסק          שיחה בכתב, כאן בחלון
 sochen chat שם-העסק --outbound    הסוכן הוא זה שמתקשר
+sochen simulate שם-העסק      הסוכן מדבר עם לקוחות שהמודל משחק, ורואים איפה הוא נתקע
 ```
 
 <div dir="rtl">

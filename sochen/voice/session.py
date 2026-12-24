@@ -151,9 +151,9 @@ class VoiceSession:
         path = None
         if self.recorder:
             raw = self.recorder.close()
-            if self.conv.noticed:
+            if self.conv.noticed and not self.conv.state.off_record:
                 path = await asyncio.to_thread(compress, raw)
-            else:                                    # ענה מישהו אחר, או שהקו נותק לפני הגילוי הנאות. לא שומרים
+            else:                                    # ענה מישהו אחר, הקו נותק לפני הגילוי הנאות, או שהלקוח ביקש. לא שומרים
                 raw.unlink(missing_ok=True)
         result = await self.conv.finish()
         waits = sorted(self.waits)

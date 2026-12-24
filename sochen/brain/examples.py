@@ -21,7 +21,7 @@ _MOMENTS = {
     "life:wait": "frustrated_wait", "life:pain": "shares_pain", "life:birth": "good_news shares_personal", "life:expecting": "good_news shares_personal",
     "life:good": "good_news", "life:moving": "shares_personal cancel_moving", "life:hard": "sad", "life:reserve": "cancel_life_event",
     "obj:price": "objection_price", "obj:no_money": "objection_price", "obj:think": "objection_think hesitates", "obj:consult": "objection_consult",
-    "obj:competitor": "objection_competitor", "obj:shopping_around": "compares_options objection_competitor", "obj:trust": "objection_trust suspicious",
+    "obj:competitor": "objection_competitor", "obj:cheaper": "objection_competitor compares_options", "obj:shopping_around": "compares_options objection_competitor", "obj:trust": "objection_trust suspicious",
     "obj:bad_reviews": "objection_trust", "obj:bad_experience": "objection_trust angry", "obj:commitment": "objection_trust", "obj:time": "objection_time in_a_hurry",
     "obj:busy_life": "objection_time", "obj:later": "objection_later", "obj:tried_before": "tried_before", "obj:not_for_me": "question_fit hesitates",
 }

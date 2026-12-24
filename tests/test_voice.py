@@ -290,6 +290,16 @@ def test_recording_and_private_phrases(studio, tmp_path):
     assert kept and not any("ארבע, שבע שמונה" in t or "דנה" in t for t in kept)
 
 
+def test_a_customer_who_does_not_want_to_be_recorded_is_not(studio, tmp_path):
+    async def customer(c):
+        await c.agent_done()
+        await c.say("אני לא רוצה שתקליטו אותי")
+        await c.agent_done()
+        c.session.hangup()
+    c = studio(recording=tmp_path / "call").play(customer)
+    assert not c.store.calls()[0]["recording"] and not list(tmp_path.glob("call*"))
+
+
 def test_gender_from_words_beats_voice(studio):
     async def customer(c):
         await c.agent_done()

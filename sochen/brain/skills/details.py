@@ -15,6 +15,7 @@ from ..plan import Note, Plan
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
 # "תחזרו אליי אחרי החגים", "תתקשרי מחר". בלי "מתי תחזרו אליי?", שהיא תלונה ולא בקשה
 _CALL_ME = rx(r"(?<!מתי )(?<!למה )(?:ת?חזרו|ת?חזרי|תחזור|תתקשרו|תתקשרי|תתקשר|התקשרו|תצלצלו|תצלצלי|צלצלו|ת?דברו|ת?דברי|תנסו|תנסי|תתפסו|תתפסי|להתקשר|לחזור)(?: שוב)?(?P<me> (?:אליי?|איתי|לי|אותי))?(?![א-ת])|(?<![א-ת])נדבר(?![א-ת])")
+_WHEN_CALL = rx(r"(?:מתי|באיזו שעה|איזה יום) (?:את|אתה|אתם|אפשר|נוח לך|נוח לכם|תוכל[ויי]?|אוכל)(?: תוכל[ויי]?| יכול(?:ה|ים)?)? ?(?:להתקשר|לחזור אליי?|שנדבר|לדבר|לתפוס אותך)(?! עם)(?: אליי?| איתי| שוב| הפעם| בפעם הבאה)*")
 _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
 _CHANGE = rx(r"במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
@@ -108,10 +109,23 @@ class Details:
         s.tries["name"] += 1
         return Plan(scripted=self._question("name") if s.did("cancel") else self.line("ask_name_again"), sense=self._unclear(sig))
 
+    def _collect_info(self, text: str, sig: set[str]) -> Plan | None:
+        """מה חשוב לו לקבל בהודעה. נרשם בפנייה, ועכשיו צריך רק לדעת לאן לשלוח."""
+        s = self.s
+        s.waiting = None
+        if "?" in text or sig & {"cancel", "problem", "buy", "what_offer"} or any(k.startswith("obj:") for k in sig):
+            return None
+        self.store.add_to_ticket(self.call_id, "send_info", f"חשוב לו לקבל: {text.strip()}")
+        if s.phone:
+            return self._after_details()
+        return self._ask("phone", self.line("got_name", name=self._first_name()) if "name" in self._given else self.line("send_ok"))
+
     def _collect_phone(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
         if s.phone:
             return self._confirm_phone()
+        if "name" in self._given and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:      # ביקשנו מספר, וקיבלנו שם. גם זה פרט
+            return self._ask("phone", self.line("got_name", name=self._first_name()))
         if "question" in sig and not signals.is_echo_question(text):
             return self._answer_then(text, sig)
         if "no" in sig or s.tries.get("phone", 0) >= 3:
@@ -143,8 +157,13 @@ class Details:
     def _call_me(self, text: str, sig: set[str]) -> Plan | None:
         """הלקוח מבקש שנתקשר בזמן אחר. לא מנסים להשאיר אותו על הקו: רושמים מתי."""
         s = self.s
-        m = _CALL_ME.search(text)
-        if not m or s.callback or s.waiting in ("callback", "who") or s.booked or "opt_out" in sig:
+        m, when = _CALL_ME.search(text), _WHEN_CALL.search(text)
+        if not (m or when) or s.callback or s.waiting in ("callback", "who") or s.booked or "opt_out" in sig:
+            return None
+        if when and not find_when(text, self.now()):             # "מתי את יכולה להתקשר שוב?"
+            s.waiting, s.callback_ok = "callback", True
+            return Plan(scripted=self.line("callback_your_time"))
+        if not m:
             return None
         if not m["me"] and not find_when(text, self.now()):       # "נדבר", "להתקשר" לבד הם לא בקשה
             return None

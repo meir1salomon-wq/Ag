@@ -213,6 +213,60 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
     return asyncio.run(go())
 
 
+# ------------------------------------------------------------------ לקוחות מדומים
+
+_OUTCOMES = {"booked": "נקבעה פגישה", "lead": "השאיר פרטים", "ordered": "הזמין", "callback": "לחזור אליו", "info_sent": "מחכה לפרטים", "info": "קיבל תשובות",
+             "retained": "נשאר לקוח", "cancelled": "ביטל", "solved": "התקלה נפתרה", "ticket": "נפתחה פנייה", "transferred": "הועבר לנציג",
+             "not_interested": "לא מעוניין", "opt_out": "ביקש שלא יתקשרו", "no_answer": "לא ענה"}
+
+
+def simulate(cfg: Config, business: str = "", only: str = "", brief: bool = False) -> int:
+    """הסוכן מדבר עם לקוחות שהמודל משחק. מראה את השיחות, ובסוף מה עבד ומה חסר לו במידע."""
+    from .app import App, Refused
+    from .brain.llm import LLMError
+    from .sim import measure, play_all
+    from .sim.customers import for_business
+
+    async def go() -> int:
+        core = App(cfg)
+        try:
+            b = core.business(business or next(iter(core.businesses), ""))
+        except Refused as e:
+            _say(str(e))
+            return 1
+        everyone = for_business(b)
+        wanted = [c for c in everyone if not only or c.id in only.split(",")]
+        if not wanted:
+            _say(f"אין לקוח כזה. אפשר לבחור מתוך: {', '.join(c.id for c in everyone)}")
+            return 1
+        talks = []
+
+        def tell(who: str, text: str) -> None:
+            if not brief:
+                _say(f"  {b.agent.name if who == 'agent' else 'לקוח'}: {text}")
+        try:
+            _say(f"{len(wanted)} שיחות עם לקוחות מדומים של {b.name}.")
+            async for t in play_all(b, core.llm, wanted, tell=tell):
+                talks.append(t)
+                _say(f"{t.customer.who}, {t.customer.label}: {_OUTCOMES.get(t.outcome, t.outcome)}", "[ V ]" if t.good else "[ ! ]")
+                _say()
+        except LLMError as e:
+            _say(f"{e}. להתקנת מה שחסר: sochen setup")
+            return 1
+        finally:
+            await core.llm.close()
+            core.store.close()
+        m = measure(talks)
+        _say(f"{m['good']} מתוך {m['calls']} שיחות הגיעו למה שהלקוח רצה.")
+        _say(f"הסוכן דיבר {m['turns']} פעמים, בדרך כלל {m['words']:g} מילים. {m['questions']:.0%} מהן נגמרו בשאלה.")
+        if m["gaps"]:
+            _say("שאלות שלא הייתה לו עליהן תשובה. כדאי להוסיף אותן בלוח הבקרה, תחת \"העסק\":")
+            for q in m["gaps"]:
+                _say(f"- {q}")
+        return 0
+    return asyncio.run(go())
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr, sys.stdin):          # ב-Windows ברירת המחדל לא יודעת עברית
         with contextlib.suppress(AttributeError, ValueError):
@@ -230,6 +284,10 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("chat", help="שיחה בכתב עם הסוכן, כאן בחלון")
     c.add_argument("business", nargs="?", default="", help="שם התיקייה של העסק")
     c.add_argument("--outbound", action="store_true", help="הסוכן הוא זה שמתקשר")
+    m = sub.add_parser("simulate", help="הסוכן מדבר עם לקוחות מדומים, ורואים איפה הוא נתקע")
+    m.add_argument("business", nargs="?", default="", help="שם התיקייה של העסק")
+    m.add_argument("--only", default="", help="רק לקוחות מסוימים, למשל ready,price")
+    m.add_argument("--brief", action="store_true", help="רק הסיכום, בלי השיחות עצמן")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, format="%(asctime)s %(name)s: %(message)s", datefmt="%H:%M:%S")
     try:
@@ -245,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         return doctor(cfg)
     if a.command == "chat":
         return chat(cfg, a.business, a.outbound)
+    if a.command == "simulate":
+        return simulate(cfg, a.business, a.only, a.brief)
     return serve(cfg, not a.no_browser)
 
 

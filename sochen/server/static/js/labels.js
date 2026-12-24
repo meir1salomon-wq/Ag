@@ -17,7 +17,7 @@ export function outcome(k) {
 }
 
 export const objection = (k) => ({
-  price: "המחיר", no_money: "אין כסף עכשיו", discount: "ביקש הנחה", think: "צריך לחשוב על זה", consult: "צריך להתייעץ", competitor: "יש הצעה אחרת",
+  price: "המחיר", no_money: "אין כסף עכשיו", discount: "ביקש הנחה", think: "צריך לחשוב על זה", consult: "צריך להתייעץ", competitor: "יש הצעה אחרת", cheaper: "מצא בזול יותר",
   shopping_around: "משווה בין מקומות", time: "אין זמן לדבר", busy_life: "אין זמן לזה בחיים", distance: "המרחק", send_info: "תשלחו לי פרטים", trust: "חוסר אמון",
   bad_reviews: "ביקורות רעות", tried_before: "כבר ניסה וזה לא עבד", not_for_me: "חושש שזה לא מתאים לו", commitment: "חשש מהתחייבות", bad_experience: "חוויה רעה בעבר",
   human: "רוצה לדבר עם אדם", pressure: "הרגיש שלוחצים עליו", later: "לא עכשיו", no_need: "אין צורך", not_interested: "לא מעניין",

@@ -15,8 +15,8 @@ _INTEREST = rx(r"מתעניינת?|מתעניינים|מעוניינת?(?! לב�
 # כשיש כמה התנגדויות במשפט אחד עונים על הראשונה כאן. מי שלוחצים עליו או שנפגע, קודם כול מקשיבים לו.
 # "יקר, ויש לי כבר מנוי": קודם מה שמיוחד ללקוח הזה, ואחר כך המחיר, שאותו אומרים כולם
 _ORDER = ("not_interested", "pressure", "bad_experience", "time", "send_info", "human", "bad_reviews", "no_money", "consult", "tried_before",
-          "not_for_me", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
-_BORROW = {"shopping_around": "competitor", "bad_reviews": "trust"}          # תשובה קרובה, אם העסק לא כתב אחת משלו
+          "not_for_me", "cheaper", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
+_BORROW = {"shopping_around": "competitor", "cheaper": "competitor", "bad_reviews": "trust"}          # תשובה קרובה, אם העסק לא כתב אחת משלו
 _PARTNER = rx(r"(?<![א-ת])(?:ל|ב|מ|עם |את )?(אשתי|בעלי|ה?אישה(?! ש)|ה?בעל(?! ש)|ה?שותפה?(?: שלי)?|ה?הורים(?: שלי)?|אמא(?: שלי)?|אבא(?: שלי)?|בן ה?זוג|בת ה?זוג|"
               r"ה?חברה? שלי|ה?בוס(?:ית)?(?: שלי)?|ה?מנהלת?(?: שלי)?|ה?ילדים|ה?בת שלי|ה?בן שלי)(?![א-ת])")
 _YOURS = {"אשתי": "אשתך", "בעלי": "בעלך", "אישה": "אשתך", "בעל": "בעלך"}
@@ -57,7 +57,7 @@ class Sales:
             return self._chat(text, sig)
         if self._about_time(text, sig):
             return self._close(text, sig)
-        if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch"):
+        if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch") and not ("whats_in" in sig and s.priced):
             s.tries["pitch"] = 1
             lead = self.line("outbound_go") if self.direction == "outbound" and s.turn <= 2 else ""
             return Plan(lead=lead, scripted=self.fill(self.b.pitch), ask=self._next_question(text))
@@ -323,7 +323,7 @@ class Sales:
                  say=self._said(kind, nth) if ready else "")
         if many and (also := [OBJECTIONS[k]["label"] for k in _ORDER if f"obj:{k}" in sig and k != kind]):
             n.do.append(f"הלקוח הזכיר גם: {', '.join(also)}. לענות קודם על ההתנגדות הראשונה, ועל השאר במילה.")
-        if arg and (nth or kind in ("trust", "commitment", "competitor", "shopping_around", "bad_reviews")):
+        if arg and (nth or kind in ("trust", "commitment", "competitor", "cheaper", "shopping_around", "bad_reviews")):
             n.facts.append(arg)
         if s.learned and nth:
             n.do.append("מה שחשוב ללקוח לפי דבריו: " + "; ".join(f"\"{a}\"" for _, a in s.learned[-2:]))

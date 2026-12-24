@@ -176,6 +176,10 @@ class Store:
         for table in ("tickets", "bookings"):
             self._run(f"update {table} set name=coalesce(name,?), phone=coalesce(phone,?) where call_id=?", (name, phone, call_id))
 
+    def add_to_ticket(self, call_id: str, kind: str, text: str) -> None:
+        """הלקוח הוסיף משהו על פנייה שכבר נפתחה בשיחה הזאת."""
+        self._run("update tickets set details=trim(coalesce(details,'') || char(10) || ?, char(10)) where call_id=? and kind=?", (text, call_id, kind))
+
     def close_ticket(self, ticket_id: int, status: str = "done") -> None:
         self._run("update tickets set status=? where id=?", (status, ticket_id))
 
