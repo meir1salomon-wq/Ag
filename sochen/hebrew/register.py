@@ -52,6 +52,17 @@ _ROBOTIC = [re.compile(p) for p in (
 _WORD = re.compile(r"[א-ת]{2,}")
 
 
+_OPENER = re.compile(r"^(?:מעולה|מצוין|יופי|סגור|נהדר|בטח|בכיף|בשמחה|סבבה|אין בעיה|בסדר גמור)(?:[,.!] ?|$)")
+
+
+def one_opener(text: str) -> str:
+    """"מעולה. האוזניות זה 249 ₪. מצוין, אז לאסוף מאיתנו.": מילת פתיחה אחת בתשובה, גם כשהיא מורכבת מכמה חלקים."""
+    first, *rest = re.split(r"(?<=[.!?]) ", text)
+    if not rest or not _OPENER.match(first):
+        return text
+    return " ".join([first, *(x for x in (_OPENER.sub("", r) for r in rest) if x)])
+
+
 def robotic(text: str) -> bool:
     """האם רק מכונה הייתה אומרת את זה."""
     return any(p.search(text) for p in _ROBOTIC)

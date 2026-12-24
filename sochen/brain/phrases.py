@@ -10,7 +10,7 @@ from ..hebrew.parse import spoken_digits
 from ..hebrew.sentences import split_sentences
 from ..hebrew.speech import to_speech
 from ..tts import TAKES, Phrase
-from .business import Business, fill
+from .business import Business, _num, fill
 from .playbook import LINES, OBJECTIONS
 
 _WHEN = re.compile(r"\d{1,2}[:.]\d\d|\d{1,2}[./]\d{1,2}|(?<![א-ת])ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|(?<![א-ת])בשעה ")
@@ -32,6 +32,10 @@ _OFTEN = ("greeting", "notice", "filler", "wait_", "nod", "how_help", "not_heard
 _SELDOM = ("support_go_on", "support_gift", "support_account", "support_lost", "support_upgrade", "support_request", "support_no_show", "support_complaint")
 
 
+# רק אצל עסק שמזמינים אצלו בטלפון
+_ORDERS = ("order_", "ask_address", "ask_street", "ask_city", "shipping_", "link_", "done_payment", "next_ordered")
+
+
 def _often(key: str) -> bool:
     return key.startswith(_OFTEN) and not key.startswith(_SELDOM)
 
@@ -39,6 +43,8 @@ def _often(key: str) -> bool:
 def _templates(b: Business) -> Iterator[tuple[str, int]]:
     """כל המשפטים, ולכל אחד כמה פעמים להקליט אותו: מה שנאמר בכל שיחה ואין לו הרבה ניסוחים, יותר."""
     for k in sorted(LINES, key=lambda k: not _often(k)):
+        if b.goal != "order" and k.startswith(_ORDERS):
+            continue
         v = b.lines.get(k) or LINES[k]
         options = [v] if isinstance(v, str) else v
         takes = max(1, TAKES - (len(options) - 1) // 2) if _often(k) else 1
@@ -60,7 +66,7 @@ def predictable(b: Business) -> list[Phrase]:
     """מה להקריא מראש. משפט שיש בו ערך שעוד לא ידוע, כמו מועד או שם, לא נכלל."""
     cheap = b.cheapest
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
-             "cheapest": f"{cheap.name} ב-{cheap.price:g} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
+             "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.name if cheap else "האפשרות הבסיסית")}
     seen: dict[tuple[str, str | None], Phrase] = {}
     for t, takes in _templates(b):
         for who in (None, FEM, MASC):

@@ -23,16 +23,19 @@ class State:
     client: bool = False              # אמר שהוא כבר לקוח. לא מוכרים לו מה שכבר יש לו
 
     basket: dict[str, int] = field(default_factory=dict)
-    order_started: bool = False
-    order_step: str = ""             # pick | delivery | overage | contact | trim | confirm
-    order_turn: int = 0
-    approved_overage: str = ""       # אישור חריגה תקף רק לסיכום הספציפי
-    delivery: str = ""               # pickup | delivery
-    budget: float | None = None
+    delivery: str = ""                # pickup | delivery
+    ship_to: str = ""                 # הכתובת למשלוח
+    look: str = ""                    # צבע או מידה, במילים של הלקוח
+    order_notes: list[str] = field(default_factory=list)           # תנאים ובקשות על ההזמנה. הצוות בודק אותם לפני התשלום
+    order_turn: int = 0               # באיזה תור נאמר הסיכום. "כן" הוא אישור רק מיד אחריו
+    recap: str = ""                   # הסיכום שהלקוח כבר שמע
+    said_total: str = ""              # הסכום האחרון שהלקוח שמע
+    choices: list[str] = field(default_factory=list)               # המוצרים שהוא בוחר ביניהם עכשיו, לפי הסדר שבו נאמרו
+    pending: int = 0                  # כמה יחידות ביקש, לפני שהיה ברור ממה
+    budget: float | None = None       # כמה אמר שהוא מוכן לשלם
     monthly_budget: bool = False
     recommended: str | None = None
-    compared: list[str] = field(default_factory=list)  # סדר ההצגה בשיחה
-    addon_id: str = ""
+    addon_id: str = ""                # תוספת שדיברנו עליה
     picking: str = ""                 # על מה הוא בוחר מוצר: שדרוג, המשך אחרי ניסיון, מתנה
     leaving: bool = False             # ביקש לעזוב. בלי זה לא מזכירים לו ביטול
 
@@ -44,7 +47,7 @@ class State:
     closes: int = 0
 
     asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
-    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who | info | visit_*
+    waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | callback | keep_number | who | info | visit_* | pick | delivery | address | order_ok
     tries: dict[str, int] = field(default_factory=dict)
     slots: list[Slot] = field(default_factory=list)
     pref: When | None = None          # מה הלקוח ביקש לגבי המועד, מצטבר לאורך השיחה

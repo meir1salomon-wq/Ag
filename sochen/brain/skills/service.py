@@ -275,6 +275,10 @@ class Service:
             pick = next((p for p in priced if p.id == s.focus), None)
         if pick and pick.id not in s.priced and pick.spoken not in self.last_reply:      # בחר משהו שעוד לא שמע כמה הוא עולה
             return self._propose(pick, f"{pick.spoken}.")
+        if pick and self.b.goal == "order" and s.picking == "gift":      # מתנה מחנות היא הזמנה רגילה
+            s.mode, s.picking, s.focus = "sales", "", pick.id
+            s.order_notes.append("זו מתנה")
+            return self._start_order("", {"buy"})
         if pick:
             s.focus, s.topic = pick.id, f"{self.said[-1]}. נבחר: {pick.name}"
             return self._escalate(None, s.picking or "upgrade", lead=self.line("choice_taken", name=pick.name))

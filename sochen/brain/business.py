@@ -50,6 +50,11 @@ class Product:
             return f"{self.name}, המחיר לפי הצעת מחיר"
         return self.say.rstrip(".") or f"{self.name} זה {_num(self.price or 0)} ₪{f' {self.per}' if self.per else ''}"
 
+    @property
+    def at(self) -> str:
+        """המוצר והמחיר בתוך משפט: "אייפון 15 ב-2,990 ₪"."""
+        return self.name if self.price is None else f"{self.name} ב-{_num(self.price)} ₪{f' {self.per}' if self.per else ''}" if self.price else f"{self.name} ללא עלות"
+
     def unit_price(self) -> float | None:
         return round(self.price / self.units, 1) if self.price and self.units > 1 else None
 

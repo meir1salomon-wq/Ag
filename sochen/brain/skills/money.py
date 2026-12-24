@@ -9,7 +9,7 @@ import re
 
 from ...hebrew.parse import number_words
 from ...hebrew.patterns import rx
-from ..business import Offer
+from ..business import Offer, _num
 from ..plan import Plan
 
 _MONTHLY = re.compile(r"(\d[\d,]*) ?(?:₪|שקל(?:ים)?) (?:ל|ב)חודש")
@@ -121,8 +121,8 @@ class Money:
         named = self._named(text)
         if not self._price_of(offer) or any(p.name not in offer.say for p in named) and named:
             return ""
-        if UNIT_PRICE.search(text) and (p := next((p for p in self.b.products if p.units and p.price and f"{p.price:g} ₪" in offer.say), None)):
-            return self.line("offer_price", price=f"{p.price / p.units:g} ₪ ל{p.unit}")
+        if UNIT_PRICE.search(text) and (p := next((p for p in self.b.products if p.units and p.price and any(f"{x} ₪" in offer.say for x in (_num(p.price), f"{p.price:g}"))), None)):
+            return self.line("offer_price", price=f"{_num(p.price / p.units)} ₪ ל{p.unit}")
         if offer.more and not self.s.tries.get("terms") and self._price_of(offer).split()[0] in offer.more:
             self.s.tries["terms"] = 1
             return self.fill(offer.more)

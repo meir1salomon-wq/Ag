@@ -78,6 +78,8 @@ class Line:
 
     def _again(self, ask: bool = False) -> str:
         """מה שאמרנו, בלי מילות הנימוס שלפניו ובלי נאום שלם. ``ask``: אם נגמר בשאלה, מספיק לשאול אותה."""
+        if self.s.waiting == "order_ok":                     # שמע את סיכום ההזמנה שוב, ועכשיו "כן" הוא אישור
+            self.s.order_turn = self.s.turn
         parts = [_ASK_PART.sub("", _OPENER.sub("", p)) for p in re.split(r"(?<=[.!?])\s+", self.last_reply.strip()) if p]
         ours = {" ".join(fill(v, self.b.agent.gender, None).split()) for k in _LEADS for v in self._wordings(k)}
         while len(parts) > 1 and any(parts[0] in x for x in ours):      # "סליחה, הקו קפץ לרגע": את זה לא אומרים שוב

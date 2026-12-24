@@ -53,6 +53,8 @@ _REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחק�
 _FORGET_IT = rx(r"(?<![א-ת])(?:עזוב|עזבי|תעזוב|תעזבי|תשכחי?(?: מזה)?|לא משנה|לא צריך(?: כבר)?|ירד לי|התחרטתי)(?![א-ת])")
 _WILL_SEND = rx(r"(?<![א-ת])(?:אשלח|נשלח|אכתוב|אעביר|אסמס|אסמסס)(?: לכם| לך)?(?![א-ת])")      # "אני אשלח לכם את מספר הטלפון". הוא על הקו עכשיו
 WILL_RETURN = rx(r"(?:אחזור|נחזור|אתקשר|נתקשר) (?:אליכם|אלייך|אליך|לכם)(?![א-ת])")
+_THIS_PHONE = rx(r"(?:ה?מספר|ה?טלפון|ה?נייד|זה|למספר|לטלפון) (?:ה?זה (?:ש)?)?(?:ש(?:אני |אתה |את )?(?:מדברת?|מתקשרת?|התקשרתי|מחוברת?)(?: אליכם| אליך| איתך| עכשיו)* ?(?:ממנו|ממנה|איתו|עכשיו)?|שממנו (?:אני )?(?:מדברת?|מתקשרת?|התקשרתי))|"
+                  r"(?:ה?מספר|ה?טלפון|ה?נייד) ה(?:זה|נוכחי)(?![א-ת])|^(?:זה|אותו|מאותו|לאותו|על אותו)(?: ה)? ?(?:מספר|טלפון)[\s.!]*$|זה שמופיע (?:אצלך|אצלכם|לך|על הצג)|(?:יש|מופיע|רואים?) (?:לך|לכם|אצלך|אצלכם) (?:על הצג|את המספר|כבר את המספר)")
 _GIVING = rx(r"(?<![א-ת])(?:לתת|להשאיר|למסור|אשאיר|אתן|אמסור|נשאיר) (?:לך |לכם )?(?:את )?ה?(?:מספר|טלפון|נייד|פרטים)")
 _CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 
@@ -216,7 +218,12 @@ class Details:
         if s.phone and s.visit:
             return self._visit_go(text)
         if s.phone:
-            return self._confirm_phone()
+            return self._after_details() if self._drafting() else self._confirm_phone()
+        if _THIS_PHONE.search(text) and "no" not in sig:        # "זה המספר שאני מדברת ממנו"
+            if self.caller:
+                s.phone, s.phone_confirmed = self.caller, True
+                return self._after_details()
+            return Plan(scripted=self.line("phone_hidden"))
         if "name" in self._given and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:      # ביקשנו מספר, וקיבלנו שם. גם זה פרט
             return self._ask("phone", self._met())
         # "אפשר להשאיר לכם מספר?"
@@ -432,6 +439,8 @@ class Details:
                 return Plan(scripted=self.line("no_number_callback"), end=True)
             done = "not_here_done" if s.tries.get("stranger") else "done_callback_plain" if self._heavy() else "done_callback"
             return Plan(scripted=self.line(done, when=s.callback), end=True)
+        if self._drafting():
+            return self._order_next(self._met() if "name" in self._given else "", skip_name, skip_phone)
         if not s.name and not skip_name and s.tries.get("name", 0) < 2:
             return self._ask("name", self.line("ack"))
         met = self._met() if "name" in self._given else ""

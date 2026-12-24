@@ -27,3 +27,51 @@ def unplaced(text: str, own: str = "") -> str:
 
 def lives(text: str) -> bool:
     return bool(_LIVES.search(text))
+
+
+# ---------------------------------------------------------------- כתובת
+
+_TO = re.compile(r"(?<![א-ת])(?:(?:ה|ב|עם |ו)?משלוח|שליח|(?P<v>(?:ש?ת|ש?י|ל|נ)?של(?:ח[וי]?|וח)|(?:ש?ת|ש?י)ביא[וי]?|ש?יגיע)|(?P<a>ה?כתובת(?: שלי| למשלוח| שלנו)?(?: היא| זה)?))"
+                 r"(?:,? (?:לי|לנו|אליי|אלינו|אליה|אליו|אליהם|ל?אמא(?: שלי)?|ל?אבא(?: שלי)?|את זה|אותו|אותה|עד הבית|הביתה|בבקשה))*[\s,:]+(?=[א-ת\d])")
+_REST = re.compile(r"[\s,.]*(?<![א-ת])ו?(?:ה?שם(?: שלי)?|שמי|ה?טלפון|ה?נייד|ה?מספר שלי|על שם|קוראים לי|תודה|בבקשה|אם|אבל|כמה|מתי|אפשר|זה|אני|רק|עד|היום|מחר)(?![א-ת]).*$")
+_STREETS = ("ביאליק|בלפור|ברנר|בגין|בוגרשוב|בזל|ברודצקי|ברזילי|בארי|ברוריה|ברדיצ'בסקי|בילינסון|ביל\"?ו|בורוכוב|בצלאל|ברקת|ברוש|בית|בן|בר|בעל|בעלי|"
+            "לוינסקי|לילינבלום|לבונטין|לוי|לביא|לאה|לח\"?י|לילך|לוחמי|לבנון|לכיש|לינקולן|לנדאו|לנדוי|לוין|לבנדה")
+_SMALL = re.compile(r"(?<![א-ת])ה?(?:מושב|קיבוץ|יישוב|ישוב|מושבה|כפר|התנחלות|חווה)(?![א-ת])")
+_INSIDE = {"דירה", "קומה", "כניסה", "בית", "בניין", "משק", "קוד", "אינטרקום", "ליד", "מיקוד"}
+
+
+def find_address(text: str, asked: bool = False) -> str:
+    """כתובת מתוך משפט: "תשלחו לי להרצל 12 רמת גן, השם דוד". ``asked`` כשרק שאלו לאן, ואז גם "הרצל 5" לבד היא כתובת."""
+    text = re.sub(r"(?<!\d)(?:\+972|0)[\d -]{7,}\d", " ", text)
+    m = _TO.search(text)
+    if not m and not (asked or re.search(r"(?<![א-ת])[בל]?רחוב ", text)):
+        return ""
+    rest = text[m.end():] if m else text[re.search(r"(?<![א-ת])[בל]?רחוב |^", text).start():]
+    rest = _REST.sub("", re.sub(r"^(?:[\s,.]*(?:אז|אה+|כן|טוב|אוקיי|זה|לכתובת|לרחוב|ברחוב|רחוב|רח'|אני (?:גרה? )?(?:ב(?=[א-ת]))?|אנחנו (?:גרים )?(?:ב(?=[א-ת]))?)[\s,.]+)+", "", rest)).strip(" .,!?")
+    own = re.match(rf"(?:{_ALL}|{_ALSO}|{_STREETS})(?![א-ת])", rest)
+    if m and not own and m["v"] and not re.match(r"[לב][א-ת]{2,}", rest) and not (PLACE.search(rest) and re.search(r"\d", rest)):      # "תביא לי שני מטענים" אינו כתובת
+        return ""
+    if not own and not (m and m["a"]):
+        rest = re.sub(r"^[לב](?=[א-ת]{2,})", "", rest)
+    elif m and not m["a"] and rest[:1] == "ל" and not own:
+        rest = rest[1:]
+    numbered, place = re.search(r"\d", rest), PLACE.match(rest)
+    if not asked and not numbered and not (place and len(rest.split()) <= 4):      # "משלוח ביום ראשון" אינו כתובת
+        return ""
+    return rest[:120]
+
+
+def city_of(address: str) -> str:
+    """"הרצל 5, רמת גן" ← "רמת גן"."""
+    rest = re.split(r"\d+[א-ת]?(?:/\d+)?(?:,? (?:דירה|קומה|כניסה) \d+)*", address)[-1].strip(" ,")
+    place = PLACE.search(address)
+    return rest or (place[0].strip() if place else "")
+
+
+def address_lacks(address: str) -> str:
+    """מה חסר לשליח: "street", "city" או כלום."""
+    small, number = _SMALL.search(address), re.search(r"\d+", address)
+    after = [w for w in re.findall(r"[א-ת'\"]{2,}", address[number.end():]) if w not in _INSIDE] if number else []
+    if not number and not small:
+        return "street"
+    return "" if small or after or PLACE.search(address) else "city"

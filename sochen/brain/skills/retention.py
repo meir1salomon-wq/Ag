@@ -69,6 +69,8 @@ _KEEP = rx(r"(?:החלטתי|החלטנו|בסוף אני רוצה|בעצם אנ
 class Retention:
     def _declines_cancel(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
+        if s.did("payment_link"):                            # "אל תבטלי את ההזמנה": זה על מה שהזמין עכשיו, ולא על מנוי
+            return None
         if not (_DENY_CANCEL.search(text) or _KEEP.search(text) and (s.leaving or "cancel" in sig)):
             return None
         if s.waiting in ("drop", "late") and s.booked:

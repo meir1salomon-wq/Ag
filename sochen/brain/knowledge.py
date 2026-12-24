@@ -10,6 +10,7 @@ import math
 import re
 from collections import Counter
 
+from ..hebrew.patterns import rx
 from ..hebrew.places import unplaced
 
 _STOP = set("""
@@ -78,10 +79,12 @@ def roots(text: str) -> set[str]:
     return {re.sub("[יו]", "", w) or w for w in tokens(text)}
 
 
-_ASIDE = re.compile(r"(?<![א-ת])(?:ש(?:מגיעה?|תגיע|יגיע|אקבל|נקבל|יש) (?:לי|לנו)|(?:שאתם|שאתן) (?:נותנים|מציעים|מוכרים|עושים|מספקים)|ה?מדויקת?|בדיוק|בערך)(?![א-ת])")      # "מה המהירות המדויקת שמגיעה לי?" היא "מה המהירות?"
+_ASIDE = re.compile(r"(?<![א-ת])(?:(?<=כמה )(?:זמן|שנים|חודשים)(?= (?:יש |לי |לנו |ה?תקופת )*ה?(?:אחריות|ניסיון|התחייבות))|ש(?:מגיעה?|תגיע|יגיע|אקבל|נקבל|יש) (?:לי|לנו)|(?:שאתם|שאתן) (?:נותנים|מציעים|מוכרים|עושים|מספקים)|ה?מדויקת?|בדיוק|בערך)(?![א-ת])")      # "מה המהירות המדויקת שמגיעה לי?" היא "מה המהירות?"
 
 
 _SUCH_AS = re.compile(r"(?<![א-ת])(?:כמו|למשל|נגיד|לדוגמה),? (?!ש)([א-ת].*)$")
+_HOW_MUCH = rx(r"(?:^|[,.] ?)(?:אז |אוקיי,? |רגע,? |סליחה,? )*(?:כמה|מתי|איך|איפה|מאיפה|לאן|איזה|איזו|אילו|תוך כמה|עד כמה|עד מתי|ממתי|למה|מי|מה (?:ה?מחיר|ה?עלות|מחיר|עלות|הזמן|שעות|השעות))(?![א-ת])")
+_YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח|בהחלט)[,.] (?!אבל|רק|ו)")
 _WHAT_IS = re.compile(r"(?:^|[^א-ת])מה ז(?:ה|את|ו|אומרת) (?!כולל|עולה|אומר|נותן|בדיוק|בעצם)[א-ת]+\s*\??\s*$")
 
 
@@ -121,7 +124,7 @@ class Knowledge:
             top, best = max((x for x in fit if x[0] >= 0.8), default=(0.0, ""))
         if not best and (m := _SUCH_AS.search(question)):    # "ומה לגבי משהו מעשי, כמו חניה?"
             return self.answer(m[1])
-        return best
+        return _YES_FIRST.sub("", best) if _HOW_MUCH.search(question) else best      # "כמה עולה המשלוח?" לא עונים "לא, המשלוח כלול"
 
     def search(self, query: str, k: int = 2, min_score: float = 1.6, must: str = "") -> list[str]:
         q = set(tokens(query))

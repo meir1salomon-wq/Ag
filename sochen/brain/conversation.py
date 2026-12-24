@@ -395,8 +395,7 @@ class Conversation:
 
     def interrupted(self, heard: str) -> None:
         """הלקוח קטע את הסוכן. בהיסטוריה נשאר רק מה שהוא באמת שמע."""
-        if self.state.order_step:
-            self.state.order_turn = 0
+        self.director.cut(heard)
         heard = heard.strip()
         for m in reversed(self.history):
             if m["role"] == "assistant":
@@ -446,8 +445,7 @@ class Conversation:
 
     def silence(self) -> Say:
         """הלקוח שותק. אם השארנו לו מקום, ממשיכים מעצמנו. אחרת בודקים פעמיים שהוא על הקו, ובשלישית נפרדים."""
-        if self.state.order_step:
-            self.state.order_turn = 0  # "כן" אחרי "שומעים אותי?" אינו אישור להזמנה
+        self.state.order_turn = 0             # "כן" אחרי "שומעים אותי?" הוא לא אישור להזמנה
         if self._gave_room():
             self.last_plan.open = False
             text = self.director.nudge(self.last_plan.later)
@@ -491,8 +489,7 @@ class Conversation:
         return 6.5 if self.state.waiting or self.director.last_reply.rstrip().endswith("?") else 9.0
 
     def not_heard(self) -> Say:
-        if self.state.order_step:
-            self.state.order_turn = 0
+        self.state.order_turn = 0
         text = self.director.line("not_heard")
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": "scripted"})
         return self.say(text, "scripted")
@@ -513,11 +510,10 @@ class Conversation:
         if not s.outcome:
             refused = s.refusals and s.objections.keys() & {"not_interested", "no_need"}
             s.outcome = "no_answer" if not s.turn else "not_interested" if refused else "info"
-        # מסירת מספר לאימות הזמנה אינה בקשת שיווק אחרי שהלקוח ויתר או ניתק.
-        draft_only = s.order_started and s.outcome not in ("lead", "callback")
-        if (s.phone and s.turn and s.mode == "sales" and not draft_only and not s.booked
-                and s.outcome not in ("opt_out", "minor", "wrong_number", "ordered") and not s.did("order_withdrawn")):
-            self.director._lead("התעניינות" if s.outcome != "not_interested" else "לא מעוניין")
+        # מי שמסר מספר בשביל הזמנה ואז אמר שהוא לא רוצה לא ביקש שיתקשרו אליו. מי שהקו נפל לו באמצע כן ישמח
+        gave_up = (s.tries.get("dropped") or s.tries.get("no_details") or s.did("order_withdrawn")) and s.outcome not in ("lead", "callback")
+        if s.phone and s.turn and s.mode == "sales" and not gave_up and not s.booked and s.outcome not in ("opt_out", "minor", "wrong_number", "ordered"):
+            self.director._lead("הזמנה שלא הסתיימה" if s.basket else "התעניינות" if s.outcome != "not_interested" else "לא מעוניין")
         if s.callback_ok and s.phone and not s.did("callback") and s.outcome not in ("opt_out", "not_interested", "booked"):
             s.outcome = "callback"
             self.store.open_ticket(self.b.id, "callback", "לחזור ללקוח", s.topic, self.id, self.now(), s.name, s.phone)

@@ -223,7 +223,7 @@ def test_three_people_are_not_three_years(isp):
 
 def test_what_a_whole_year_costs(isp):
     c = isp()
-    assert "1188 ₪" in quiet(c, "כמה זה באמת יעלה לי במשך כל תקופת ההתקשרות?")
+    assert "1,188 ₪" in quiet(c, "כמה זה באמת יעלה לי במשך כל תקופת ההתקשרות?")
 
 
 def test_what_is_in_the_package_before_any_price(isp):
