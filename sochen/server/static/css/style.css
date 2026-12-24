@@ -252,6 +252,10 @@ td .btn { margin-block: -4px; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .login form { width: min(360px, 100%); display: grid; gap: 16px; padding: 28px; }
 
+.progress { height: 8px; margin: 8px 0 4px; border-radius: 4px; background: var(--grid); overflow: hidden; max-width: 460px; }
+.progress i { display: block; height: 100%; background: var(--series); border-radius: 4px; transition: width .3s; }
+summary { cursor: pointer; }
+
 /* ---------- מסך צר ---------- */
 @media (max-width: 1080px) {
   .talk, .detail { grid-template-columns: minmax(0, 1fr); }

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import importlib.util
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -23,14 +26,49 @@ class Heard:
     took: float = 0.0            # שניות עיבוד
 
 
+def _cuda_libs() -> None:
+    """ספריות NVIDIA שהותקנו יחד עם התוכנה לא נמצאות במקום שבו המנוע מחפש אותן, אז טוענים אותן מראש."""
+    spec = importlib.util.find_spec("nvidia")
+    for base in (spec.submodule_search_locations or []) if spec else []:
+        for name in ("cublasLt", "cublas64_*", "cublas.so"):             # הסדר חשוב: השנייה נשענת על הראשונה
+            for lib in sorted(Path(base).glob(f"cublas/*/*{name}*")):
+                try:
+                    ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+                except OSError as e:
+                    log.debug("הספרייה %s לא נטענה: %s", lib.name, e)
+
+
+def _devices(wanted: str) -> list[str]:
+    """על מה להריץ, מהמהיר לאיטי. המעבד תמיד בסוף, כי הוא תמיד עובד."""
+    if wanted == "cpu":
+        return ["cpu"]
+    import ctranslate2
+    if wanted == "auto":
+        found = ["cuda"] if ctranslate2.get_cuda_device_count() else []
+        return [*found, *(["mps"] if getattr(ctranslate2, "get_mps_device_count", int)() else []), "cpu"]
+    return [wanted, "cpu"]
+
+
 class Whisper:
     def __init__(self, model: str, device: str = "auto", precision: str = "default", beam: int = 0,
                  workers: int = 1, threads: int = 0):
         from faster_whisper import WhisperModel
 
-        self._m = WhisperModel(model, device=device, compute_type=precision, num_workers=workers, cpu_threads=threads)
-        self.device = self._m.model.device
-        self.beam = beam or (5 if self.device == "cuda" else 2)
+        for self.device in (options := _devices(device)):
+            last = self.device == options[-1]
+            if self.device == "cuda":
+                _cuda_libs()
+            try:
+                kind = precision if self.device == device or len(options) == 1 else "int8" if self.device == "cpu" else "default"
+                self._m = WhisperModel(model, device=self.device, compute_type=kind, num_workers=workers, cpu_threads=threads)
+                self.beam = beam or {"cuda": 5, "mps": 3}.get(self.device, 2)
+                if not last:
+                    self._transcribe(np.zeros(RATE, np.float32), "")        # ספרייה חסרה מתגלה רק בחישוב הראשון
+                break
+            except (RuntimeError, ValueError) as e:
+                if last:
+                    raise
+                log.warning("התמלול לא עובד על %s, עוברים ל-%s: %s", self.device, options[options.index(self.device) + 1], e)
         self._pool = ThreadPoolExecutor(workers, "stt")
 
     def _transcribe(self, audio: np.ndarray, hint: str) -> Heard:

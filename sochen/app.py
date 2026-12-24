@@ -20,6 +20,7 @@ from .config import Config
 from .phone.line import Call, CallFailed, Line
 from .phone.sip import SipError, israeli
 from .phone.transport import PhoneTransport
+from .setup import Setup, Speed, measure, ollama_start
 from .store import Store
 from .voice.session import VoiceSession
 
@@ -28,6 +29,10 @@ log = logging.getLogger("sochen.app")
 
 class Refused(RuntimeError):
     """פעולה שאי אפשר לבצע עכשיו. הטקסט מוצג למשתמש."""
+
+
+class Missing(RuntimeError):
+    """מודל שעוד לא הורד."""
 
 
 class Tee:
@@ -48,7 +53,8 @@ class App:
         """המודלים נטענים לפי ההגדרות, אלא אם ניתנו מבחוץ (בבדיקות)."""
         self.cfg = cfg
         self.store = Store(cfg.data / "sochen.db")
-        self.llm = llm or LLM(cfg.llm.url, cfg.llm.model, cfg.llm.kind, cfg.llm.temperature, cfg.llm.context, api_key=cfg.llm.api_key)
+        self.setup = Setup(cfg, lambda: self.publish("setup", **self.setup.snapshot()))
+        self.llm = llm or self._make_llm()
         self.stt, self.mouth = stt, mouth
         self.businesses: dict[str, Business] = {}
         self.broken: dict[str, str] = {}             # עסקים שהקובץ שלהם לא תקין, והסיבה
@@ -104,29 +110,66 @@ class App:
 
     async def _load(self) -> None:
         """המודלים נטענים ברקע, כדי שלוח הבקרה יהיה זמין מיד."""
+        if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
+            self.spawn(ollama_start(self.cfg.llm.url))          # אחרי הפעלה מחדש של המחשב הוא לא תמיד עולה לבד
+        await self._load_models()
+        await self._prepare()
+
+    async def _load_models(self) -> None:
+        self.loading, self.problems = True, {}
         if self.stt is None:
             try:
                 self.stt = await asyncio.to_thread(self._make_stt)
                 await self.stt.warm()
             except Exception as e:                    # noqa: BLE001 - כל תקלה מוצגת בלוח, והשאר ממשיך לעבוד
-                self.problems["stt"] = f"מודל התמלול לא נטען: {e}"
+                self.problems["stt"] = str(e) if isinstance(e, Missing) else f"מודל התמלול לא נטען: {e}"
         if self.mouth is None:
             try:
                 self.mouth = await asyncio.to_thread(self._make_mouth)
             except Exception as e:                    # noqa: BLE001
-                self.problems["voice"] = f"מודל הדיבור לא נטען: {e}"
+                self.problems["voice"] = str(e) if isinstance(e, Missing) else f"מודל הדיבור לא נטען: {e}"
         for p in self.problems.values():
             log.error(p)
         self.loading = False
         self.publish("status")
+
+    def install(self, model: str = "") -> None:
+        """מתקין מה שחסר ברקע. ההתקדמות מתפרסמת כאירוע setup."""
+        if self.setup.running:
+            raise Refused("ההתקנה כבר רצה.")
+        if self.live:
+            raise Refused("יש עכשיו שיחה פעילה. אפשר להתקין אחרי שהיא תסתיים.")
+        self.setup = Setup(self.cfg, self.setup.tell, self.setup.machine, self.setup.choice, model)
+        self.setup.running = True
+        self.spawn(self._install())
+
+    async def _install(self) -> None:
+        await self.setup.run(self.try_out)
+        self.publish("status")
         await self._prepare()
+
+    async def try_out(self) -> Speed:
+        """טוען את המודלים שהותקנו, ומודד שיחה קצרה."""
+        self.llm = self._make_llm()
+        await self._load_models()
+        if self.problems:
+            raise RuntimeError(" ".join(self.problems.values()))
+        ok, detail = await self.llm.health()
+        if not ok:
+            raise RuntimeError(detail)
+        business = next(iter(self.businesses.values()), None)
+        return await measure(self.llm if business else None, self.stt, self.mouth, business)
+
+    def _make_llm(self) -> LLM:
+        c = self.cfg.llm
+        return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key)
 
     def _make_stt(self) -> Any:
         from .stt import Whisper
         c = self.cfg.stt
         local = self.cfg.path(c.model)
         if not local.exists() and c.model.startswith("models/"):
-            raise FileNotFoundError(f"התיקייה {local} לא קיימת. להורדה: sochen setup")
+            raise Missing("התמלול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
         return Whisper(str(local) if local.exists() else c.model, c.device, c.precision, c.beam, workers=max(1, self.cfg.calls.limit // 2))
 
     def _make_mouth(self) -> Any:
@@ -134,7 +177,7 @@ class App:
         from .tts.blue import Blue
         folder = self.cfg.path(self.cfg.voice.folder)
         if not (folder / "onnx").exists():
-            raise FileNotFoundError(f"התיקייה {folder} לא קיימת. להורדה: sochen setup")
+            raise Missing("הקול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
         return Mouth(Blue(folder, self.cfg.voice.steps, gpu=self.cfg.voice.gpu), self.cfg.data / "voice")
 
     async def _prepare(self) -> None:

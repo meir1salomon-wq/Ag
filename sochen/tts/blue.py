@@ -37,7 +37,7 @@ class Blue:
     def voices(self) -> list[str]:
         found = sorted(p.stem for p in (self.folder / "voices").glob("*.json"))
         if not found:
-            raise FileNotFoundError(f"לא נמצאו קולות בתיקייה {self.folder}. להורדה: sochen setup")
+            raise FileNotFoundError(f"לא נמצאו קולות בתיקייה {self.folder}. מריצים שוב את ההתקנה.")
         return found
 
     def _style(self, voice: str):

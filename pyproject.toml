@@ -1,6 +1,6 @@
 [project]
 name = "sochen"
-version = "1.0.0"
+dynamic = ["version"]
 description = "סוכן קולי בעברית למכירות, שירות ושימור לקוחות. רץ כולו על המחשב שלך, בלי API בתשלום."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,7 +21,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gpu = ["onnxruntime-gpu>=1.27,<1.30"]
+# התמלול על כרטיס מסך של NVIDIA. מגרסה 12.9.3 אין חבילה ל-Windows
+gpu = ["nvidia-cublas-cu12>=12.8,<12.9.3; sys_platform != 'darwin'"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 
 [project.scripts]
@@ -30,6 +31,9 @@ sochen = "sochen.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "sochen/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sochen"]

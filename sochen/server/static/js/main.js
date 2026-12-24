@@ -6,6 +6,7 @@ import work from "./pages/work.js";
 import customers from "./pages/customers.js";
 import dial from "./pages/dial.js";
 import business from "./pages/business.js";
+import setup from "./pages/setup.js";
 
 const PAGES = {
   talk: { title: "שיחה עם הסוכן", short: "שיחה", icon: "phone-call", render: talk },
@@ -15,6 +16,7 @@ const PAGES = {
   customers: { title: "לקוחות ויומן", short: "לקוחות", icon: "users", render: customers },
   dial: { title: "חיוג ללקוחות", short: "חיוג", icon: "phone-outgoing", render: dial },
   business: { title: "הגדרת העסק", short: "העסק", icon: "store", render: business },
+  setup: { title: "התקנה", short: "התקנה", icon: "download", render: setup, when: (st) => st.setup },
 };
 
 /** מה שכל המסכים חולקים: מצב המערכת, העסק הנבחר, ואירועים חיים. */
@@ -52,11 +54,12 @@ function drawSide() {
   const line = (cls, ico, text, title) => h("span", { class: cls, title }, icon(ico), h("span", {}, text));
   fill(side,
     h("div", { class: "brand" }, h("img", { src: "/static/favicon.svg", alt: "" }), "סוכן"),
-    h("nav", { class: "nav", "aria-label": "ניווט ראשי" }, Object.entries(PAGES).map(([id, p]) =>
+    h("nav", { class: "nav", "aria-label": "ניווט ראשי" }, Object.entries(PAGES).filter(([id, p]) => !p.when || p.when(st) || id === page).map(([id, p]) =>
       h("a", { href: `#/${id}`, "aria-current": id === page ? "page" : null }, icon(p.icon), p.short,
         id === "work" && app.waiting > 0 && h("span", { class: "count", "aria-label": `${app.waiting} ממתינים` }, app.waiting)))),
     h("div", { class: "health" },
       st.loading ? line("", "clock", "המודלים נטענים")
+        : st.setup ? h("a", { class: "warn", href: "#/setup" }, icon("download"), h("span", {}, "צריך להשלים את ההתקנה"))
         : problems.length ? problems.map((p) => line("bad", "circle-alert", p))
           : line("ok", "circle-check", "הסוכן מוכן", st.model),
       !lines.length ? line("", "phone", "אין קו טלפון")
@@ -152,6 +155,7 @@ addEventListener("hashchange", () => { route(); main.focus({ preventScroll: true
     return;
   }
   fill(root, h("div", { class: "shell" }, side, main));
+  if (app.status.setup && !location.hash) location.replace("#/setup");
   watch();
   app.count();
   route();

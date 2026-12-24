@@ -1,0 +1,5 @@
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.woff2 binary
+uv.lock linguist-generated=true

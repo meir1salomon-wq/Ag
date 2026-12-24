@@ -1,0 +1,460 @@
+"""ההתקנה: מורידה את שלושת המודלים, כותבת הגדרות שמתאימות למחשב, ומודדת כמה מהר הסוכן עונה.
+
+אותה התקנה רצה גם מלוח הבקרה וגם משורת הפקודה. כל שלב מדווח התקדמות דרך ``tell``.
+הורדה שנקטעה ממשיכה מאותה נקודה, וקובץ שהגיע פגום מזוהה ויורד שוב.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from fnmatch import fnmatch
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .config import Config
+from .machine import Choice, Machine, choose, detect
+
+log = logging.getLogger("sochen.setup")
+
+HUB = "https://huggingface.co"
+OLLAMA_PAGE = "https://ollama.com/download"
+
+
+@dataclass(frozen=True)
+class Source:
+    repo: str
+    revision: str
+    files: tuple[str, ...]
+    size: float                    # GB, להערכה לפני ההורדה
+    proof: str                     # קובץ שקיומו אומר שההורדה הושלמה
+
+
+EARS = Source("ivrit-ai/whisper-large-v3-turbo-ct2", "72ad623a37947395efcc3933132353790e5a12f5", ("*",), 1.6, "model.bin")
+VOICE = Source("notmax123/BlueV3-onnx", "main", ("onnx/*", "voices/*", "frontend/*"), 0.8, "onnx")
+
+
+class SetupError(RuntimeError):
+    """תקלה בהתקנה, בניסוח שאפשר להבין ולפעול לפיו."""
+
+
+@dataclass
+class Step:
+    id: str
+    title: str
+    state: str = "waiting"         # waiting | working | done | failed
+    note: str = ""
+    done: int = 0                  # בתים
+    total: int = 0
+
+
+@dataclass
+class Speed:
+    """כמה זמן לוקח לכל חלק, בשניות, וכמה הלקוח מחכה בסוף."""
+    hear: float = 0.0
+    think: float = 0.0
+    speak: float = 0.0
+    heard: str = ""                # מה הסוכן שמע כשהוא הקשיב לעצמו
+    clear: bool = True             # האם מה ששמע דומה למה שנאמר
+
+    @property
+    def total(self) -> float:
+        return round(self.hear + self.think + self.speak, 2)
+
+    @property
+    def wait(self) -> str:
+        """הזמן עד התשובה, במילים."""
+        return "פחות מחצי שנייה" if self.total < 0.45 else "שנייה בערך" if 0.8 <= self.total < 1.2 else f"{self.total:.1f} שניות בערך"
+
+    @property
+    def verdict(self) -> str:
+        if self.total <= 1.3:
+            return "מהיר. השיחה תרגיש טבעית."
+        if self.total <= 2.5:
+            return "סביר. תהיה השהיה קטנה לפני תשובות שלא הוכנו מראש."
+        return "איטי לשיחת טלפון. בצ'אט זה עובד טוב, ולשיחות קוליות כדאי מחשב עם כרטיס מסך של NVIDIA או מק חדש."
+
+
+# ------------------------------------------------------------------ הורדה
+
+async def _tree(http: httpx.AsyncClient, src: Source) -> list[dict]:
+    r = await http.get(f"/api/models/{src.repo}/tree/{src.revision}", params={"recursive": "true"})
+    if r.status_code in (401, 403, 404):
+        raise SetupError(f"המודל {src.repo} לא נמצא. ייתכן שהוא הוסר או שונה, וצריך לעדכן את התוכנה.")
+    r.raise_for_status()
+    return [f for f in r.json() if f["type"] == "file" and any(fnmatch(f["path"], p) for p in src.files) and not f["path"].startswith(".")]
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+async def _fetch(http: httpx.AsyncClient, url: str, target: Path, size: int, sha: str, got: Callable[[int], None]) -> None:
+    part = target.with_name(target.name + ".part")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(6):
+        have = part.stat().st_size if part.exists() else 0
+        try:
+            if have < size or not size:
+                headers = {"Accept-Encoding": "identity", **({"Range": f"bytes={have}-"} if have else {})}
+                async with http.stream("GET", url, headers=headers, follow_redirects=True) as r:
+                    r.raise_for_status()
+                    if have and r.status_code != 206:           # השרת לא ממשיך מאמצע, אז מתחילים מחדש
+                        got(-have)
+                        have = 0
+                    with part.open("ab" if have else "wb") as f:
+                        async for chunk in r.aiter_raw():
+                            f.write(chunk)
+                            got(len(chunk))
+            if size and part.stat().st_size != size or sha and await asyncio.to_thread(_digest, part) != sha:
+                got(-part.stat().st_size)
+                part.unlink()
+                raise SetupError(f"הקובץ {target.name} הגיע פגום.")
+            part.replace(target)
+            return
+        except (httpx.HTTPError, SetupError) as e:
+            if attempt == 5:
+                raise SetupError(f"ההורדה של {target.name} נכשלה ({e or type(e).__name__}). בדקו את החיבור לאינטרנט ונסו שוב, היא תמשיך מאותה נקודה.") from e
+            log.warning("ההורדה של %s נקטעה: %r. מנסים שוב.", target.name, e)
+            await asyncio.sleep(min(2 ** attempt, 15))
+
+
+async def download(src: Source, folder: Path, step: Step, tell: Callable[[], None], hub: str = "") -> None:
+    async with httpx.AsyncClient(base_url=hub or os.environ.get("HF_ENDPOINT") or HUB, timeout=httpx.Timeout(60, connect=20), follow_redirects=True) as http:
+        try:
+            files = await _tree(http, src)
+        except httpx.HTTPError as e:
+            raise SetupError(f"אין גישה ל-{http.base_url.host}, שממנו יורדים המודלים. בדקו את החיבור לאינטרנט.") from e
+        step.total = sum(f["size"] for f in files)
+        step.done = 0
+
+        def got(n: int) -> None:
+            step.done += n
+            tell()
+
+        for f in sorted(files, key=lambda f: f["size"]):
+            target, sha = folder / f["path"], (f.get("lfs") or {}).get("oid", "")
+            if not target.resolve().is_relative_to(folder.resolve()):
+                raise SetupError(f"רשימת הקבצים של {src.repo} לא תקינה.")
+            if target.exists() and target.stat().st_size == f["size"]:
+                got(f["size"])
+                continue
+            part = target.with_name(target.name + ".part")
+            if part.exists():
+                got(part.stat().st_size)
+            await _fetch(http, f"/{src.repo}/resolve/{src.revision}/{f['path']}", target, f["size"], sha, got)
+
+
+# ------------------------------------------------------------------ Ollama
+
+def ollama_exe() -> str:
+    """איפה Ollama מותקן, גם אם החלון הנוכחי נפתח לפני שהותקן."""
+    places = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Ollama/ollama.exe", Path("/Applications/Ollama.app/Contents/Resources/ollama"),
+              Path("/opt/homebrew/bin/ollama"), Path("/usr/local/bin/ollama"), Path("/usr/bin/ollama")]
+    return shutil.which("ollama") or next((str(p) for p in places if p.is_file()), "")
+
+
+async def ollama_up(url: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as http:
+            return (await http.get(f"{url.rstrip('/')}/api/version")).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _installer(m: Machine) -> list[str]:
+    """הפקודה שמתקינה את Ollama, או ריק אם צריך לעשות את זה ביד."""
+    if m.system == "windows" and shutil.which("winget"):
+        return ["winget", "install", "--id", "Ollama.Ollama", "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements"]
+    if m.system == "mac" and shutil.which("brew"):
+        return ["brew", "install", "--cask", "ollama"]
+    if m.system == "linux" and hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("curl"):
+        return ["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"]
+    return []
+
+
+async def ollama_ready(cfg: Config, m: Machine, step: Step, tell: Callable[[], None]) -> None:
+    """מוודא שתוכנת Ollama מותקנת ופועלת."""
+    url = cfg.llm.url
+    if await ollama_up(url):
+        return
+    if not ollama_exe():
+        command = _installer(m)
+        by_hand = (f"צריך להתקין את Ollama, התוכנה החינמית שמריצה את המודל. מורידים מ-{OLLAMA_PAGE}, מתקינים, וחוזרים לכאן."
+                   + (" ב-Linux: curl -fsSL https://ollama.com/install.sh | sh" if m.system == "linux" else ""))
+        if not command:
+            raise SetupError(by_hand)
+        step.note = "מתקין את Ollama, התוכנה שמריצה את המודל"
+        tell()
+        done = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, errors="replace")
+        if done.returncode and not ollama_exe():
+            log.error("התקנת Ollama נכשלה: %s", (done.stdout + done.stderr)[-800:])
+            raise SetupError(by_hand)
+    if not await ollama_up(url):
+        step.note = "מפעיל את Ollama"
+        tell()
+        if not await ollama_start(url):
+            raise SetupError("Ollama מותקן אבל לא עונה. הפעילו אותו ידנית ונסו שוב.")
+
+
+async def ollama_start(url: str) -> bool:
+    """מפעיל את Ollama ברקע, אם הוא מותקן ולא פועל. הוא ממשיך לרוץ גם אחרי שהסוכן נסגר."""
+    if await ollama_up(url):
+        return True
+    if not (exe := ollama_exe()):
+        return False
+    quiet: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        quiet["creationflags"] = 0x08000208               # בלי חלון, ובנפרד מהתהליך הזה
+    else:
+        quiet["start_new_session"] = True
+    subprocess.Popen([exe, "serve"], **quiet)
+    for _ in range(40):
+        await asyncio.sleep(0.5)
+        if await ollama_up(url):
+            return True
+    return False
+
+
+async def pull(url: str, model: str, step: Step, tell: Callable[[], None]) -> bool:
+    """מוריד מודל דרך Ollama. False אם אין מודל בשם הזה."""
+    parts: dict[str, tuple[int, int]] = {}
+    async with httpx.AsyncClient(base_url=url.rstrip("/"), timeout=httpx.Timeout(None, connect=10), trust_env=False) as http:
+        for attempt in range(4):
+            try:
+                async with http.stream("POST", "/api/pull", json={"model": model, "stream": True}) as r:
+                    async for line in r.aiter_lines():
+                        if not line:
+                            continue
+                        d = json.loads(line)
+                        if error := str(d.get("error") or ""):
+                            if re.search(r"not (?:exist|found)|invalid model|manifest unknown", error):
+                                return False
+                            raise SetupError(f"Ollama לא הצליח להוריד את {model}: {error[:200]}")
+                        if d.get("total"):
+                            parts[d.get("digest", "")] = (d.get("completed", 0), d["total"])
+                            step.done, step.total = (sum(x) for x in zip(*parts.values()))
+                            tell()
+                        if d.get("status") == "success":
+                            return True
+            except (httpx.HTTPError, SetupError) as e:
+                if attempt == 3:
+                    raise SetupError(f"ההורדה של {model} נקטעה. בדקו את החיבור לאינטרנט ונסו שוב, היא תמשיך מאותה נקודה.") from e
+                await asyncio.sleep(3)
+    raise SetupError(f"ההורדה של {model} לא הסתיימה. נסו שוב.")
+
+
+async def installed(url: str) -> list[str]:
+    async with httpx.AsyncClient(timeout=10, trust_env=False) as http:
+        r = await http.get(f"{url.rstrip('/')}/api/tags")
+        r.raise_for_status()
+        return [m["name"] for m in r.json().get("models") or []]
+
+
+# ------------------------------------------------------------------ הגדרות
+
+_TEMPLATE = """# ההגדרות של הסוכן במחשב הזה. נוצר בהתקנה, ואפשר לשנות כל שורה. ההסבר המלא: docs/settings.md
+
+llm:                            # המודל שמנסח תשובות
+  kind: ollama
+  url: http://127.0.0.1:11434
+  model: {model}
+
+stt:                            # התמלול
+  device: {device}
+  precision: {precision}
+
+calls:
+  limit: 2                      # כמה שיחות במקביל. כל שיחה נוספת מאטה את התשובות
+
+# קו טלפון. מסירים את הסולמיות וממלאים את מה שקיבלתם מהספק. ההסבר: docs/phone.md
+# phone:
+#   - name: הקו הראשי
+#     server: sip.example.co.il
+#     user: "0771234567"
+#     password: "הסיסמה מהספק"
+#     business: studio-liba       # שם התיקייה של העסק שעונה בקו
+"""
+
+
+def write_config(cfg: Config, model: str, device: str, precision: str) -> None:
+    """קובץ הגדרות חדש, או עדכון של הקיים בלי לגעת במה שהמשתמש שינה והוסיף."""
+    if not cfg.file.exists():
+        cfg.file.write_text(_TEMPLATE.format(model=model, device=device, precision=precision), encoding="utf-8")
+        return
+    from ruamel.yaml import YAML
+    y = YAML()
+    y.preserve_quotes, y.width = True, 4096
+    data = y.load(cfg.file.read_text(encoding="utf-8")) or {}
+    data.setdefault("llm", {})["model"] = model
+    stt = data.setdefault("stt", {})
+    stt.setdefault("device", device)
+    stt.setdefault("precision", precision)
+    tmp = cfg.file.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        y.dump(data, f)
+    tmp.replace(cfg.file)
+
+
+# ------------------------------------------------------------------ מדידה
+
+_TEST = "שלום, אני מתעניינת בשיעור ניסיון. כמה זה עולה, ומתי אפשר לבוא?"
+
+
+async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
+    """שיחה קטנה של הסוכן עם עצמו: הוא אומר משפט, מקשיב לו, ועונה עליו. ככה רואים שהכול עובד יחד."""
+    from .audio.pcm import RATE, resample
+    from .brain.prompt import system_prompt
+
+    out = Speed()
+    if mouth and stt:
+        voice = mouth.engine.voices()[0]
+        audio = await mouth.say(_TEST, voice)
+        heard = await stt.transcribe(resample(audio, mouth.rate, RATE), "")
+        said, got = (set(re.findall(r"[א-ת]{2,}", x)) for x in (_TEST, heard.text))
+        out.heard, out.hear = heard.text, round(heard.took, 2)
+        out.clear = len(said & got) >= 0.6 * len(said)
+    if mouth:
+        t = time.perf_counter()
+        await mouth.say(f"בדקתי, וזה מסתדר. מתחילים ב-{time.localtime().tm_min + 61} שקלים.", mouth.engine.voices()[0])
+        out.speak = round(time.perf_counter() - t, 2)
+    if llm:
+        talk = [{"role": "system", "content": system_prompt(business)}, {"role": "user", "content": _TEST}]
+        await llm.warm(talk)
+        talk += [{"role": "assistant", "content": "שיעור ניסיון עולה 60 שקלים. מתי נוח לך?"}, {"role": "user", "content": "אחרי העבודה. זה מתאים לכאבי גב?"}]
+        t, text = time.perf_counter(), ""
+        async for piece in llm.stream(talk, max_tokens=60):
+            text += piece
+            if re.search(r"[א-ת]{2}[^.?!]{12,}[.?!,]", text):         # המשפט הראשון כבר יכול להישמע
+                break
+        out.think = round(time.perf_counter() - t, 2)
+    return out
+
+
+# ------------------------------------------------------------------ הכול יחד
+
+@dataclass
+class Setup:
+    cfg: Config
+    tell: Callable[[], None] = lambda: None
+    machine: Machine | None = None
+    choice: Choice | None = None
+    model: str = ""                                      # המשתמש בחר מודל בעצמו
+    hub: str = ""
+    speed: Speed | None = None
+    error: str = ""
+    running: bool = False
+    steps: list[Step] = field(default_factory=lambda: [
+        Step("ears", "השמיעה: מבין עברית מדוברת"), Step("voice", "הקול: מדבר עברית"),
+        Step("brain", "הראש: מנסח תשובות"), Step("check", "בדיקה: שיחה קצרה עם עצמו")])
+    _last: float = 0.0
+
+    def look(self) -> None:
+        self.machine = self.machine or detect(self.cfg.home)
+        self.choice = self.choice or choose(self.machine)
+
+    def step(self, sid: str) -> Step:
+        return next(s for s in self.steps if s.id == sid)
+
+    @property
+    def models(self) -> list[str]:
+        return [self.model] if self.model else self.choice.models
+
+    def folder(self, sid: str) -> Path:
+        return self.cfg.path(self.cfg.stt.model if sid == "ears" else self.cfg.voice.folder)
+
+    def missing(self) -> list[str]:
+        """אילו קבצים עוד לא ירדו. המודל של Ollama נבדק בנפרד, מול Ollama עצמו."""
+        return [sid for sid, src in (("ears", EARS), ("voice", VOICE)) if not (self.folder(sid) / src.proof).exists()]
+
+    def snapshot(self) -> dict:
+        return {"running": self.running, "error": self.error, "steps": [asdict(s) for s in self.steps],
+                "machine": self.machine.line() if self.machine else "", "problem": self.machine.problem if self.machine else "",
+                "why": self.choice.why if self.choice else "", "model": self.models[0] if self.choice else "",
+                "size": round(EARS.size + VOICE.size + self.choice.size, 1) if self.choice else 0, "free": round(self.machine.free, 1) if self.machine else 0,
+                "speed": asdict(self.speed) | {"total": self.speed.total, "wait": self.speed.wait, "verdict": self.speed.verdict} if self.speed else None}
+
+    def _tick(self) -> None:
+        """מדווח התקדמות, לא יותר מכמה פעמים בשנייה."""
+        if time.monotonic() - self._last > 0.3:
+            self._last = time.monotonic()
+            self.tell()
+
+    async def _do(self, sid: str, work: Callable[[Step], Any]) -> None:
+        s = self.step(sid)
+        s.state, s.note = "working", ""
+        self.tell()
+        try:
+            await work(s)
+        except Exception:
+            s.state = "failed"
+            raise
+        s.state = "done"
+        self.tell()
+
+    async def run(self, check: Callable[[], Any] | None = None) -> None:
+        """מתקין את מה שחסר. ``check`` טוענת את המודלים ומחזירה מדידה."""
+        self.running, self.error = True, ""
+        try:
+            self.look()
+            if self.machine.problem:
+                raise SetupError(self.machine.problem)
+            need = sum(src.size for sid, src in (("ears", EARS), ("voice", VOICE)) if sid in self.missing()) + self.choice.size
+            if self.machine.free < need + 2 and self.missing():
+                raise SetupError(f"צריך כ-{need + 2:.0f} ג'יגה פנויים בדיסק, ויש {self.machine.free:.0f}. פנו מקום ונסו שוב.")
+            for sid, src in (("ears", EARS), ("voice", VOICE)):
+                await self._do(sid, lambda s, src=src, sid=sid: download(src, self.folder(sid), s, self._tick, self.hub))
+            await self._do("brain", self._brain)
+            if check:
+                await self._do("check", lambda s: self._check(s, check))
+        except SetupError as e:
+            self.error = str(e)
+        except Exception as e:                   # noqa: BLE001 - המשתמש צריך לראות מה קרה, ולא חלון שנסגר
+            log.exception("ההתקנה נכשלה")
+            self.error = f"ההתקנה נעצרה בגלל תקלה: {type(e).__name__}: {e}"
+        finally:
+            self.running = False
+            self.tell()
+
+    async def _brain(self, step: Step) -> None:
+        llm = self.cfg.llm
+        if llm.kind == "ollama":
+            await ollama_ready(self.cfg, self.machine, step, self.tell)
+            for name in self.models:
+                step.note = name
+                self.tell()
+                if name in await installed(llm.url) or await pull(llm.url, name, step, self._tick):
+                    llm.model = name
+                    break
+            else:
+                raise SetupError(f"המודל {', '.join(self.models)} לא נמצא בספרייה של Ollama. אפשר לבחור מודל אחר: sochen setup --model שם")
+        c = self.cfg.stt
+        if not self.cfg.file.exists():
+            c.device, c.precision = self.choice.stt_device, self.choice.stt_precision
+        write_config(self.cfg, llm.model, c.device, c.precision)
+
+    async def _check(self, step: Step, check: Callable[[], Any]) -> None:
+        step.note = "טוען את המודלים"
+        self.tell()
+        self.speed = await check()
+        if self.speed.total > 2.5 and self.choice.smaller and not self.model and self.speed.think > 1.2 and self.cfg.llm.kind == "ollama":
+            step.note = f"המודל {self.cfg.llm.model} איטי במחשב הזה, אז עוברים לקטן יותר"
+            self.tell()
+            smaller = self.choice.smaller[0]
+            if await pull(self.cfg.llm.url, smaller, step, self._tick):
+                self.cfg.llm.model = smaller
+                write_config(self.cfg, smaller, self.cfg.stt.device, self.cfg.stt.precision)
+                self.speed = await check()
+        step.note = ""
