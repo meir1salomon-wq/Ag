@@ -10,10 +10,14 @@ from datetime import timedelta
 
 from ...hebrew.parse import find_when
 from ...hebrew.patterns import rx
+from .. import signals
 from ..calendar import Slot, confirm_phrase, phrase
 from ..plan import Plan
 
 _TO_IT = rx(r"(?<![א-ת])ל(?:שיעור|תור|פגישה|אימון|טיפול|ביקור|תספורת|בדיקה|ייעוץ)")
+_JUST_CANCEL = rx(r"(?:לבטל|ביטול|לבטל משהו|לבטל את זה|לבטל לי)[\s.!]*(?:בבקשה)?[\s.!]*$")
+_THE_VISIT = rx(r"^(?:(?:לא|אה|אז|כן|פשוט|רק|בעצם|אוקיי|טוב)[\s,.]+)*(?:לבטל )?(?:רק )?(?:את |של )?ה?(?:תור|שיעור|פגישה|אימון|מועד|ביקור|טיפול|טכנאי|ייעוץ|בדיקה|תספורת|שולחן|הזמנה|מקום)"
+                r"(?: (?:ה?ניסיון|ה?קרוב|שלי|שלנו|שקבעתי|שקבענו|ששמרתי|אצלכם|היום|מחר|מחרתיים|הערב|בבקשה|בערב|בבוקר|של [א-ת]+|[לב]?(?:יום )?(?:ראשון|שני|שלישי|רביעי|חמישי|שישי)))*[\s.!]*$|(?:מועד |תור |שיעור )?(?:שקבעתי|שקבענו|קבעתי)(?![א-ת])")
 _NO_MORE = rx(r"(?<![א-ת])(?:לבטל|ביטול|תבטל[ויי]?|מבטלת?|בטל[ויי]?)(?![א-ת])")
 
 
@@ -35,6 +39,10 @@ class Visits:
                 return self._running_late(text)
             # "אני לא אוכל להגיע מחר", ו"אני רוצה לבטל" של מי שיש לו מועד ביומן
             want = "move" if "visit_miss" in sig else "cancel" if s.mode != "retention" and self._known_visit() else ""
+        if not want and (plan := self._cancel_which(text, sig)):
+            if isinstance(plan, Plan):
+                return plan
+            want = "cancel"
         if not want and "visit_have" in sig and "question" not in sig and not s.waiting and s.mode in ("", "service"):      # "יש לי שיעור מחר בשש", ועוד לא אמר מה הוא צריך
             s.mode, s.client = "service", True
             return Plan(scripted=self.line("visit_what"))
@@ -42,6 +50,29 @@ class Visits:
             return None
         s.visit, s.visit_said = want, text
         return self._visit_go(text)
+
+    def _cancel_which(self, text: str, sig: set[str]) -> Plan | bool:
+        """"אני רוצה לבטל", בלי לומר מה. במסעדה זה השולחן, ובסטודיו זה יכול להיות השיעור או המנוי. לא מתחילים לשמר מי שרק רצה להזיז ערב."""
+        s = self.s
+        if s.tries.get("cancel_which") == s.turn - 1 and "question" not in sig and not _THE_VISIT.search(text) and not sig & {"visit_cancel", "visit_move", "visit_miss", "want_human"}:
+            s.client, s.tries["cancel_which"] = True, 0          # "את המנוי", או מיד הסיבה: "פשוט לא מגיעה"
+            return self._decide_move(text, sig | {"cancel"})
+        if s.tries.get("cancel_which") == s.turn - 1 and "question" in sig and not signals.is_echo_question(text) and not self._known_answer(text, sig):
+            s.tries["cancel_which"] = s.turn                     # "מה זה משנה?"
+            return Plan(scripted=self.line("cancel_which_why"))
+        if not self.b.calendar.get("hours") or "membership" in sig or s.did("cancel"):
+            return False
+        if len(text.split()) <= 10 and _THE_VISIT.search(text) and (s.tries.get("cancel_which") == s.turn - 1 or s.mode == "retention" and s.tries.get("cancel_why") == s.turn - 1):
+            return True
+        if "cancel" not in sig or s.mode == "retention":
+            return False
+        plans = bool(self.b.offers or self.b.cancel_policy or any(p.monthly for p in self.b.products))
+        if self.b.goal == "book" and not plans:
+            return True
+        if self.b.goal == "book" and _JUST_CANCEL.search(text) and not s.tries.get("cancel_which") and not s.client and not s.phone:
+            s.tries["cancel_which"], s.mode, s.client = s.turn, "service", True
+            return Plan(scripted=self.line("cancel_which"))
+        return False
 
     def _running_late(self, text: str) -> Plan:
         s = self.s

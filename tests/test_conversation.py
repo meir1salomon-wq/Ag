@@ -354,6 +354,38 @@ def test_human_request(studio):
     assert c.store.tickets("studio-liba")[0]["kind"] == "callback"
 
 
+def test_the_model_reads_ahead_only_when_there_is_something_new(studio):
+    """בלי קריאה מראש התשובה החופשית הראשונה לוקחת חצי דקה במחשב בלי כרטיס מסך. קריאה אחרי כל תור מיותרת."""
+    c, read = studio(), []
+
+    async def warm(messages):
+        read.append(messages)
+    c.llm.warm, c.llm.knows, c.c.economy = warm, lambda system: bool(read), True
+    asyncio.run(c.c.warm())
+    assert len(read) == 1 and "סטודיו ליבה" in read[0][0]["content"]
+    c.say("כמה עולה שיעור ניסיון?")
+    asyncio.run(c.c.warm())
+    assert len(read) == 1 and not c.c.stale
+    c.c.history += [{"role": "user", "content": "סיפור ארוך מאוד " * 40}, {"role": "assistant", "content": "תשובה " * 60}]
+    assert c.c.stale
+    asyncio.run(c.c.warm())
+    assert len(read) == 2 and not c.c.stale and read[1][-1]["content"] in c.c.history[-1]["content"]
+
+
+def test_a_long_call_is_forgotten_in_chunks_and_not_every_turn(studio):
+    """כל שינוי בתחילת ההודעות מכריח את המודל לקרוא את כל השיחה מחדש."""
+    c = studio()
+    c.c.history = [{"role": "assistant" if i % 2 == 0 else "user", "content": f"משפט {i}"} for i in range(80)]
+    starts = []
+    for n in range(20, 81):
+        kept, c.c.history = c.c.history, c.c.history[:n]
+        m = [x["content"] for x in c.c._messages()[1:] if x["content"] != "[השיחה התחילה]"]
+        c.c.history = kept
+        assert m[-1] == f"משפט {n - 1}" and min(n, 17) <= len(m) <= 28
+        starts.append(m[0])
+    assert len(set(starts)) == 6
+
+
 def test_model_failure_does_not_leave_dead_air(studio):
     from sochen.brain.llm import LLMError
     c = studio()

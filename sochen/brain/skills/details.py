@@ -15,6 +15,7 @@ from ..plan import Note, Plan
 
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
 # "תחזרו אליי אחרי החגים", "תתקשרי מחר". בלי "מתי תחזרו אליי?", שהיא תלונה ולא בקשה
+_PLEASE_CALL = rx(r"(?<![א-ת])(?:אז |ו)?(?:ת?חזרו|תתקשרו|ת?חזרי|תתקשרי|תתקשר|תחזור)(?: שוב)? (?:אליי?|לי)(?![א-ת])")
 _CALL_ME = rx(r"(?<!מתי )(?<!למה )(?:ת?חזרו|ת?חזרי|תחזור|תתקשרו|תתקשרי|תתקשר|התקשרו|תצלצלו|תצלצלי|צלצלו|ת?דברו|ת?דברי|תנסו|תנסי|תתפסו|תתפסי|להתקשר|לחזור)(?: שוב)?(?P<me> (?:אליי?|איתי|לי|אותי))?(?![א-ת])|(?<![א-ת])נדבר(?![א-ת])")
 _CALL_BACK_ASKED = rx(r"(?:רוצה|רוצים|צריכה?|מבקשת?|בקש|תבקש[יו]?|אשמח|דורשת?|תדאג[יו]?) ש(?:מישהו |הם |הוא |היא )?(?:יחזרו|יתקשרו|יחזור|יתקשר|תחזרו|תתקשרו)(?! ל(?!י|נו))")
 _EXACT_WHEN = rx(r"(?:תאריך|יום|שעה|מועד|זמן|תשובה)(?: ו?(?:תאריך|יום|שעה|מועד))? (?:מדויק|מדויקת|ברור|ברורה|סופי|סופית|קבוע|קבועה|ודאי)(?![א-ת])|מתי (?:בדיוק |כבר |סוף סוף )?(?:מישהו |הטכנאי |השליח |הוא |היא |זה |הם )?(?:יבוא|יבואו|יגיע|יגיעו|תבואו|תגיעו|תגיע|מגיע|מגיעים|יקרה|יטופל|יסתדר|יתוקן)")
@@ -222,7 +223,7 @@ class Details:
         if _THIS_PHONE.search(text) and "no" not in sig:        # "זה המספר שאני מדברת ממנו"
             if self.caller:
                 s.phone, s.phone_confirmed = self.caller, True
-                return self._after_details()
+                return self._visit_go(text) if s.visit else self._after_details()
             return Plan(scripted=self.line("phone_hidden"))
         if "name" in self._given and not re.search(r"\d", text) and s.tries.get("phone", 0) < 3:      # ביקשנו מספר, וקיבלנו שם. גם זה פרט
             return self._ask("phone", self._met())
@@ -248,7 +249,7 @@ class Details:
         s.tries["phone"] = s.tries.get("phone", 0) + 1
         missing = bool(re.search(r"\d", text))
         if not missing and not number_words(text):              # "תתקנו את זה!": הוא בכלל לא אמר מספר, אז אין מה "לא לתפוס"
-            return Plan(scripted=self.line("need_phone"), sense=self._unclear(sig))
+            return Plan(scripted=self.line("visit_phone_again" if s.visit else "need_phone"), sense=self._unclear(sig))
         return Plan(scripted=self.line("ask_phone_missing" if missing else "ask_phone_again"), sense=not missing and self._unclear(sig))
 
     def _collect_phone_ok(self, text: str, sig: set[str]) -> Plan | None:
@@ -277,6 +278,8 @@ class Details:
             return self._sooner(text)
         if not (m or when) or s.callback or s.waiting in ("callback", "who") or s.booked or "opt_out" in sig:
             return None
+        if "no_call" in sig and not _PLEASE_CALL.search(text):     # "מישהו היה אמור לחזור אליי": תלונה, ולא בקשה שנתקשר
+            return None
         if when and not find_when(text, self.now()):             # "מתי את יכולה להתקשר שוב?"
             s.waiting, s.callback_ok = "callback", True
             return Plan(scripted=self.line("callback_your_time"))
@@ -288,7 +291,10 @@ class Details:
             self.store.add_to_ticket(self.call_id, "", f'דחוף ללקוח: "{text}"')
             return Plan(scripted=self.line("they_know"), open=True)
         s.waiting = "callback"
-        return self._collect_callback(text, {"yes"})
+        plan = self._collect_callback(text, {"yes"})
+        if plan and "no_call" in sig:                        # "אף אחד לא חזר אליי, תתקשרו אליי היום בשש"
+            plan.lead = f"{self.line('no_call_short')} {plan.lead}".strip()
+        return plan
 
     def _sooner(self, text: str) -> Plan:
         """הפנייה כבר פתוחה, והוא רוצה שיתקשרו מהר יותר. זה נרשם באמת, ואז מבקשים את מה שעוד חסר."""

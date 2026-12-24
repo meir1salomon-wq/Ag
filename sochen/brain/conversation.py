@@ -88,6 +88,7 @@ class Conversation:
         self.economy = getattr(llm, "economy", False)
         self.requests = {"warm": 0, "intent": 0, "reply": 0, "summary": 0}
         self._system: dict | None = None
+        self._sent: list[str] = []           # מה המודל כבר קרא מהשיחה הזאת
         self.history: list[dict] = []
         self.ended = False
         self.transfer = False
@@ -133,13 +134,27 @@ class Conversation:
         return self._system
 
     def _messages(self, note: str = "") -> list[dict]:
-        hist = [dict(m) for m in self.history[-28:]]
+        old = -(-max(0, len(self.history) - 28) // 12) * 12      # שוכחים את ההתחלה במנות, ולא משפט בכל תור: כל שינוי בהתחלה מכריח את המודל לקרוא הכול מחדש
+        hist = [dict(m) for m in self.history[old:]]
         if note and hist and hist[-1]["role"] == "user":
             hist[-1]["content"] += f"\n\n[הנחיות פנימיות לתשובה הבאה, לא להקריא:\n{note}]"
         # תבניות צ'אט רבות דורשות שההיסטוריה תתחיל בלקוח
         if hist and hist[0]["role"] == "assistant":
             hist.insert(0, {"role": "user", "content": "[השיחה התחילה]"})
         return [self.system, *hist]
+
+    def _ask(self, note: str) -> list[dict]:
+        """ההודעות למודל, וזוכרים מה הוא כבר קרא."""
+        messages = self._messages(note)
+        self._sent = [m["content"] for m in messages]
+        return messages
+
+    @property
+    def stale(self) -> bool:
+        """נאמר הרבה מאז שהמודל קרא את השיחה. בלי כרטיס מסך, 900 תווים הם עוד שלוש שניות של המתנה לתשובה הבאה."""
+        now = [m["content"] for m in self._messages()]
+        same = next((i for i, (a, b) in enumerate(zip(now, self._sent, strict=False)) if a != b), min(len(now), len(self._sent)))
+        return not self.economy or sum(map(len, now[same:])) > 900
 
     # ---- מהלך השיחה
 
@@ -157,10 +172,16 @@ class Conversation:
         self.store.add_turn(self.id, self._at(), "agent", text, {"source": source, **meta})
 
     async def warm(self) -> None:
+        """המודל קורא את המידע של העסק ואת השיחה עד כאן, ברקע. בלי זה התשובה החופשית הראשונה מתעכבת, ובלי כרטיס מסך גם בעשרים שניות.
+
+        בחיסכון עושים את זה רק כשצריך: כשהמודל עוד לא קרא את העסק הזה, או כשנאמר הרבה מאז."""
         await asyncio.to_thread(said)
-        if not self.economy:
-            self.requests["warm"] += 1
-            await self.llm.warm(self._messages())
+        knows = getattr(self.llm, "knows", None)
+        if self.economy and knows and knows(self.system["content"]) and not (self._sent and self.stale):
+            self._sent = self._sent or [self.system["content"]]
+            return
+        self.requests["warm"] += 1
+        await self.llm.warm(self._ask(""))
 
     async def reply(self, text: str) -> AsyncIterator[Say]:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
@@ -237,7 +258,7 @@ class Conversation:
             async with asyncio.timeout(self.think_within):
                 note = f"{sense.ask(heard.options, text)}\nלכתוב רק אותה, בלי תשובה."
                 self.requests["intent"] += 1
-                async with contextlib.aclosing(self.llm.stream(self._messages(note), max_tokens=10, temperature=0.0)) as pieces:
+                async with contextlib.aclosing(self.llm.stream(self._ask(note), max_tokens=10, temperature=0.0)) as pieces:
                     async for piece in pieces:
                         head += piece
                         if not sense.pending(head):
@@ -282,7 +303,7 @@ class Conversation:
             stream = SentenceStream(hurry=self.hurry)
             asked_for = f"{note}\n{sense.ask(self.director.heard.options, customer)}" if plan.sense else note
             self.requests["reply"] += 1
-            raw = self.llm.stream(self._messages(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
+            raw = self.llm.stream(self._ask(asked_for), max_tokens=130, stop=["\nלקוח:", "\n[", "[הנח"])
             sentences = self._sentences(self._untag(raw, plan), stream)
             try:
                 while True:

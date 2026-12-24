@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 log = logging.getLogger("sochen.llm")
+_KEPT = 110 * 60                         # Ollama מפנה את המודל מהזיכרון אחרי שעתיים בלי שימוש
 
 
 class LLMError(RuntimeError):
@@ -27,9 +28,14 @@ class LLM:
         self.http = httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers, trust_env=False,
                                       timeout=httpx.Timeout(timeout, connect=5.0))
         self.last: dict[str, float] = {}
+        self._read: tuple[str, float] = ("", 0.0)            # ההנחיה שהמודל קרא אחרונה, ומתי
 
     async def close(self) -> None:
         await self.http.aclose()
+
+    def knows(self, system: str) -> bool:
+        """האם המודל כבר קרא את המידע של העסק הזה, והוא עוד בזיכרון שלו. אם כן, אין מה לחמם."""
+        return self._read[0] == system and time.monotonic() - self._read[1] < _KEPT
 
     def _body(self, messages: list[dict], max_tokens: int, temperature: float | None, schema: dict | None,
               stop: list[str] | None, stream: bool) -> tuple[str, dict[str, Any]]:
@@ -73,7 +79,8 @@ class LLM:
                     piece = (d.get("message", {}).get("content") if self.kind == "ollama"
                              else (d.get("choices") or [{}])[0].get("delta", {}).get("content")) or ""
                     if piece:
-                        first = first or time.perf_counter()
+                        if first is None:
+                            first, self._read = time.perf_counter(), (messages[0]["content"], time.monotonic())
                         count += 1
                         yield piece
                     if self.kind == "ollama" and d.get("done"):
@@ -93,6 +100,7 @@ class LLM:
             raise LLMError(f"אין חיבור למודל השפה ({type(e).__name__})") from e
         if r.status_code != 200:
             raise LLMError(f"{r.status_code}: {r.text[:300]}")
+        self._read = messages[0]["content"], time.monotonic()
         d = r.json()
         return (d["message"]["content"] if self.kind == "ollama" else d["choices"][0]["message"]["content"]) or ""
 
@@ -109,6 +117,11 @@ class LLM:
             await self.complete(messages, max_tokens=1, temperature=0.0)
         except LLMError as e:
             log.warning("חימום המודל נכשל: %s", e)
+
+    async def read(self, system: str) -> None:
+        """קורא מראש את המידע של עסק, בזמן שאין שיחה."""
+        if not self.knows(system):
+            await self.warm([{"role": "system", "content": system}, {"role": "user", "content": "[השיחה התחילה]"}])
 
     async def health(self) -> tuple[bool, str]:
         try:

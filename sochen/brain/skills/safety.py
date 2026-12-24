@@ -1,7 +1,7 @@
 """סכנה: מי שמתאר מצב חירום לא צריך תור ולא מבצע. אומרים לו מיד למי להתקשר, ורק אחר כך חוזרים לעניינים.
 
-סכנת חיים, ומי שמדבר על לפגוע בעצמו, מזוהים בכל עסק. מצבים שמיוחדים לעסק, כמו ריח גז או נפיחות עם חום,
-נלקחים ממה שהוא כתב ב-emergencies, ומזוהים לפי המילים שלו.
+סכנת חיים, גז, אש, ומי שמדבר על לפגוע בעצמו, מזוהים בכל עסק. מצבים שמיוחדים לעסק, כמו נפיחות עם חום,
+נלקחים ממה שהוא כתב ב-emergencies, ומזוהים לפי המילים שלו. מה שהוא כתב גם קודם להוראה הכללית.
 """
 
 from __future__ import annotations
@@ -11,18 +11,30 @@ import re
 from ...hebrew.patterns import rx
 from ..knowledge import roots
 from ..plan import Plan
-from ..signals import detect
 
 _LIFE = rx(r"(?:לא|בקושי) (?:נושמת?|נושמים|מצליחה? לנשום|יכולה? לנשום|מצליחים לנשום)|קשה (?:לי|לו|לה) (?:[א-ת]+ )?לנשום|קוצר נשימה|(?:איבדה?|מאבדת?|בלי|ללא|חסרת?) (?:את )?ה?הכרה|"
-           r"(?:לחץ|לחצים|כאב|כאבים) (?:[א-ת]+ )?ב(?:תוך ה)?חזה|(?:כואב|לוחץ|דוקר|שורף) (?:לי|לו|לה|לאבא|לאמא|לאימא)(?: [א-ת]+){0,2} ב(?:תוך ה)?חזה|התקף לב|אירוע (?:לב|לבבי|מוחי)|(?<![א-ת])שבץ|(?:אני|הוא|היא|אבא|אימא|אמא|הילדה?|התינוקת?|הבן|הבת|אשתי|בעלי|אחי|אחותי) (?:(?!לא )[א-ת]+ )?(?:התעלפה?|נחנקת?|מפרכסת?)|פרכוסים|"
+           r"(?:לחץ|לחצים|כאב|כאבים) (?:[א-ת]+ )?ב(?:תוך ה)?חזה|(?:כואב|לוחץ|דוקר|שורף) (?:לי|לו|לה|לאבא|לאמא|לאימא)(?: [א-ת]+){0,2} ב(?:תוך ה)?חזה|התקף לב|אירוע (?:לב|לבבי|מוחי)|(?<![א-ת])שבץ|(?:אני|הוא|היא|אבא|אימא|אמא|הילדה?|התינוקת?|הבן|הבת|אשתי|בעלי|אחי|אחותי) (?:(?!לא )[א-ת]+ )?(?:התעלפה?|נחנקת?|מפרכסת?|התחשמלה?)|פרכוסים|"
            r"(?:דימום|מדממת?|דם) (?:[א-ת]+ ){0,3}?(?:לא (?:נעצר|מפסיק|נגמר)|בלי הפסקה)|(?:בלעה?|שתתה|שתה) (?:[א-ת]+ ){0,2}?(?:סוללה|אקונומיקה|רעל|כדורים|חומר ניקוי|אקמול)")
 # "קשה לי לנשום בשיעור", "היה לי התקף לב לפני שנה, מותר לי?": מספר על עצמו, ולא מזעיק עזרה
-_HISTORY = rx(r"(?<![א-ת])(?:לפעמים|בדרך כלל|לפני (?:[א-ת]+ )?(?:שנה|שנתיים|שנים|חודש|חודשיים|חודשים|שבוע|שבועיים)|בעבר|פעם|הי(?:יתה|יה|תה|ה) (?:לי|לו|לה)|עברתי|כשאני)(?![א-ת])")
+_HISTORY = rx(r"(?<![א-ת])(?:לפעמים|בדרך כלל|לפני (?:[א-ת]+ )?(?:שנה|שנתיים|שנים|חודש|חודשיים|חודשים|שבוע|שבועיים)|בעבר|פעם|הי(?:יתה|יה|תה|ה) (?:לי|לו|לה)|עברתי|כשאני)(?![א-ת])|הי(?:יתה|יה|תה|ה) (?:לנו|אצלנו|פה|שם)")
 _CONTEXT = rx(r"(?:אימון|אימונים|שיעור|שיעורים|ריצה|מאמץ|מדרגות|אסתמה|יקר|מחיר|מחירים|שקל)(?![א-ת])")
 _ANIMAL = rx(r"(?:כלב|כלבה|חתול|חתולה|גור|גורה|ארנב|תוכי)(?: שלי| שלנו)?(?![א-ת])")      # להם לא מזמינים אמבולנס
 _DESPAIR = rx(r"להתאבד|(?<![א-ת])אתאבד(?![א-ת])|(?:לא|כבר לא) (?:רוצה|בא לי|יש לי כוח) (?:יותר )?לחיות|(?:לשים|אשים) (?:סוף|קץ) (?:לחיים|לחיי|לעצמי)|לפגוע בעצמי|(?:רוצה|בא לי|עדיף לי) למות(?! (?:מ|על))|אין (?:לי )?(?:טעם|סיבה|בשביל מה) לחיות")
 _THEN = re.compile(r"(?<![א-ת])(?:צריכים?|חייבים|יש ל|יוצאים|לצאת|פונים|לפנות|ללכת|הולכים|מתקשרים|להתקשר|לגשת|ניגשים|נוסעים|לנסוע|מיד|לא מחכים|סוגרים|לסגור|מנתקים|לנתק)")
 _LEADS = re.compile(r"^(?:ו?(?:אם|כש|במקרה של|במקרה ש|במצב של|אצל) ?)?(?:יש )?")
+
+
+# גז, אש ועשן: בכל עסק אותה הוראה, גם אם הוא לא חשב לכתוב אותה
+_GAS = rx(r"(?:ריח (?:[א-ת]+ )?(?:של )?|דליפת |דליפה של |נזילת )גז|(?:ה)?גז (?:דולף|נוזל)|(?:דולף|נוזל) (?:לי |לנו |פה |כאן |שם )?(?:ה)?גז")
+_THING = "(?:הבית|הדירה|המטבח|החדר|הבניין|הרכב|האוטו|המכונית|המנוע|התנור|הכיריים|הנתב|הראוטר|השקע|הכבל|הלוח|המכשיר|המזגן|המטען|הסוללה)"
+_FIRE = rx(rf"(?:יש|פרצה|פורצת|התחילה|התפשטה|רואה|רואים) (?:[א-ת]+ ){{0,2}}?(?:שריפה|דליקה|להבות)|(?:יש|רואה|רואים|יוצאת|יצאה) (?:לי |לנו |פה |כאן |שם )?אש(?![א-ת])|"
+           rf"(?:עולה|עלה|עלתה) באש|{_THING} (?:שלי |שלנו )?(?:בוער|בוערת|נשרף עכשיו|נשרפת עכשיו)")
+_SMOKE = rx(r"(?:עולה|יוצא|יש|מלא|נכנס|מעלה|מוציא|מוציאה|הרבה) (?:(?!גלאי|פינת|מכונת)[א-ת]+ ){0,3}?עשן(?! (?:סיגריות|של סיגריות))|(?:מעשן|מעשנת) (?:מהמנוע|מהשקע|מהנתב)")
+_SERVICE = re.compile(r"(?<![א-ת])(?:ל?תיקון|ל?איתור|לתקן|לאתר|מתקנים|מאתרים|מטפלים|לטפל|ב?בדיקת?|בודקים|גלאי)(?: [א-ת]+){0,2} $")      # "אתם מתקנים דליפת גז?" הוא מי שמחפש שירות
+
+
+_OVER = rx(r"(?:כבר|עכשיו|יותר) (?:אין|לא)|אין (?:כבר|יותר)|נגמר|הפסיק|נעצר|כיבי(?:תי|נו)|כבה|ניתק(?:תי|נו)|סגר(?:תי|נו)|זה עבר|עבר (?:לי|לו|לה)|(?:הכו?ל|כבר) (?:טוב|בסדר)|אזעקת שווא")
+_GOING = rx(r"יצא(?:תי|נו)|יוצאת?|יוצאים|בחוץ|התקשר(?:תי|נו)|מתקשרת?|מתקשרים|[אנ]תקשר|בדרך|הזמ(?:נתי|נו)|^(?:אוקיי|טוב|בסדר|תודה|כן|סבבה|הבנתי)")
 
 
 _CLAUSE = re.compile(r"[.,!?;\n]+|(?<![א-ת])(?:אבל|אולם|ואילו) |(?=ו(?:עכשיו|כרגע|פתאום) )")
@@ -55,22 +67,38 @@ def _life_now(text: str) -> bool:
     return False
 
 
+def _burning(what: re.Pattern, text: str) -> bool:
+    """קורה עכשיו: לא "אין ריח גז", לא "הייתה לנו שריפה לפני שנה", ולא "אתם מתקנים דליפת גז?"."""
+    return any(not _DENIED.search(clause[:m.start()]) and not _SERVICE.search(clause[:m.start()]) and (not _HISTORY.search(clause) or _NOW.search(clause))
+               for clause in _CLAUSE.split(text) for m in what.finditer(clause))
+
+
 class Safety:
     def _danger(self, text: str, sig: set[str]) -> Plan | None:
         """המשפט האחד שאסור לטעות בו."""
-        key = "despair" if _DESPAIR.search(text) else "life" if _life_now(text) else ""
+        key = "despair" if _DESPAIR.search(text) else "life" if _life_now(text) else next((k for k, p in (("gas", _GAS), ("fire", _FIRE), ("smoke", _SMOKE)) if _burning(p, text)), "")
         own = self._own_emergency(text)
-        if not key and not own and not ("emergency" in sig and self.b.emergencies):
-            return None
+        if not key and not own:
+            return self._after_danger(text, sig) if self.s.tries.get("danger", -1) == self.s.turn - 1 else None
+        self.s.tries |= {"danger": self.s.turn, **({"despair": 1} if key == "despair" else {})}
         if not self.s.did("emergency"):
             self.act("emergency")
             self.store.open_ticket(self.b.id, "callback", "תיאר מצב חירום. לוודא שהכול בסדר", text[:200], self.call_id, self.now(), self.s.name, self.s.phone)
-        if key:
-            return Plan(scripted=" ".join(f"{self.line(f'emergency_{key}')} {self.fill(own) if key == 'life' else ''}".split()), open=True, again=True)
-        if own and "emergency" not in sig:                    # נפיחות עם חום: אין מאיפה להתרחק
-            return Plan(scripted=f"{self.line('emergency_own')} {self.fill(own)}", open=True, again=True)
-        related = own or (self.b.emergencies if "emergency" in detect(self.b.emergencies) else "")
-        return Plan(scripted=self.line("emergency", extra=related), open=True, again=True)
+        if own and key not in ("life", "despair"):            # ההוראה של העסק קודמת. בגז ובאש מוסיפים את המספר, אם הוא לא כתב אותו
+            number = self.line("emergency_number") if key and not re.search("102|מאה ושתיים", own) else ""
+            return Plan(scripted=" ".join(f"{self.line('emergency_own')} {self.fill(own)} {number}".split()), open=True, again=True)
+        return Plan(scripted=" ".join(f"{self.line(f'emergency_{key}')} {self.fill(own) if key == 'life' else ''}".split()), open=True, again=True)
+
+    def _after_danger(self, text: str, sig: set[str]) -> Plan | None:
+        """המשפט שאחרי: "יצאנו", "כיביתי, זה בסדר". לא מוכרים, ולא שואלים "עוד משהו?"."""
+        s = self.s
+        if s.tries.get("despair"):
+            return Plan(scripted=self.line("despair_after"), open=True) if len(text.split()) <= 6 and sig & {"yes", "mood:happy", "bye", "no"} else None
+        if _OVER.search(text):
+            return Plan(scripted=self.line("danger_over"), open=True) if s.phone else self._ask("phone", self.line("danger_over"))
+        if len(text.split()) <= 8 and "question" not in sig and (_GOING.search(text) or sig & {"yes", "bye", "mood:happy"}):
+            return Plan(scripted=self.line("danger_go"), end="bye" in sig, open=True)
+        return None
 
     def _own_emergency(self, text: str) -> str:
         """המשפט שהעסק כתב על מצב כזה: "בנפיחות עם חום או קושי לנשום צריך לגשת עכשיו למיון"."""

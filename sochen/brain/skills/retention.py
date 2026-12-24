@@ -124,7 +124,7 @@ class Retention:
             if not reason and s.tries.get("reason") and _PRIVATE.search(text):
                 return self._cancel()
             if not reason and not s.tries.get("reason"):
-                s.tries["reason"] = 1
+                s.tries["reason"], s.tries["cancel_why"] = 1, s.turn
                 if short:
                     return Plan(scripted=self.line("retention_reason"))
                 return self._llm(self._stage_note("reason", "retention"), text, sig, ask=self.line("retention_why"))

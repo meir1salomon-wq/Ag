@@ -16,6 +16,7 @@ from .brain.calendar import is_open
 from .brain.conversation import Conversation
 from .brain.llm import LLM
 from .brain.phrases import predictable
+from .brain.prompt import system_prompt
 from .brain.said import said
 from .config import Config
 from .phone.line import Call, CallFailed, Line
@@ -111,11 +112,21 @@ class App:
 
     async def _load(self) -> None:
         """המודלים נטענים ברקע, כדי שלוח הבקרה יהיה זמין מיד."""
-        if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
-            self.spawn(ollama_start(self.cfg.llm.url))          # אחרי הפעלה מחדש של המחשב הוא לא תמיד עולה לבד
+        self.spawn(self._wake())
         self.spawn(asyncio.to_thread(said, self.cfg.data / "cache" / "said.bin"))
         await self._load_models()
         await self._prepare()
+
+    async def _wake(self) -> None:
+        if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
+            await ollama_start(self.cfg.llm.url)                # אחרי הפעלה מחדש של המחשב הוא לא תמיד עולה לבד
+        await self._study()
+
+    async def _study(self, b: Business | None = None) -> None:
+        """בזמן פנוי המודל קורא את המידע של העסק שעונה לטלפון. בלי כרטיס מסך זה לוקח חצי דקה, ועדיף שלא על חשבון הלקוח הראשון."""
+        b = b or next((self.businesses[c.business] for c in self.cfg.phone if c.business in self.businesses), None) or next(iter(self.businesses.values()), None)
+        if b and not self.live and hasattr(self.llm, "read"):
+            await self.llm.read(system_prompt(b))
 
     async def _load_models(self) -> None:
         self.loading, self.problems = True, {}
@@ -256,6 +267,7 @@ class App:
 
     def finished(self, conv: Conversation, result: dict) -> None:
         self.publish("ended", id=conv.id, business=conv.b.id, outcome=result.get("outcome"))
+        self.spawn(self._study(conv.b))                         # הסיכום של השיחה דחק מהזיכרון של המודל את המידע של העסק
         if url := conv.b.webhook:
             self.spawn(self._tell(url, conv))
 
@@ -338,10 +350,13 @@ class App:
     # ------------------------------------------------------------ עבודת רקע
 
     async def _routine(self) -> None:
-        """פעם בחצי דקה: חיוגים שהגיע זמנם. פעם ביום: מחיקת הקלטות לפי מדיניות השמירה."""
-        cleaned = None
+        """פעם בחצי דקה: חיוגים שהגיע זמנם. פעם ביום: מחיקת הקלטות לפי מדיניות השמירה. ואם יש קו טלפון, המודל תמיד מוכן לענות."""
+        cleaned, rounds = None, 0
         while True:
             await asyncio.sleep(30)
+            rounds += 1
+            if self.cfg.phone and rounds % 20 == 0:
+                await self._study()
             if cleaned != datetime.now().date():
                 cleaned = datetime.now().date()
                 await asyncio.to_thread(self._purge)

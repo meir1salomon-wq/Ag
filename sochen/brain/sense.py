@@ -90,6 +90,8 @@ _LIKELY = 0.27                                   # מספיק טוב כשהמו�
 _SOMEONE = re.compile(r"אי?שתי|(?<![א-ת])ה?אי?שה|בעל|שות[פף]|הורים|אי?מא|אבא|בוס|מנהל|חבר|הזוג|משפחה|יחד|אית[והם]|(?<![א-ת])ו?(?:הוא|היא|הם|לו|לה|אותו|אותה)(?![א-ת])|בבית|מישה|אחות|"
                       r"(?<![א-ת])אח(?:י|ים)?(?![א-ת])|ילד|(?<![א-ת])ה(?:בן|בת)(?![א-ת])|יעץ|יועץ|רופא|רואה חשבון|עורך דין|מנכ|ישיבה|ועד|הנהל|אישור|לבד|שנינו|שתינו|לא רק|שמחליט|מטפל|סבתא|צוות")
 
+_ASKS = re.compile(r"(?<![א-ת])(?:שאלה|שאלות|לשאול|לדעת|לברר|לשמוע)(?![א-ת])")      # "יש לי שאלה על המחיר" היא לא "יקר לי"
+
 _TAG = re.compile(r"^\s*\[\s*([^\]\n]{1,20}?)\s*\]\s*[:,.]?\s*")
 
 
@@ -109,7 +111,7 @@ def clear(sig: set[str]) -> bool:
 def read(text: str, mode: str, sig: set[str] = frozenset(), n: int = 4) -> Reading:
     """משווה את המשפט למאגר."""
     ranked = said().rank(text, tuple(f"{_ALWAYS} {_BY_MODE.get(mode, _BY_MODE['service'])}".split()))
-    ranked = [x for x in ranked if x[0] != "consult" or _SOMEONE.search(text)]
+    ranked = [x for x in ranked if (x[0] != "consult" or _SOMEONE.search(text)) and (x[0] != "price" or not _ASKS.search(text))]
     key, score = ranked[0]
     if score >= _SURER.get(key, _SURE) and (key not in _SURER or " " in text.strip()):          # "תודה" לבד היא לא פרידה
         return Reading(sure=MOVES[key])

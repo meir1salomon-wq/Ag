@@ -373,4 +373,4 @@ def test_the_example_calls():
     from scripts.sales_replay import replay
 
     result = asyncio.run(replay(ROOT / "examples/sales.json"))
-    assert not result["failed"] and not any(result["requests"].values())
+    assert not result["failed"] and not result["requests"]["stream"] and not result["requests"]["summary"] and result["requests"]["warm"] <= 2

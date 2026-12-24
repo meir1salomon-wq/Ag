@@ -21,7 +21,10 @@ _MAY_I = set("""היי הי שלום הלו אהלן טוב אז אוקיי סל
 רק עוד קודם כמה איזה איזו איזושהי לך אליך אליכם אותך אתכם לשאול שאלה שאלות לברר להבין משהו דברים דבר קטנה קטן קטנות אחת אחד אחרונה אחרון קצרה פשוטה טיפשית מהירה
 לפני שאני מחליט מחליטה מחליטים נרשם נרשמת סוגר סוגרת מתקדם מתקדמת מזמין מזמינה מתחיל מתחילה שנתחיל שנתקדם בעניין השירות""".split())
 _ASKING = re.compile(r"(?<![א-ת])(?:לשאול|שאלה|שאלות|לברר)(?![א-ת])")
-_PLACE = rx(rf"^(?:{_HELLO}[\s,.!?]+)*(?:הגעתי (?:ל|אל ה?)|(?:זה|זאת|זו|כאן) (?:ה|מספר של ה?)?|(?:אני )?מדברת? עם ה?|התקשרתי ל)(?P<who>[^,.?!]+)[\s?.!]*$")
+_PLACE = rx(rf"^(?:{_HELLO}[\s,.!?]+)*(?:האם )?(?:הגעתי (?:ל|אל ה?)|(?:זה|זאת|זו|כאן) (?:ה|מספר של ה?)?|(?:אני )?מדברת? עם ה?|התקשרתי ל)(?P<who>[^,.?!]+)[\s?.!]*$")
+
+
+_DESKS = "שירות לקוחות מוקד משרד קבלה מזכירות מכירות תמיכה הזמנות העסק"      # "הגעתי לשירות הלקוחות?"
 
 
 def _words(text: str) -> list[str]:
@@ -45,13 +48,33 @@ def may_i_ask(text: str) -> bool:
     return bool(_ASKING.search(text)) and set(_words(text)) <= _MAY_I
 
 
-def right_place(text: str, *names: str) -> bool:
-    """"הגעתי לסטודיו ליבה?", "זה הסטודיו?"."""
+def right_place(text: str, *names: str, desks: bool = True) -> bool:
+    """"הגעתי לסטודיו ליבה?", "זה הסטודיו?", "זה שירות הלקוחות?"."""
     m = _PLACE.match(" ".join(text.split()))
     if not m or len(words := _words(m["who"])) > 4 or not (text.rstrip().endswith("?") or "הגעתי" in text):
         return False
-    known = {stem(w) for n in names for w in _words(n)}
+    known = {stem(w) for n in (*names, _DESKS if desks else "") for w in _words(n)}
     return any(stem(w) in known for w in words)
+
+
+_PLACES = rx(r"^(?:משרד|משרדי|מרפא[הת]|מסעד[הת]|חבר[הת]|חנות|מספר[הת]|מכון|סטודיו|מוסך|בנק|קופת|בית (?:ספר|מרקחת|חולים|קפה|דין|אבות)|גן|מלון|פיצה|פיצריי[הת]|מאפיי[הת]|עיריי?[הת]|סניף|מעבד[הת]|מרכז|אולם|ספריי[הת]|קליניק[הת]|מוקד|דואר|משטר[הת]|לשכ[הת]|סופר|סופרמרקט|מכבס[הת]|וטרינר|מכלל[הת]|אוניברסיט[הת]|ישיב[הת]|ביטוח|צימר|מפעל|נגריי[הת]|פרחי|הוט|פרטנר|סלקום|פלאפון|בזק|יס)(?![א-ת])")
+
+
+def other_place(text: str, *names: str) -> bool:
+    """"זאת המרפאה של דוקטור לוי?", ואנחנו לא."""
+    m = _PLACE.match(" ".join(text.split()))
+    if not m or not text.rstrip().endswith("?") or right_place(text, *names):
+        return False
+    who = m["who"].strip()
+    return len(_words(who)) <= 6 and "הכי" not in who and (bool(_PLACES.search(who)) or text.lstrip().startswith(("הגעתי", "האם הגעתי")) and len(_words(who)) <= 3)
+
+
+_ABOUT = rx(rf"^(?:{_HELLO}[\s,.!?]+)*(?:(?:יש לי|הייתה לי|אפשר|רציתי|רוצה|אני רוצה|אני צריכה?|אשמח|באתי|התקשרתי)(?: לשאול| לברר| להבין)? )?(?:(?:איזו |איזושהי |עוד |כמה |רק )?(?:שאלה|שאלות|משהו)(?: קטנה| קצרה| אחת| קטן| קצר)? )?(?:(?:לגבי|על|בעניין) (?:ה)?|(?:בקשר|בנוגע) ל)(?P<what>[א-ת]+(?: [א-ת]+){{0,3}})[\s.!?]*$")
+
+
+def asks_about(text: str) -> bool:
+    """"יש לי שאלה על החשבונית": אמר על מה השאלה, ועוד לא מה היא."""
+    return bool(_ABOUT.match(" ".join(text.split()))) and bool(_ASKING.search(text) or "משהו" in text)
 
 
 def matter(text: str) -> str:

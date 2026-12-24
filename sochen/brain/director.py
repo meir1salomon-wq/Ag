@@ -16,7 +16,7 @@ from ..hebrew import gender as gender_mod
 from ..hebrew.holidays import eve, holiday
 from ..hebrew.names import KNOWN, name_gender
 from ..hebrew.numbers import FEM, MASC
-from ..hebrew.parse import find_email, find_name, find_phone, find_when, number_words
+from ..hebrew.parse import asks_for, find_email, find_name, find_phone, find_when, number_words
 from ..hebrew.patterns import rx
 from ..hebrew.register import one_opener
 from . import examples, manners, sense, signals, stories
@@ -30,6 +30,7 @@ from .playbook import LINES, STAGES
 from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, Details
+from .skills.hello import Hello
 from .skills.line import Line, about_line
 from .skills.notes import Notes
 from .skills.money import Money
@@ -135,7 +136,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Hello, Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -418,7 +419,7 @@ class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, 
         return Plan(scripted=self._unknown(text, self.line("fallback_unknown")), open=True)
 
     def _decide_move(self, text: str, sig: set[str]) -> Plan:
-        plan = self._must(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._other_price(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
+        plan = self._hello(text, sig) or self._must(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._other_price(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
         plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig)
@@ -588,7 +589,7 @@ class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, 
             return refusal
         if "wrong_number" in sig and s.turn <= 3:
             s.outcome = "wrong_number"
-            return Plan(scripted=self.line("wrong_number"), end=True)
+            return Plan(scripted=self.line("wrong_number" if self.direction == "outbound" else "your_mistake"), end=True)
         if "minor" in sig and s.mode in ("", "sales"):
             s.outcome = "minor"
             return Plan(scripted=self.line("minor"), end=True)
@@ -649,13 +650,15 @@ class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, 
             return Plan(scripted=f"{self.line('fine_back')} אז {self._resume()}")
         if s.tries.get("robot") == s.turn - 1 and sig & {"no", "obj:no_need"} and len(text.split()) <= 4 and "question" not in sig:
             return Plan(scripted=f"{self.line('okay')} אז {self._resume()}")        # "לא צריך": את הנציג האנושי, ולא אותנו
-        if manners.may_i_ask(text):
+        if manners.may_i_ask(text) or manners.asks_about(text) and not sig - {"question", "billing", "existing", "account", "greeting_only", "membership"} and not s.waiting:
             return Plan(scripted=self.line("ask_away"))
         if _FOCUSED.search(text) and "question" not in sig and not s.waiting and not s.tries.get("focused"):      # "רציתי לשמוע דברים קצת יותר ממוקדים"
             s.tries["focused"] = 1
             return Plan(scripted=self.line("be_specific"))
-        if s.turn <= 3 and manners.right_place(text, self.b.name, self.b.category):
+        if s.turn <= 3 and manners.right_place(text, self.b.name, self.b.category, desks=self.direction != "outbound"):
             return Plan(scripted=f"{self.line('right_place')} {self._resume()}")
+        if s.turn <= 3 and self.direction != "outbound" and manners.other_place(text, self.b.name, self.b.category):
+            return Plan(scripted=f"{self.line('not_that_place', what=self._what_we_are())} {self.line('how_help')}")
         return None
 
     def _resume(self) -> str:
@@ -769,6 +772,9 @@ class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, 
 
     def _handoff(self) -> Plan:
         s, h = self.s, self.b.handoff
+        if self.said and (found := asks_for(self.said[-1])):
+            s.wanted = found[0]
+        who = s.wanted
         open_now = bool(h.get("hours")) and self._handoff_open()      # הצוות עובד עכשיו, אבל אין לאן להעביר: אומרים שיחזרו, ולא "אין נציג זמין"
         back = next_open(h["hours"], self.now()) if h.get("hours") else ""
         hours = f"הצוות חוזר {back}" if back else str(h.get("hours_text", "")) or "אבל אפשר לקבוע שיחזרו אליך"
@@ -778,16 +784,17 @@ class Director(Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, 
             self._lead("הועבר לנציג")
             return Plan(scripted=self.line("transfer_now"), end=True, transfer=True)
         if not s.did("ticket"):
-            self.act("ticket", topic="בקשה לנציג אנושי")
-            self.store.open_ticket(self.b.id, "callback", "לקוח ביקש נציג אנושי", s.topic, self.call_id, self.now(), s.name, s.phone)
+            self.act("ticket", topic=f"ביקש לדבר עם {who}" if who else "בקשה לנציג אנושי")
+            self.store.open_ticket(self.b.id, "callback", f"לקוח ביקש לדבר עם {who}" if who else "לקוח ביקש נציג אנושי", s.topic, self.call_id, self.now(), s.name, s.phone)
         s.outcome, s.promised = s.outcome or "callback", True
+        kind = "person" if who else "transfer"
         if s.phone:
             s.stage = "wrap"
             self._lead("ממתין לחזרה")
-            return Plan(scripted=f"{self.line('transfer_callback_known' if open_now else 'transfer_later_known', hours=hours)} {self.line('anything_else')}")
+            return Plan(scripted=f"{self.line(f'{kind}_callback_known' if open_now else f'{kind}_later_known', hours=hours, name=who)} {self.line('anything_else')}")
         s.waiting = "phone"
         s.tries["phone"] = s.tries.get("phone", 0) + 1
-        return Plan(scripted=self.line("transfer_callback" if open_now else "transfer_later", hours=hours))
+        return Plan(scripted=self.line(f"{kind}_callback" if open_now else f"{kind}_later", hours=hours, name=who))
 
     def transfer_failed(self) -> Plan:
         """הנציג לא ענה. הלקוח לא נשאר תלוי באוויר: נפתחת פנייה, והשיחה ממשיכה."""

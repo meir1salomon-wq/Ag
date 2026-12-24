@@ -69,6 +69,9 @@ _A_QUESTION = rx(r"^(?:שאלה|עדיף לשאול|טוב ששאלת)(?![א-ת]
 DO_YOU = rx(r"(?<![א-ת])(?:אתם|אתן) [א-ת]+ים(?: [א-ת]+){0,2}\s*\?")
 
 
+_SAW_PROMO = rx(r"(?:ראיתי|ראינו|שמעתי|שמענו|קראתי|קיבלתי|כתוב|כתבתם|פרסמתם|שלחתם|אמרו|אמרתם|נאמר|סיפרו|הבטחתם|מפורסם|מופיע|לפי הפרסום)(?![א-ת])")
+
+
 class Sales:
     def _sales(self, text: str, sig: set[str]) -> Plan:
         s = self.s
@@ -106,6 +109,9 @@ class Sales:
             return self._objection(kind, text, sig)
         if "promo" in sig and not s.tries.get("promo") and not s.objections.get("discount") and not _GROUP.search(text) and not self.know.search(text, must="מבצע"):
             s.tries["promo"] = 1
+            if _SAW_PROMO.search(text) or s.tries.get("message") == s.turn - 1:      # הוא ראה מבצע. לא אומרים לו שאין, רק כי לא כתבו לנו
+                prices = "" if s.priced else self._price(text)
+                return Plan(scripted=f"{self._unknown(text, self.line('promo_claim'))} {self.line('promo_without', prices=prices) if prices else ''}".strip(), open=True)
             self.store.add_gap(self.b.id, text, self.call_id, self.now())
             return self._answered(f"{self.line('no_promo')} {'' if s.priced else self._price(text)}".strip(), text)
         if "discount" in sig and not self.know.search(text, must="הנח"):

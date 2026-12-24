@@ -22,6 +22,9 @@ class Probe:
         self.economy = economy
         self.calls = dict(warm=0, stream=0, summary=0)
 
+    def knows(self, system):
+        return True                                          # the app has the model read the business before the first call
+
     async def warm(self, messages):
         self.calls["warm"] += 1
 
@@ -75,7 +78,7 @@ async def replay(path: Path, economy=True, verbose=False, repeat=1):
                 errors.append("calendar")
             if case.get("lead") and not any(row["phone"] for row in store.leads()):
                 errors.append("lead")
-            if llm.calls["stream"] or (economy and any(llm.calls.values())):
+            if llm.calls["stream"] or (economy and llm.calls["summary"]):
                 errors.append("requires model")
             if errors:
                 failed.append({"id": case["id"], "run": 1 + index // len(cases), "errors": errors})

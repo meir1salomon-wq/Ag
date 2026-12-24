@@ -72,6 +72,27 @@ def ready(client):
     raise AssertionError("המערכת לא עלתה")
 
 
+def test_the_model_reads_the_business_before_the_first_call(home):
+    class Reader(Llm):
+        def __init__(self):
+            super().__init__()
+            self.read_ahead = []
+
+        async def read(self, system):
+            self.read_ahead.append(system)
+
+    llm = Reader()
+    core, client = site(home, llm)
+    with client:
+        ready(client)
+        time.sleep(0.05)
+        first, = llm.read_ahead
+        assert next(iter(core.businesses.values())).name in first
+        talk(client, "שלום", "ביי", business="studio-liba")
+        time.sleep(0.05)
+        assert "סטודיו ליבה" in llm.read_ahead[-1]
+
+
 def talk(client, *lines, business="studio-liba"):
     """שיחת צ'אט שלמה. מחזיר את מזהה השיחה ואת מה שהסוכן אמר."""
     with client.websocket_connect(f"{WS}/ws/chat?business={business}") as ws:

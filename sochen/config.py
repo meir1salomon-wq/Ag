@@ -27,7 +27,7 @@ class Llm:
     temperature: float = 0.6
     context: int = 8192
     api_key: str = ""
-    economy: bool = True                     # אין חימום רקע או סיכום במודל לשיחה שתסריט הספיק לה
+    economy: bool = True                     # המודל קורא ומסכם רק כשצריך. false: אחרי כל תור, ובכל שיחה
 
 
 @dataclass

@@ -1,5 +1,6 @@
 """לא רק סטודיו וספק אינטרנט: מסעדה, מוסך, חנות מזרנים ומרפאת שיניים. כל שיחה כאן נכשלה פעם."""
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -272,6 +273,46 @@ def test_life_comes_first_in_every_business(bistro, shop, dentist, text):
         c = make()
         said = c.say(text)
         assert says(said, "emergency_life") and "מאה ואחת" in said and not c.llm.calls and "חירום" in tickets(c)[0]["title"]
+
+
+@pytest.mark.parametrize("text,key", [("יש ריח של גז בבית", "gas"), ("אני מריח ריח חזק של גז במטבח", "gas"), ("דולף לי גז מהכיריים", "gas"), ("יש לי דליפת גז, מתי אתם יכולים להגיע?", "gas"),
+                                      ("יש פה שריפה!", "fire"), ("האוטו שלי עולה באש", "fire"), ("הנתב בוער", "fire"),
+                                      ("יוצא לי עשן מהנתב", "smoke"), ("עולה עשן מהמנוע", "smoke")])
+def test_gas_and_fire_come_first_in_every_business(bistro, shop, isp, text, key):
+    for make in (bistro, shop, isp):
+        c = make()
+        said = c.say(text)
+        assert says(said, f"emergency_{key}") and "מאה ושתיים" in said and not c.llm.calls and "חירום" in tickets(c)[0]["title"]
+
+
+@pytest.mark.parametrize("text", ["אין ריח גז, רק רציתי לשאול", "הייתה לנו שריפה לפני שנה ואנחנו מחפשים ספק חדש", "אתם מתקנים דליפת גז?", "יש לכם גלאי עשן?", "העניין הזה בוער לי", "הנתב נשרף אתמול",
+                                  "יש לכם מנות על האש?", "נשרף לי הנתב", "אני מחפש טכנאי גז", "יש לכם פינת עישון?"])
+def test_smoke_without_fire(isp, text):
+    c = isp()
+    said = c.say(text)
+    assert not says(said, "emergency_gas", "emergency_fire", "emergency_smoke") and not c.s.did("emergency")
+
+
+def test_what_the_owner_wrote_about_gas_comes_before_the_general_rule(kinds):
+    home = replace(kinds["garage"], emergencies="בריח גז סוגרים את הברז הראשי ויוצאים החוצה.")
+    said = Call(home).say("יש ריח גז חזק")
+    assert "הברז הראשי" in said and says(said, "emergency_own") and says(said, "emergency_number") and not says(said, "emergency_gas")
+
+
+def test_after_the_danger_nobody_sells(isp):
+    c = isp()
+    c.say("יש ריח גז חזק")
+    said = c.say("אוקיי, יצאנו")
+    assert says(said, "danger_go") and "?" not in said and not c.llm.calls
+    c = isp()
+    c.say("יוצא לי עשן מהנתב")
+    said = c.say("ניתקתי אותו, עכשיו אין עשן")
+    assert says(said, "danger_over") and c.s.waiting == "phone" and not c.llm.calls
+    c.say("0521234567")
+    assert tickets(c)[0]["phone"] == "0521234567" or c.finish() is not None and tickets(c)[0]["phone"] == "0521234567"
+    c = isp()
+    c.say("אני כבר לא רוצה לחיות")
+    assert says(c.say("אוקיי, תודה"), "despair_after")
 
 
 def test_someone_who_does_not_want_to_live(shop):

@@ -294,6 +294,12 @@ class Store:
         return self.rows("select * from tickets where kind='callback' and status='open' and phone is not null and due is not null and due<=? "
                          "and id not in (select ticket from outbox where ticket is not null)", (now.isoformat(timespec="minutes"),))
 
+    def why_we_called(self, business: str, phone: str, now: datetime) -> str:
+        """למה התקשרנו לאחרונה למספר הזה, אם התקשרנו."""
+        r = self.rows("select reason from outbox where business=? and phone=? and tries>0 and created>=? order by id desc limit 1",
+                      (business, phone, (now - timedelta(days=7)).isoformat(timespec="seconds")))
+        return (r[0]["reason"] or "").strip() if r else ""
+
     def outbox(self, business: str | None = None) -> list[dict]:
         where, args = ("where business=?", (business,)) if business else ("", ())
         return self.rows(f"select * from outbox {where} order by id desc limit 300", args)

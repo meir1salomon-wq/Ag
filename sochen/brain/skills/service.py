@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...hebrew.patterns import rx
 from ..business import Product
 from ..plan import Plan
+from .outbound import _GO
 from .money import MY_CASE, figures
 from .usual import topic_of
 
@@ -90,7 +91,7 @@ class Service:
                 or s.mode == "sales" and (s.pitched or s.learned):
             return None
         if "no_show" not in sig:                             # חיכה לשיחה, ועכשיו יש מי שמדבר איתו
-            if s.tries.get("no_call"):
+            if s.tries.get("no_call") or self.direction == "outbound" and _GO.search(text):      # "חיכיתי שתתקשרו"
                 return None
             s.tries["no_call"] = 1
             return Plan(scripted=self.line("no_call"), ask=self._resume())
