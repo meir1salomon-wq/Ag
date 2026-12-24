@@ -33,6 +33,7 @@ _PAYS = rx(r"(?<![א-ת])(?:ו)?(?:משלמת?|משלמים|עולה לי|עול
 _FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:אני |אנחנו )?(?:משלמת?|משלמים|מקבלת?|מקבלים)(?![א-ת])")
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
 _RIGHT_NOW = rx(r"(?<![א-ת])(?:עכשיו|כבר היום|מיד|על המקום)(?![א-ת])")
+_LIKES = rx(r"(?:נשמע|נראה)(?: לי)?(?: ממש| מאוד| די| באמת| סך הכול)* (?:מעניין|טוב|מעולה|נחמד|מדהים|מגניב|יפה|נהדר|מצוין|כיף|סבבה)(?![א-ת])|^(?:(?:זה|ממש|וואו|מאוד|אה)[ ,]+)*(?:מעניין|נחמד|יפה|מגניב)[\s.!]*$")
 _ASKS_WHEN = rx(r"(?<![א-ת])(?:מתי|תוך כמה|כמה זמן|כמה מהר|באיזה יום|באיזו שעה|איזה (?:ימים|שעות))(?![א-ת])")
 ARRIVAL = rx(r"(?<![א-ת])(?:ל|ש?ה|ש|מ|כשה)?(?:התקין|התקנה|מתקינים|תתקינו|יתקינו|טכנאי|שליח|משלוח|הגיע|מגיעים|יגיעו?|תגיעו|יבואו?|תבואו|תשלחו|שולחים|מתחילים|התחיל|מתחברים|התחבר|יחברו|תחברו)(?![א-ת])")
 _LETS_GO = ("not_interested", "no_need", "gone", "settled")          # שאלה אחת לכל היותר, ואז נפרדים
@@ -106,6 +107,8 @@ class Sales:
             return self._chat(text, sig)
         if self._about_time(text, sig):
             return self._close(text, sig)
+        if "what_offer" in sig and (known := self._on_topic(text)):
+            return self._answered(known, text)
         if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and (product := self._fit(asked=True) if _FOR_ME.search(text) else self._fit(sure=True)):
             s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
             return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
@@ -130,10 +133,14 @@ class Sales:
         if self.b.goal != "book" and s.pitched and s.stage in ("match", "close") and "question" in sig and ARRIVAL.search(text) \
                 and ((when := find_when(text, self.now())) or self._when_is_it(text, sig) or _ASKS_WHEN.search(text)):
             return self._close(text, sig, " ".join(f"{self._how_soon(text, when)} {self.line('close_when')}".split()))      # מי ששואל מתי מתקינים כבר בפנים
+        if plan := self._opening_hours(text, sig):
+            return plan
         if answer := self._known_answer(text, sig):
             return self._answered(answer, text)
         if s.stage == "close":
             return self._toward(text, sig)
+        if s.stage == "discover" and _LIKES.search(text) and "question" not in sig and not self._needs(text) and len(text.split()) <= 10 and (q := self._discovery(text)):
+            return Plan(scripted=f"{self.line('glad')} {self.fill(q)}")      # "נשמע ממש מעניין"
         if s.stage == "discover" and (plan := self._discover(text, sig)):
             return plan
         return self._recommend(text, sig)
@@ -217,7 +224,7 @@ class Sales:
         if sig & {"buy", "no", "when"} or kind in ("consult", "not_interested", "no_need", "time", "pressure", "send_info"):
             return None
         fact = (self._price(text, recap=True) if COST.search(text) or "price_question" in sig or kind == "price" else "") \
-            or self.fill(self._argument(kind) if kind else "") or self._known_answer(text, sig | {"question"})
+            or self.fill(self._argument(kind) if kind else "") or self._known_answer(text, sig | {"question"}) or ("what_offer" in sig and self._tell_more())
         s.waiting = "callback"
         take = self.line("consult_take")
         if fact:
@@ -231,7 +238,9 @@ class Sales:
         s = self.s
         if self.b.goal != "book" or s.booked:
             return False
-        return "when" in sig or s.stage in ("match", "close") and len(text.split()) <= 12 and bool(find_when(text, self.now()))
+        when = find_when(text, self.now())
+        return "when" in sig or s.stage in ("match", "close") and len(text.split()) <= 12 and bool(when) \
+            or len(text.split()) <= 8 and bool(when and when.day and when.hour is not None)      # "אז שלוש אחר הצהריים היום, נכון?"
 
     def _answered(self, answer: str, text: str) -> Plan:
         """תשובה, ואחריה השאלה שמקדמת. אם אין מה לשאול כרגע, פשוט משאירים ללקוח מקום."""

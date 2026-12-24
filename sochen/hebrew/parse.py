@@ -306,12 +306,14 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         else:
             names = "|".join(sorted(_HOURS, key=len, reverse=True))
             m = re.search(rf"(?:בשעה |לשעה |השעה |בסביבות |סביב |לקראת |משהו כמו |בערך ב?|(?<![א-ת])[בל])({names})(?![א-ת])(?!\s+(?:שקל|מאות|אלפים|דקות|שעות|ימים|פעמים|תשלומ))", text)
+            if not m:                                              # "שלוש אחר הצהריים", בלי ב' לפני השעה
+                m = re.search(rf"(?<![א-ת])(?<!שעה )(?<!פעם )({names})(?: וחצי| ורבע)? (?=בבוקר|בצהריי?ם|אחרי? ה?צהריי?ם|אחה\"צ|בערב|בלילה)", text)
             if not m and bare and len(text.split()) <= 5:          # "שבע" או "7", כתשובה ל"באיזו שעה?"
                 m = re.search(rf"(?<![א-ת])({names})(?![א-ת])", text) or re.search(r"(?<!\d)(\d{1,2})(?![\d./:])", text)
             if m and (m.group(1) in _HOURS or 1 <= int(m.group(1)) <= 23):
                 hour, minute = _HOURS.get(m.group(1)) or int(m.group(1)), 0
         if hour is not None:
-            tail = text[m.end():m.end() + 12]
+            tail = text[m.end(1):m.end(1) + 12]
             minute = 30 if re.match(r"\s*וחצי", tail) else 15 if re.match(r"\s*ורבע", tail) else 0
     if hour is not None and hour <= 23:
         if hour < 12 and w.part and w.part[0] >= 12:

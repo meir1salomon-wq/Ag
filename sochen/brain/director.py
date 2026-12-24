@@ -38,7 +38,7 @@ _START = {"sales": "discover", "retention": "reason", "support": "identify"}
 _OPENER = rx(r"^(?:אז |ו(?!ואו))?([א-ת']+)")
 _WHEN_IS_IT = rx(r"(?<![א-ת])מתי (?:זה|נקבע|תבואו|תגיעו|יגיעו|מגיעים|הוא|הם|ה[א-ת]+|יחזרו|תחזרו|תתקשרו|יתקשרו)|(?:לקבוע|נקבע|לבחור|לסגור) (?:כבר |עכשיו |איתך |לי )*(?:מתי|שעה|יום|מועד|תאריך|עכשיו)")
 _ABOUT = rx(r"(?<![א-ת])(?:מה (?:יש|עושים|קורה|הולך|זה)|איך (?:נראה|נראית|עובדת?|מתנהלת?|זה (?:עובד|נראה|הולך|מתנהל))|זה מה|על מה)(?![א-ת])")      # ואחריו שם של מוצר
-_RIGHT = rx(r"[\s,]*(?<![א-ת])(?:נכון|כן|לא ככה|אה|הא)\s*\?+\s*$|^(?:אז |ו|רגע,? |אוקיי,? )*(?:זה אומר ש|זאת אומרת ש?|כלומר,? )")
+_RIGHT = rx(r"[\s,]*(?<![א-ת])(?<!למה )(?<!או )(?:נכון|כן|לא|לא ככה|אה|הא)\s*\?+\s*$|^(?:אז |ו|רגע,? |אוקיי,? )*(?:זה אומר ש|זאת אומרת ש?|כלומר,? )")
 _NEGATED = rx(r"(?<![א-ת])(?:ו|ש)?(?:אין|לא|בלי|ללא)(?![א-ת])")
 _PADDING = set("בטוח בחודש שח זה זאת זו אז רק גם יש לי לנו לכם לך את של כולה כולו בדיוק ממש בעצם שלמה שלם המחיר תמיד באמת לגמרי אומרת מסכמים הבנתי כולל כוללת כלול כלולה מקבל מקבלת מקבלים אני אנחנו אתם עולה שקל שקלים".split())
 _MONEY = rx(r"(?<![א-ת])(?:ל?שקל(?:ים)?|לחודש|עולה|המחיר)(?![א-ת])|₪|ש\"ח")
@@ -73,6 +73,10 @@ _WHICH_DAY = rx(r"(?<![א-ת])(?:ראשון|שני|שלישי|רביעי|חמי�
 _WILL_WAIT = rx(r"(?<![א-ת])(?:מחכה|אחכה|ממתינה?|אמתין)(?![א-ת])|(?<![א-ת])(?:תברר[יו]?|תבדוק|תבדק[יו]|תעדכנ[יו]|תעדכן|תחזור|תחזר[יו])(?![א-ת])|(?:תגיד[יו]?|תודיע[יו]?) לי (?:כש|מתי|ברגע|אחרי)|"
                r"מתי (?:תחזרו|תחזור|תחזרי|תדע[וי]?|אדע|נדע|אקבל|זה יהיה|תהיה)")
 _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!]*$")
+_EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
+_WHAT_ABOUT = rx(r"(?<![א-ת])מה (?:לגבי|עם|בנוגע ל)")
+_TOPIC = rx(r"(?<![א-ת])(?:על|לגבי|בקשר ל|בנוגע ל|בעניין) ?(?P<what>[א-ת].*)$")
+_FOCUSED = rx(r"(?:משהו|דברים|פרטים|תשוב(?:ה|ות)|מידע|הסבר) (?:קצת |עוד |הרבה |טיפה )*יותר (?:ממוקד|ספציפי|מפורט|מדויק|ברור)(?:ים|ת|ות|ה)?(?![א-ת])")
 _TOLD_PRICE = rx(r"כמה (?:זה )?(?:אמרת|אמרתם|היה)")
 _AND_IF = rx(r"^(?:(?:אוקיי|אוקי|טוב|סבבה|הבנתי|אה+)[,. ]+)?(?:ו?אם |ו?מה (?:עם|לגבי|אם|בנוגע) |ו(?=[א-ת]))")
 _WORN = rx(r"מתאי(?:ם|מה|מים)|[תנ]תאים|להתאים|נתאם")          # מילה שחוקה: פעם אחת בשיחה היא בסדר, בפעם השלישית שומעים אותה
@@ -232,6 +236,7 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         self.said.append(text)
         self.focus(self.last_reply)
         self.focus(text)
+        text = signals.without_denied(text)
         sig = signals.detect(text)
         if s.turn == 1:
             sig.discard("repair")                            # "כבר ביקשתי לבטל לפני שבועיים": זה לא משהו שפספסנו בשיחה הזאת
@@ -470,6 +475,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
             return Plan(scripted=f"{self.line('okay')} אז {self._resume()}")        # "לא צריך": את הנציג האנושי, ולא אותנו
         if manners.may_i_ask(text):
             return Plan(scripted=self.line("ask_away"))
+        if _FOCUSED.search(text) and "question" not in sig and not s.waiting and not s.tries.get("focused"):      # "רציתי לשמוע דברים קצת יותר ממוקדים"
+            s.tries["focused"] = 1
+            return Plan(scripted=self.line("be_specific"))
         if s.turn <= 3 and manners.right_place(text, self.b.name, self.b.category):
             return Plan(scripted=f"{self.line('right_place')} {self._resume()}")
         return None
@@ -697,25 +705,27 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
     def _chat(self, text: str, sig: set[str]) -> Plan:
         """שאלות ושיחה רגילה. שאלה של מי שעוד לא לקוח, על משהו שהעסק מציע, היא תחילתה של מכירה."""
         s = self.s
-        if s.tries.get("hours") == s.turn - 1 and "yes" in sig and self.b.goal == "book" and "sales" in self.b.modes:      # "לקבוע לך משהו?" "כן"
-            s.mode = "sales"
-            return self._close(text, sig | {"buy"})
+        if plan := self._opening_hours(text, sig):
+            return plan
         if s.turn <= 2 and ("greeting_only" in sig or "who_is_this" in sig):
             return Plan(scripted=f"{self.line('introduce' if 'who_is_this' in sig else 'hello')} {self.line('how_help')}")
         answer = self._known_answer(text, sig)
         fresh = s.mode == "service" and s.stage == "answer" and not s.asked and not s.client and not s.actions
         if s.client and "request" in sig and not self.know.answer(text) and "support" in self.b.modes and not s.did("ticket"):
             return self._escalate(None, "request")
-        if fresh and "question" in sig and "sales" in self.b.modes and self.b.discovery and (answer or self.know.search(text)) and not hours_answer(self.b.calendar, self._about_hours(text), self.now()):
+        if fresh and "question" in sig and "sales" in self.b.modes and self.b.discovery and (answer or self.know.search(text)):
             s.mode, s.stage = "sales", "discover"
             return self._answered(answer, text) if answer else self._llm(self._stage_note("answer", "service"), text, sig, ask=self._discovery(text))
-        if answer and hours_answer(self.b.calendar, self._about_hours(text), self.now()):      # "אתם עובדים מחר?" שואל גם לקוח קיים. לא חוקרים אותו
-            s.tries["hours"] = s.turn
-            return Plan(scripted=answer, ask=self.line("book_after_hours") if self.b.goal == "book" and not s.tries.get("hours_asked") else "", open=bool(s.tries.get("hours_asked")))
         if answer:
             return self._more(answer)
         if s.stage == "wrap" and (plan := self._what_next(text, sig)):
             return plan
+        if s.mode == "service" and not s.asked and "question" not in sig and not s.client and "sales" in self.b.modes and self.b.pitch and not s.tries.get("pitch") and self._names_us(text):
+            if self.b.problems and "support" in self.b.modes and not s.tries.get("which_side"):      # "אינטרנט" יכול להיות גם תקלה
+                s.tries["which_side"] = s.turn
+                return Plan(scripted=self.line("which_side"))
+            s.mode, s.stage = "sales", "discover"
+            return self._sales(text, sig | {"what_offer"})
         if s.mode == "service" and not s.asked and "question" not in sig and not s.client:      # עוד לא אמר למה התקשר, ובינתיים מספר על עצמו
             if s.tries.get("which_side") == s.turn - 1 and "sales" in self.b.modes:      # "לקוח שלנו, או מתעניין?"
                 if signals.is_new(text) is False:
@@ -754,7 +764,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         if "question" not in sig or sig & {"mood:angry", "mood:sad"}:
             return ""
         if len(text.split()) > 12:                           # שאלה ארוכה ומורכבת עונים בניסוח חופשי, חוץ ממתי מגיעים: את זה המודל נוטה להמציא
-            return self._arrival(text)
+            asked = [x for x in re.split(r"(?<=[,.?!])\s+", text) if len(x.split()) <= 12 and signals.is_question(x)]
+            return self._arrival(text) or (self._known_answer(asked[0], signals.detect(asked[0]) | {"question"}) if len(asked) == 1 and len(asked[0].split()) >= 3 else "")
         if confirmed := self._confirm(text):
             return confirmed
         if "best_value" in sig and (best := self._best_value()):
@@ -774,8 +785,12 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         if "suits" in sig and (fits := self._suits(text)):
             return fits
         if "cheapest" in sig and self.b.cheapest:
-            return self.line("cheapest_is")
-        if ("whats_in" in sig or _ABOUT.search(text) and self._named(text, sure=True)) and (inside := self._whats_in(text)):
+            if self.b.cheapest.id not in self.s.priced:
+                return self.line("cheapest_is")
+            each = "" if self.s.tries.get("cheapest") else self._best_value()      # כבר שמע את המחיר הכי נמוך. אומרים שאין מתחתיו, ומה הכי משתלם
+            self.s.tries["cheapest"] = 1
+            return f"{self.line('cheapest_told')} {each}".strip()
+        if ("whats_in" in sig or (_ABOUT.search(text) or not self.s.priced and _WHAT_ABOUT.search(text)) and self._named(text, sure=True)) and (inside := self._whats_in(text)):
             return inside
         if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)):
             self.s.focus = offered[0].id                     # "יש אפשרות לקנות כרטיסייה?"
@@ -792,6 +807,29 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         if "price_question" in sig or self.s.priced and _AND_IF.search(text) and self._named(text, sure=True):
             return self._price(text)
         return self._once(self.fill(hours_answer(self.b.calendar, self._about_hours(text), self.now()) or self.know.answer(text)), text) or self._arrival(text) or self._delicate(text)
+
+    def _on_topic(self, text: str) -> str:
+        """"רוצה לדעת על ההחזר במקרה של פציעה" היא שאלה על דבר אחד, ולא "מה אתם מציעים?"."""
+        m = _TOPIC.search(text)
+        return self.fill(self.know.answer(m["what"])) or self._delicate(m["what"]) if m else ""
+
+    def _names_us(self, text: str) -> bool:
+        """"אז בואי נגיד על פילאטיס מכשירים": אמר על מה הוא מתקשר, ועוד לא מה הוא רוצה לדעת."""
+        said, ours = set(tokens(text)), set(tokens(f"{self.b.category} {self.b.name} {' '.join(p.name for p in self.b.products)}"))
+        return len(text.split()) <= 8 and bool(said & ours) and len(said - ours) <= 2
+
+    def _opening_hours(self, text: str, sig: set[str]) -> Plan | None:
+        """"אתם עובדים מחר?" ואחרי זה "ובערב חג?". אחר כך מציעים לקבוע, ולא חוקרים אותו."""
+        s = self.s
+        books = self.b.goal == "book" and "sales" in self.b.modes and not s.booked
+        if s.tries.get("hours") == s.turn - 1 and "yes" in sig and books:      # "לקבוע לך משהו?" "כן"
+            s.mode = "sales"
+            return self._close(text, sig | {"buy"})
+        if "question" not in sig or not hours_answer(self.b.calendar, self._about_hours(text), self.now()) or not (answer := self._known_answer(text, sig)):
+            return None
+        first = not s.tries.get("hours")
+        s.tries["hours"] = s.turn
+        return Plan(scripted=answer, ask=self.line("book_after_hours") if books and first else "", open=not (books and first))
 
     def _about_hours(self, text: str) -> str:
         """"ובערב חג?" אחרי "אתם עובדים מחר?" היא אותה שאלה, על יום אחר."""
@@ -888,6 +926,9 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         if _EACH.search(text) and (each := [p for p in priced if p.unit_price() and p.unit and stem(p.unit) in tokens(text)]):      # "וכמה זה יוצא לשיעור?"
             p = next((p for p in each if p.id == self.s.focus), None) or next((p for p in each if p in told), each[0])
             return f"{p.spoken}. {self.line('each_unit', price=_num(p.unit_price()), unit=p.unit)}"
+        if _EVERY_PRICE.search(text) and len(main := sorted((p for p in priced if not p.addon), key=lambda p: p.price)) > 2:      # "המחיר לכל מה שאתם מציעים"
+            rest = " ו".join(p.name for p in main[3:5])
+            return f"{', '.join(p.spoken for p in main[:2])}, ו{main[2].spoken}." + (f" {self.line('also_have', what=rest)}" if rest else "")
         if told and (recap or _TOLD_PRICE.search(text)):     # "כמה אמרת?"
             hits = told[:2]
         else:
@@ -923,7 +964,7 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
         s = self.s
         if known := self._once(self.fill(self.know.answer(text)), text):
             return known
-        if need := next((x for x in self._needs(" . ".join(self.said)) if x not in s.used_needs), ""):
+        if need := next((x for x in (*self._needs(text), *self._needs(" . ".join(self.said))) if x not in s.used_needs), ""):
             s.used_needs.append(need)
             return self.fill(need)
         product = self._fit(sure=True)
@@ -966,6 +1007,8 @@ class Director(Details, Visits, Outbound, Sales, Retention, Support, Service):
 
     def _confirm(self, text: str) -> str:
         """הלקוח מוודא: "זה 99 לחודש, נכון?", "זה באמת 99?", "אין התחייבות, נכון?". אומרים "כן" רק על מה שכתוב, ועל מחיר אומרים גם של מה הוא."""
+        if len(parts := re.split(r"(?<=\?)\s+", text.strip())) > 1 and _RIGHT.search(parts[0]):      # "רק קבוצות קטנות, לא? זה מה שמעניין אותי"
+            text = parts[0]
         said = set(number_words(text))
         if not _RIGHT.search(text) and not (said and _ECHO.search(text) and len(text.split()) <= 8 and not re.search("כמה|אחרי", text)):
             return ""
