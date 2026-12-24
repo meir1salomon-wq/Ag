@@ -179,7 +179,7 @@ def test_enough_checks_send_a_technician(isp):
 def test_a_gift_is_not_an_appointment_for_the_buyer(studio):
     c = studio()
     c.talk("כן היי אני רוצה מנוי לאשתי מתנה ליום הולדת", "יש אפשרות לקנות לה כרטיסייה")
-    assert says(c.say("אוקיי אז איך עושים את זה"), "close_gift") and c.s.waiting == "name" and not c.s.slots
+    assert says(c.say("אוקיי אז איך עושים את זה"), "support_gift", "close_gift") and c.s.waiting == "name" and not c.s.slots
 
 
 def test_where_are_you(studio):

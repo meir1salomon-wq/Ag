@@ -187,6 +187,16 @@ def is_open(hours: dict[str, str], now: datetime) -> bool:
     return bool(r and r[0] <= now.time() < r[1])
 
 
+def next_open(hours: dict[str, str], now: datetime) -> str:
+    """מתי פותחים שוב: "מחר בשמונה בבוקר". כשפתוח עכשיו, הפתיחה הבאה אחרי היום."""
+    week = {str(k): _parse_range(v) for k, v in hours.items() if v}
+    for i in range(14):
+        d = now.date() + timedelta(days=i)
+        if (r := day_hours(week, d)) and (start := datetime.combine(d, r[0], now.tzinfo)) > now:
+            return phrase(Slot(start), now)
+    return ""
+
+
 class Calendar:
     """שעות פעילות מתוך business.yaml, פחות מה שכבר נקבע."""
 

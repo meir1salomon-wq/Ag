@@ -5,17 +5,26 @@ from __future__ import annotations
 from ...hebrew.patterns import rx
 from ..business import Product
 from ..plan import Plan
+from .money import figures
 
 _COMPLAIN = rx(r"להתלונן|תלונה|מתלוננת?")
 _ELSEWHERE = rx(r"(?<![א-ת])ה?קודמ?(?:ת|ים)?(?![א-ת])|אצל(?!כם)|(?:מקום|סטודיו|ספק|חברה|מכון) אחרת?")
 _MOVING = rx(r"(?<![א-ת])(?:עובר(?:ת|ים)?|עברתי|עברנו|לעבור) (?:עכשיו |בקרוב |החודש |השבוע |בחודש הבא )*(?:דירה|בית|כתובת|לגור)|מעבר דירה|כתובת חדשה|(?:החלפתי|החלפנו|לשנות|לעדכן) (?:את ה)?כתובת")
 _WHAT_TO_DO = rx(r"מה (?:עושים|קורה|אני עושה|צריך לעשות|עליי לעשות)|איך (?:מעבירים|אני מעבירה?|עושים|זה עובד)|(?:אפשר|צריכה?|רוצה|רציתי) (?:להעביר|לעדכן|לשנות|להזיז)")
 _LOOKING = rx(r"מחפשת?|מחפשים|מתעניינ|להצטרף|להזמין|מה יש לכם|מה אתם מציעים")
-_TOP = rx(r"הכי (?:גדול|מהיר|טוב|יקר|חזק)|(?<![א-ת])ה(?:גדול|מהיר|יקר|שני|אחרון)(?:ה|ת)?(?![א-ת])")
-_LOW = rx(r"הכי (?:זול|קטן|פשוט)|(?<![א-ת])ה(?:קטן|זול|ראשון)(?:ה|ת)?(?![א-ת])")
+_TOP = rx(r"הכי (?:גדול|מהיר|טוב|יקר|חזק)|(?<![א-ת])ה(?:גדול|מהיר|יקר)(?:ה|ת)?(?![א-ת])")
+_LOW = rx(r"הכי (?:זול|קטן|פשוט)|(?<![א-ת])ה(?:קטן|זול)(?:ה|ת)?(?![א-ת])")
+_NTH = {0: rx(r"(?<![א-ת])הראשונה?(?![א-ת])"), 1: rx(r"(?<![א-ת])השני(?:ה|יה|יי?ה)?(?![א-ת])"), 2: rx(r"(?<![א-ת])השלישית?(?![א-ת])"), -1: rx(r"(?<![א-ת])האחרונה?(?![א-ת])")}
 
 _GIFT = rx(r"(?:לקנות|להזמין|לתת|להביא|מחפשת?|רוצה|רציתי|צריכה?|יש לכם|אפשר|זו|זאת|זה) (?:[א-ת]+ ){0,3}?(?:במתנה|מתנה|שובר(?:י מתנה)?|גיפט)(?! (?:אם|כש|לחצי|ל?חודש))")
 _AGE = rx(r"(?<![א-ת])(?:בת|בן|בני) ה?[א-ת0-9]+(?: ו[א-ת]+)?")
+_HOW_GIVEN = rx(r"איך (?:היא |הוא |הם |הן |זה |את זה |אני )?(?:מקבל|נות|מגיע|עובד|מוסר|מביא|נראה|נראית)|(?:יש|זה|מקבלים) (?:[א-ת]+ )?(?:שובר|כרטיס|מודפס|מעטפה|גיפט)")
+_MY_PLAN = rx(r"מה (?:קורה|המצב|נסגר) עם ה[א-ת]+ (?:שלי|שלנו)[\s?.!]*$")
+_WHERE_IS = rx(r"(?:מה (?:קורה|נסגר) עם|איפה) ה(?:טכנאי|שליח|מתקין|משלוח|נציג)(?: (?:שלי|שלכם|שהיה אמור [א-ת ]+|שאמור [א-ת ]+))?(?![א-ת])")
+_WHAT_ELSE = rx(r"(?:מה|יש) (?:לכם )?(?:עוד|אחר)|אפשרויות|מה (?:בעצם |עוד |כן )?יש(?: לכם| לך)?(?![א-ת])")
+_BEGINNER = rx(r"אף פעם|פעם ראשונה|מעולם לא|(?:לא|בלי) (?:עשתה|עשה|ניסתה|ניסה|התאמנה|התאמן|ניסיון)|מתחילה?(?![א-ת])")
+_UNFAIR = rx(r"לא (?:כל כך |ממש |כזה )?(?:הוגן|פייר|צודק|יפה|בסדר|מכבד)(?![א-ת])|חוצפה|מעליב|נעלבתי|פראיירי?ת?(?![א-ת])|מנצלים")
+_ELSE = rx(r"(?:מה|יש) (?:כן|עוד|אחר|משהו אחר|עוד משהו) ?(?:אפשר|יש|אתם|אפשרי|תוכל)?|(?:אפשרות|הצעה|דרך|משהו) אחרת?(?![א-ת])")
 _MINE = rx(r"(?<![א-ת])(?:שלי|שלנו|לי|אותי|קיבלתי)(?![א-ת])")
 
 
@@ -64,7 +73,7 @@ class Service:
         client = s.client or "existing" in sig
         if _MOVING.search(text) and (client or _WHAT_TO_DO.search(text)):
             reason = "moving"
-        elif client and sig & {"loyal", "obj:price", "discount", "cheapest", "obj:cheaper"} or "loyal" in sig and "existing" in sig:
+        elif client and (sig & {"loyal", "obj:price", "discount", "cheapest", "obj:cheaper"} or {"pays", "theirs"} <= figures(text).keys()) or "loyal" in sig and "existing" in sig:
             reason = "price"
         else:
             return None
@@ -73,6 +82,7 @@ class Service:
             s.mode = "service"
             return self._escalate(None, "request")
         s.mode, s.stage, s.cancel_reason = "retention", "offer", reason
+        self._figures(text)
         return self._offer(text, sig, True)
 
     def _staying(self, text: str, sig: set[str]) -> Plan:
@@ -85,12 +95,19 @@ class Service:
             plan = self._keep()                              # "לרמת גן", "בחודש הבא": כבר מוסר פרטים
             self.store.add_to_ticket(self.call_id, "retention", f'הלקוח אמר: "{text}"')
             return plan
+        if plan := self._about_money(text, sig):
+            return plan
         if not asks and (self._takes_it(text) or sig & {"yes", "buy", "mood:happy"} and "no" not in sig):
             return self._keep()
         if "what_now" in sig:
             return Plan(scripted=self.line("retention_activate"))
         if self._wants_more(text) or sig & {"discount", "cheapest", "obj:price"}:
             return self._more_than_that(text)
+        if _UNFAIR.search(text) and not s.tries.get("unfair"):      # נעלב. ההצעה היא בדיוק התשובה לזה, אבל קודם מכירים בזה
+            s.tries["unfair"] = 1
+            return Plan(scripted=f"{self.line('fair_point')} {self.line('retention_activate')}")
+        if s.cancel_reason == "price" and self._not_that(text, sig):
+            return self._price_check()
         if sig & {"obj:think", "obj:later", "obj:consult"}:
             if s.tries.get("thinking"):
                 return self._leave_open()
@@ -102,6 +119,15 @@ class Service:
             s.stage, s.outcome = "wrap", s.outcome or "info"
             return Plan(scripted=self.line("offer_declined"), open=True)
         return self._llm(self._stage_note("offer", "retention", facts=s.released[-1:]), text, sig, ask=self.line("retention_activate"))
+
+    def _not_that(self, text: str, sig: set[str]) -> bool:
+        """לא מה שהצענו, אבל כן רוצה שיתחשבו בו: "אני לא רוצה פחות שיעורים", "אז מה כן אפשר?"."""
+        s = self.s
+        return bool(s.offers_used) and not s.leaving and not s.did("ticket") and bool(_ELSE.search(text) or sig & {"no", "obj:no_need", "obj:not_interested"} and len(text.split()) > 3)
+
+    def _price_check(self) -> Plan:
+        self.s.mode = "service"
+        return self._escalate(None, "price", first="price_first")
 
     # ---- לבחור מוצר ולסגור: שדרוג, המשך אחרי ניסיון, או מתנה
 
@@ -124,8 +150,7 @@ class Service:
         s.waiting = "choice"
         named = [p for p in self._named(text) if p in choices]
         if len(named) == 1:
-            s.focus = named[0].id
-            return Plan(scripted=f"{self.line(f'{kind}_open')} {named[0].spoken}.", ask=self.line("choice_ok"))
+            return self._propose(named[0], f"{self.line(f'{kind}_open')} {named[0].spoken}.")
         listed = ", ו".join(p.spoken for p in choices[:2])
         return Plan(scripted=f"{self.line(f'{kind}_open')} {listed}.", ask=self.line("choice_which" if len(choices) > 1 else "choice_ok"))
 
@@ -135,38 +160,71 @@ class Service:
         lasting = [p for p in priced if "חד פעמי" not in p.per]
         return priced if self.s.picking == "gift" else lasting or priced
 
+    def _nth(self, text: str, choices: list[Product]) -> Product | None:
+        """"השני", "היקר יותר": מתוך מה שאמרנו עכשיו, ולפי הסדר שבו זה נאמר."""
+        told = sorted((p for p in choices if p.spoken in self.last_reply), key=lambda p: self.last_reply.index(p.spoken))
+        if _TOP.search(text) or _LOW.search(text):
+            by_price = sorted(told if len(told) > 1 else choices, key=lambda p: p.price or 0)
+            return by_price[-1 if _TOP.search(text) else 0]
+        for i, pattern in _NTH.items():
+            if pattern.search(text):
+                order = told if len(told) > max(i, 0) and len(told) > 1 else choices
+                return order[i] if len(order) > max(i, 0) else None
+        return None
+
+    def _propose(self, p: Product, say: str) -> Plan:
+        """מוצר אחד על הפרק, והשאלה אם הולכים עליו."""
+        self.s.focus, self.s.waiting, self.s.tries["one"] = p.id, "choice", 1
+        return Plan(scripted=say, ask=self.line("choice_ok"))
+
     def _collect_choice(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
         s.waiting = None
+        one = next((p for p in self.b.products if p.id == s.focus and p.price), None) if s.tries.get("one") else None
+        if {"question", "buy"} <= sig:                       # "איך קונים?", "אז איך עושים את זה": כבר החליט
+            if not one:
+                s.waiting = "choice"
+                return Plan(scripted=self.line("choice_how"), ask=self.line("choice_which"))
+            sig = sig - {"question"}
+        if "question" in sig and "what_offer" in sig | {"what_offer" if _WHAT_ELSE.search(text) else ""} and not self._named(text):      # "מה עוד יש?"
+            s.waiting = "choice"
+            told, choices = self.last_reply, self._choices()
+            rest = [p for p in choices if p.spoken not in told] or choices
+            return Plan(scripted=self.line("more_options", what=", ו".join(p.spoken for p in rest[:2])), ask=self.line("choice_which"))
         if "question" in sig and not any(k.startswith("obj:") for k in sig):
-            p = next(iter(self._named(text) if len(self._named(text)) == 1 else []), None) or next((p for p in self.b.products if p.id == s.focus and p.price), None)
-            s.focus = p.id if p else s.focus
-            answer = f"{p.spoken}." if p and "price_question" in sig else self._known_answer(text, sig)
-            s.waiting = "choice" if answer else None
-            return Plan(scripted=answer, ask=self.line("choice_ok" if s.focus else "choice_which")) if answer else None
-        if any(k.startswith("obj:") for k in sig):
+            p = next(iter(self._named(text) if len(self._named(text)) == 1 else []), None) or one
+            ask = self.line("choice_ok" if p else "choice_which")
+            s.focus, s.waiting = p.id if p else s.focus, "choice"
+            s.tries |= {"one": 1} if p else {}
+            if s.picking == "gift" and _HOW_GIVEN.search(text):
+                return Plan(scripted=self.line("gift_how"), ask=ask)
+            if answer := f"{p.spoken}." if p and "price_question" in sig else self._known_answer(text, sig):
+                return Plan(scripted=answer, ask=ask)
+            return self._llm(self._stage_note("answer", "service"), text, sig, ask=ask)
+        if any(k.startswith("obj:") for k in sig) and not (len(text.split()) <= 5 and (_TOP.search(text) or _LOW.search(text))):      # "היקר יותר" הוא בחירה, ולא "יקר לי"
             return None
         priced = self._choices()
         named = self._named(_AGE.sub(" ", text))
-        pick = named[0] if len(named) == 1 else priced[-1] if _TOP.search(text) else priced[0] if _LOW.search(text) else None
+        pick = named[0] if len(named) == 1 else self._nth(text, priced)
         if "no" in sig and not pick:
             return Plan(scripted=self.line("offer_declined"), open=True)
         if not pick and sig & {"yes", "buy", "mood:happy", "upgrade"}:
             pick = next((p for p in priced if p.id == s.focus), None)
         if pick and pick.id not in s.priced and pick.spoken not in self.last_reply:      # בחר משהו שעוד לא שמע כמה הוא עולה
-            s.focus, s.waiting = pick.id, "choice"
-            return Plan(scripted=f"{pick.spoken}.", ask=self.line("choice_ok"))
+            return self._propose(pick, f"{pick.spoken}.")
         if pick:
             s.focus, s.topic = pick.id, f"{self.said[-1]}. נבחר: {pick.name}"
-            return self._escalate(None, s.picking or "upgrade")
+            return self._escalate(None, s.picking or "upgrade", lead=self.line("choice_taken", name=pick.name))
         if s.tries.get("choose"):
             return self._escalate(None, s.picking or "request")
-        s.waiting, s.tries["choose"] = "choice", 1
-        if s.focus:                                          # כבר יש משהו על הפרק, והוא מספר עוד: "היא בת ארבעים"
+        s.tries["choose"] = 1
+        if one:                                              # כבר יש משהו על הפרק, והוא מספר עוד: "היא בת ארבעים"
+            s.waiting = "choice"
             return Plan(scripted=f"{self.line('support_part')} {self.line('choice_ok')}")
-        pick = self._fit(asked=True) or priced[0]            # "יש לי 100 מגה": ממליצים, ולא שואלים שוב
-        s.focus = pick.id
-        return Plan(scripted=self.line("choice_pick", what=pick.spoken), ask=self.line("choice_ok"))
+        first = next((p for p in priced if p.id == self.b.first_step), None) if _BEGINNER.search(text) else None
+        pick = first or self._fit(asked=True)                # "יש לי 100 מגה", "היא אף פעם לא עשתה": ממליצים, ולא שואלים שוב
+        pick = pick if pick in priced else priced[0]
+        return self._propose(pick, self.line("choice_first" if pick is first else "choice_pick", name=pick.name))
 
     # ---- סידורים: החשבון שלו, קבלה, משהו ששכח, ומילה טובה
 
@@ -175,6 +233,15 @@ class Service:
         s = self.s
         if s.waiting or s.did("ticket") or s.mode in ("retention", "support") or s.mode == "sales" and (s.learned or s.pitched):
             return None
+        if "existing" in sig and "support" in self.b.modes and not sig & {"problem", "billing", "no_show"} and self._whats_with(text):
+            s.mode, s.client, s.stage = "support", True, "identify"
+            return self._support(text, sig)
+        if _MY_PLAN.search(text) and not self.know.answer(text):      # "מה קורה עם המנוי שלי?"
+            s.mode, s.client = "service", True
+            return Plan(scripted=f"{self.line('support_see')} {self.line('what_about_it')}")
+        if _WHERE_IS.search(text) and not self.b.calendar.get("what"):      # "מה קורה עם הטכנאי?". אנחנו לא רואים איפה הוא, וזה מה שצריך לומר
+            s.mode, s.client, s.topic = "service", True, text[:200]
+            return self._escalate(None, "no_show", first="where_is")
         if s.tries.get("lost_item") == s.turn - 1:
             s.topic = ". ".join(self.said[-2:])[:200]
             return self._escalate(None, "lost_item")

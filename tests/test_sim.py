@@ -16,7 +16,8 @@ def customer(name: str):
 def test_every_business_meets_the_right_customers(businesses):
     studio, isp = for_business(businesses["studio-liba"]), for_business(businesses["galnet"])
     assert {"ready", "leaving"} <= {c.id for c in studio} and not {"lost", "angry"} & {c.id for c in studio}
-    assert {"lost", "angry", "price"} <= {c.id for c in isp}
+    assert {"lost", "angry", "price", "waiting", "moving", "upgrade"} <= {c.id for c in isp} and "gift" not in {c.id for c in isp}
+    assert {"gift", "loyal", "upgrade"} <= {c.id for c in studio} and "moving" not in {c.id for c in studio}
     assert len({c.id for c in CUSTOMERS}) == len(CUSTOMERS) and all(c.good for c in CUSTOMERS)
 
 

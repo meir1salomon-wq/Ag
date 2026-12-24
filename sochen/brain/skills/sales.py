@@ -54,6 +54,9 @@ _GROUPS = {"סטודנט": "סטודנטים", "סטודנטית": "סטודנט
            "חיילת משוחררת": "חיילים משוחררים", "גמלאי": "גמלאים", "גמלאית": "גמלאים", "פנסיונר": "פנסיונרים", "פנסיונרית": "פנסיונרים", "נכה": "נכים", "מילואימניק": "מילואימניקים"}
 
 
+_ANSWER_NOW = rx(r"(?:רוצה|רוצים|צריכה?|אפשר|תגיד[יו]?|תנו?|תני|תענ[יו]|תענה) (?:לי |לקבל |לשמוע |לדעת )*(?:את )?(?:(?:ה?(?:תשובה|תשובות|מידע|פרטים)|זה) )(?:כבר |ממש )?(?:עכשיו|כאן|פה|במקום|מיד|ישר)(?![א-ת])")
+
+
 class Sales:
     def _sales(self, text: str, sig: set[str]) -> Plan:
         s = self.s
@@ -69,6 +72,8 @@ class Sales:
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
         if s.tries.get("send_offer") == s.turn - 1 and "no" in sig and kind in (None, "send_info", "no_need") and not s.objections.get("send_info"):      # "לא, תגידו לי את זה עכשיו"
             return Plan(scripted=self.line("inside_which"))
+        if kind in (None, "later", "time") and _ANSWER_NOW.search(text) and not self._known_answer(text, sig):      # "לא, אני רוצה את התשובה עכשיו"
+            return Plan(scripted=self.line("answer_now" if s.owed else "inside_which"), open=True)
         if s.tries.get("send_offer") == s.turn - 1 and "yes" in sig and not kind:      # "שאשלח לך את זה כתוב?" "כן"
             s.objections["send_info"] = 1
             return self._objection("send_info", text, sig)

@@ -31,6 +31,11 @@ _SPAN = r"(?:שבועיים|שלושה שבועות|חודש וחצי|חודשי
 _LONGER = rx(rf"(?:אפשר|צריכה?|רוצה|תנו לי|עדיף|ומה עם|יש) (?:גם |עד |להקפיא |לעשות |את זה |ל)*(?:{_SPAN}|יותר(?! זול))|(?:חודש|שבוע|זה) (?:זה )?(?:ממש )?לא (?:מספיק|יספיק)|יותר (?:מחודש|משבוע|זמן|מזה)|לתקופה (?:יותר )?ארוכה")
 # כבר נרשם ביטול, והוא מתחרט או רוצה לחשוב
 _HOLD_ON = rx(r"(?<![א-ת])(?:נשקול|אשקול|אחשוב|נחשוב|לחשוב על זה|אדבר עם|נדבר עם|אתייעץ|להתייעץ|אולי (?:לא|אשאר|נשאר)|בעצם (?:לא|אשאר|נשאר)|תעצר[יו]?|תעצור|רגע לא|התחרטתי|חזרתי בי|תשאיר[יו]? את זה)(?![א-ת])|(?:אל|לא) (?:ת|ל)בטל[יו]?|(?:לא|בלי) (?:לסגור|סופי)")
+# "המחיר ששם קבוע?" "רק להתחלה", "לא שאלתי"
+_FOR_NOW = rx(r"להתחלה|בהתחלה|חצי שנה|שלושה חודשים|מבצע|אחר כך|אחרי זה|לא (?:יודעת?|בטוחה?|בדקתי|שאלתי|אמרו|ברור)|נראה לי")
+# "לא" שהוא תשובה ל"להישאר, או לבטל?", ולא תחילתו של משפט אחר: "לא ענו לי בטלפון", "לא מספיק"
+_PLAIN_NO = rx(r"^(?:אה+[, ]*|אממ*[, ]*|טוב[, ]*|אוקיי[, ]*|אז )*(?:ממש )?(?:לא|אין|שלילי|עזוב|עזבי)(?:[, ]+(?:לא|תודה|ממש|באמת|רוצה|מעוניינת?|צריך|צריכה|מתאים|לי|בשבילי|זה|עוזר|משנה|שווה|להישאר))*[\s.!]*$")
+_NICE = rx(r"^(?:אה+[, ]*|וואו[, ]*|או+[, ]*)?(?:וואלה|באמת|יפה|נחמד|מעניין|לא רע|וואו|אשכרה|רציני)(?: מאוד| דווקא)?[\s.!]*$")
 _THINK = rx(r"(?<![א-ת])(?:נשקול|אשקול|אחשוב|נחשוב|לחשוב|אדבר עם|נדבר עם|לדבר עם|אתייעץ|נתייעץ|להתייעץ|אבדוק|נבדוק)(?![א-ת])")
 _WITH_SOMEONE = rx(r"(?<![א-ת])(?:(?:א|נ|ל)דבר עם|(?:את|נת|להת)ייעץ)(?![א-ת])")
 _HAVENT = rx(r"^(?:אה+[, ]*|כן[, ]*|פשוט )?אין לי(?![א-ת])")
@@ -51,7 +56,10 @@ class Retention:
     def _retention(self, text: str, sig: set[str]) -> Plan:
         s = self.s
         s.leaving = s.leaving or "cancel" in sig or bool(_OUT.search(text)) and "question" not in sig
+        self._figures(text)
         if s.stage in ("kept", "wrap"):
+            if s.cancel_reason == "price" and self._not_that(text, sig):
+                return self._price_check()
             if s.outcome == "undecided" and not s.did("cancel") and ("cancel" in sig or _OUT.search(text) and "question" not in sig):
                 return self._cancel()                        # חשב, ובסוף החליט לעזוב
             return self._chat(text, sig)
@@ -73,6 +81,8 @@ class Retention:
             s.offers_used.append(offer.id)
             s.released.append(offer.say)
             return Plan(scripted=f"{self.line('freeze_ok')} {self.fill(offer.say)} {self.line('retention_activate')}")
+        if s.offers_used and not _OUT.search(text) and s.stage in ("offer", "decide") and (plan := self._about_money(text, sig)):
+            return plan
         reasons = [k for k, pattern in _REASONS.items() if pattern.search(text)] or [r for k, r in _SENSED.items() if k in sig]
         if sig & {"cheapest", "discount"} and "price" not in reasons:
             reasons.append("price")
@@ -97,6 +107,11 @@ class Retention:
         out = "cancel" in sig or bool(_OUT.search(text)) and not _STAY.search(text)
         no = "no" in sig and not undecided and not (reason and _HAVENT.match(text))      # "אין לי זמן לזה" הוא סיבה, ולא "לא"
         wants_out = out or no
+        if s.offers_used and not out and "price_question" in sig:      # "לא צריך, אני רוצה לראות את המחיר המלא"
+            return self._terms(text, sig)
+        if not out and "question" not in sig and self._asked("probe_price", "probe_competitor", "probe_unhappy", "big_gap") \
+                and (not undecided or _FOR_NOW.search(text) and self._asked("probe_competitor", "big_gap")):
+            return self._after_probe(text, sig)
         if s.offers_used and not out and s.tries.get("thinking") == s.turn - 1:      # "לשלוח לך את ההצעה בכתב?"
             if "yes" in sig or _SEND_IT.search(text):        # "תשלח, אראה ואגיד לך"
                 return self._in_writing()
@@ -114,16 +129,21 @@ class Retention:
             return Plan(scripted=f"{self.line('retention_no_more')} {self.line('retention_decide')}")
         if s.offers_used and not wants_out and ("obj:send_info" in sig or _WRITTEN.search(text)):
             return self._in_writing()
-        if "question" not in sig and (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer":
+        if "question" not in sig and (_STAY.search(text) or "stay" in sig) and not wants_out or "yes" in sig and not wants_out and s.stage == "offer" and self._asked("retention_check", "retention_activate", "offer_meanwhile"):
             return self._keep()
+        if ("yes" in sig or _NICE.match(text)) and not wants_out and s.stage == "offer" and s.offers_used and "question" not in sig:      # "כן" על משהו אחר. לא מפעילים שום דבר בלי שהוא אמר
+            return Plan(scripted=self.line("retention_activate"))
         if "question" in sig and not wants_out and "cheapest" not in sig:
             return self._terms(text, sig)
         if reason and reason != s.cancel_reason and self._answers(reason) and len(s.offers_used) < 2 and not out:      # "וזה גם יקר לי", אחרי שסיפר על הצעה אחרת
             s.cancel_reason, s.stage = reason, "offer"
             return self._offer(text, sig, short)
         if s.stage == "decide":
-            if wants_out:
+            if out or _PLAIN_NO.match(text):
                 return self._cancel()
+            if no:                                           # "לא ענו לי בטלפון" מתחיל ב"לא", ועדיין לא אמר לבטל
+                s.waiting = "cancel_ok"
+                return Plan(scripted=self.line("cancel_sure"))
             if s.tries.get("decide", 0) < 2:
                 return self._decide()
             s.waiting = "cancel_ok"                          # שאלנו פעמיים ולא ברור. מבטלים רק כשהלקוח אומר שכן
@@ -136,6 +156,11 @@ class Retention:
         plan = self._probe() if not s.tries.get("probe") and not no else self._decide()
         plan.sense = self._unclear(sig)
         return plan
+
+    @staticmethod
+    def _out(text: str, sig: set[str]) -> bool:
+        """אמר במפורש שהוא רוצה לבטל."""
+        return "question" not in sig and ("cancel" in sig or bool(_OUT.search(text) or _INSISTS.search(text)))
 
     @staticmethod
     def _takes_it(text: str) -> bool:
@@ -192,6 +217,8 @@ class Retention:
         offer = next((o for o in self.b.offers if s.offers_used and o.id == s.offers_used[-1]), None)
         if offer and _COSTS.search(text) and _FREE.search(f"{offer.say} {offer.more}"):      # "וזה עולה כסף?"
             return Plan(scripted=f"{self.line('offer_free')} {activate}")
+        if offer and "price_question" in sig and (price := self._offer_price(offer, text)):      # מחיר ההצעה, ולא מחיר המחירון
+            return Plan(scripted=f"{price} {activate}")
         if answer := self._known_answer(text, sig):
             return Plan(scripted=f"{answer} {activate}")
         if offer:
@@ -219,6 +246,20 @@ class Retention:
         self.s.tries["probe"] = 1
         return Plan(scripted=self.line(f"probe_{self.s.cancel_reason or 'other'}"), beat=0.4)
 
+    def _after_probe(self, text: str, sig: set[str]) -> Plan:
+        """התשובה לשאלה ששאלנו באמצע. "כן, היה לי טוב" הוא לא הסכמה להצעה, אבל הוא הרגע לחזור אליה."""
+        s = self.s
+        s.tries["probe"] = 1
+        kind = "competitor" if self._asked("big_gap") else s.cancel_reason if s.cancel_reason in ("price", "competitor", "unhappy") else "price"
+        if "yes" in sig and "no" not in sig:
+            arg = self.b.arguments.get(kind, "") if kind == "competitor" else ""
+            return Plan(scripted=" ".join(f"{self.line(f'probe_yes_{kind}')} {self.fill(arg)} {self.line('retention_activate')}".split()))
+        plan = self._decide()
+        if kind == "competitor":
+            plan.scripted = f"{self.line('probe_not_sure' if _FOR_NOW.search(text) else 'probe_differs' if 'no' in sig else 'retention_other')} {plan.scripted}"
+        plan.sense = self._unclear(sig)
+        return plan
+
     def _offer(self, text: str, sig: set[str], short: bool) -> Plan:
         """הבנה, הצעה אחת, ושאלה. ההצעה נאמרת בדיוק כמו שהעסק אישר אותה."""
         s = self.s
@@ -233,11 +274,14 @@ class Retention:
             return Plan(scripted=f"{self.line(f'retention_{s.cancel_reason}')} {self.line('retention_anything')}", beat=0.4)
         s.offers_used.append(offer.id)
         s.released.append(offer.say)
-        said, check = self.fill(offer.say), self.line("retention_check" if s.leaving else "retention_activate")
+        if self._pays_less(offer):
+            s.offers_used.pop()
+            return self._too_little(text)
+        said, check = f"{self.fill(offer.say)} {self._saving(offer)}".strip(), self.line("retention_check" if s.leaving else "retention_activate")
         if told := self._moment(sig):                        # "אמא שלי חולה": התגובה לזה באה במקום המשפט הרגיל
             return Plan(lead=self.line(f"lead_{told}"), scripted=f"{said} {check}")
         if short:
-            return Plan(scripted=f"{self.line(f'retention_{s.cancel_reason}')} {said} {check}")
+            return Plan(scripted=f"{self._offer_lead(offer) or self.line(f'retention_{s.cancel_reason}')} {said} {check}")
         return self._llm(self._stage_note("empathy", "support"), text, sig - {"question", "price_question"}, suffix=f"{said} {check}")
 
     def _decide(self) -> Plan:

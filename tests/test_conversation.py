@@ -421,7 +421,7 @@ def recommended(studio, *replies):
     ("תכניסי אותי לזה", "קדימה", "slot_two"),
     ("אני אריץ את זה עם השותף שלי", "להתייעץ", ""),
     ("חברה שלי הולכת למקום ברמת גן והיא מתה עליהם", "ספק", ""),
-    ("תני לי מישהו שמבין", "נציג", "transfer_later"),
+    ("תני לי מישהו שמבין", "נציג", "transfer_callback"),
 ])
 def test_the_model_understands_what_the_rules_miss(studio, text, word, expect):
     c = recommended(studio, f"[{word}] תשובה שלא תיאמר.")

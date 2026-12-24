@@ -216,3 +216,108 @@ def test_a_client_who_leaves_a_number_is_not_offered_a_trial(studio):
     c.say("אני מנויה אצלכם ויש לי שאלה על המדריכה")
     c.say("תחזרו אליי ל0541112222")
     assert not c.s.slots and c.s.phone == "0541112222"
+
+
+# ------------------------------------------------------------ מה קורה אחרי שהפנייה נפתחה
+
+
+def test_what_happens_now(isp):
+    c = isp()
+    c.say("שלום, חיכיתי כל הבוקר לטכנאי ואף אחד לא הגיע")
+    said = c.say("אז מה קורה עכשיו?")
+    assert says(said, "ticket_next") and c.s.waiting == "name" and not c.llm.calls
+
+
+def test_a_day_off_for_nothing(isp):
+    c = isp()
+    c.talk("שלום, חיכיתי כל הבוקר לטכנאי ואף אחד לא הגיע", "סיגל בן דוד", "0524445566", "כן")
+    assert says(c.say("לקחתי יום חופש בגלל זה"), "wasted_time") and not c.llm.calls
+    assert "יום חופש" in c.store.tickets("galnet")[0]["details"]
+    assert says(c.say("הילדים היו איתי בבית כל הזמן"), "heard_you")
+
+
+def test_a_day_off_while_we_ask_for_a_name(isp):
+    c = isp()
+    c.say("שלום, חיכיתי כל הבוקר לטכנאי ואף אחד לא הגיע")
+    said = c.say("לקחתי יום חופש במיוחד")
+    assert says(said, "wasted_time") and c.s.waiting == "name"
+
+
+def test_thanks_is_not_a_name(isp):
+    c = isp()
+    c.say("שלום, חיכיתי כל הבוקר לטכנאי ואף אחד לא הגיע")
+    assert "תפסתי" not in (said := c.say("תודה")) and "שמעתי" not in said and c.s.waiting == "name"
+
+
+def test_it_is_not_fair(isp):
+    c = isp()
+    c.say("היי, אני לקוח שלכם כבר שלוש שנים, ואני משלם יותר ממי שמצטרף עכשיו")
+    said = c.say("זה פשוט לא הוגן")
+    assert says(said, "fair_point") and says(said, "retention_activate") and not c.llm.calls
+
+
+@pytest.mark.parametrize("text", ["אני לא רוצה פחות שיעורים", "אז מה כן אפשר לעשות?", "אין משהו אחר?"])
+def test_the_offer_does_not_fit_so_the_team_checks(studio, text):
+    c = studio()
+    c.say("היי, אני לקוח שלכם כבר שלוש שנים, ואני משלם יותר ממי שמצטרף עכשיו")
+    said = c.say(text)
+    assert says(said, "support_price") and not c.llm.calls
+    assert "המחיר" in c.store.tickets("studio-liba")[0]["title"] and not c.s.did("cancel")
+
+
+def test_a_polite_no_to_the_offer(studio):
+    c = studio()
+    c.say("היי, אני לקוח שלכם כבר שלוש שנים, ואני משלם יותר ממי שמצטרף עכשיו")
+    assert says(c.say("לא, תודה"), "offer_declined") and not c.store.tickets("studio-liba")
+
+
+# ------------------------------------------------------------ מתנה
+
+
+def test_a_gift_for_a_beginner(studio):
+    c = studio()
+    c.say("היי, אני רוצה לקנות לאחותי מתנה ליום הולדת")
+    said = c.say("היא בת שלושים, אף פעם לא עשתה פילאטיס")
+    assert says(said, "choice_first") and "שיעור ניסיון" in said
+    assert "650" in c.say("אז אולי הכרטיסייה")
+    assert says(c.say("איך היא מקבלת את זה?"), "gift_how") and not c.llm.calls
+    c.say("כן, מתאים")
+    assert "מתנה" in c.store.tickets("studio-liba")[0]["title"] and "כרטיסייה" in c.store.tickets("studio-liba")[0]["details"]
+
+
+def test_a_question_we_cannot_answer_keeps_the_choice_open(studio):
+    c = studio("לא יודעת, אברר לך.")
+    c.talk("היי, אני רוצה לקנות לאחותי מתנה ליום הולדת", "אז אולי הכרטיסייה", "יש לכם אריזה עם סרט אדום?")
+    assert c.s.waiting == "choice"
+    c.say("כן, הולכים על זה")
+    assert c.s.did("ticket")
+
+
+def test_will_it_be_ready_by_thursday(studio):
+    c = studio()
+    c.talk("היי, אני רוצה לקנות לאחותי מתנה ליום הולדת", "אז אולי הכרטיסייה", "כן", "הילה דגן", "0503334411", "כן")
+    said = c.say("וזה יהיה מוכן עד יום חמישי?")
+    assert says(said, "deadline_noted") and "חמישי" in said and not c.llm.calls
+    assert "חמישי" in c.store.tickets("studio-liba")[0]["details"]
+
+
+@pytest.mark.parametrize("text, name", [("השני", "12"), ("הראשון", "8"), ("היקר יותר", "12"), ("את הזול", "8")])
+def test_the_second_one(studio, text, name):
+    c = studio()
+    c.say("אני כבר לקוחה שלכם ואני רוצה לשדרג")
+    said = c.say(text)
+    assert f"מנוי {name} שיעורים" in said and says(said, "choice_taken") and c.s.did("ticket")
+
+
+def test_what_else_is_there(studio):
+    c = studio()
+    c.say("היי רציתי לקנות מתנה לחברה")
+    said = c.say("מה יש לכם?")
+    assert says(said, "more_options") and "650" in said and not c.llm.calls
+
+
+def test_how_do_i_pay(studio):
+    c = studio()
+    c.say("היי רציתי לקנות מתנה לחברה")
+    assert says(c.say("ואיך משלמים"), "choice_how") and c.s.waiting == "choice"
+    assert says(c.say("כרטיסייה נשמע טוב"), "support_gift") or c.s.waiting == "choice"

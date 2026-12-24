@@ -39,11 +39,13 @@ _THERE = rx(r"^(?:אוקיי|טוב|הנה|כן|אז)?[\s,.]*(?:הגעתי|מצ�
 
 
 # נשמע כמו שאלה, ולא מחכה לתשובה
-_RHETORICAL = rx(r"מה זה (?:השירות|הדבר|השטויות) (?:הזה|האלה)|איזה מין (?:שירות|דבר)|מה (?:קורה|נסגר|הולך) (?:איתכם|אצלכם|פה)|איך (?:זה )?(?:יכול להיות|ייתכן)|אתם (?:נורמליים|רציניים)|כמה אפשר|למה זה (?:תמיד|כל הזמן|שוב)")
+_RHETORICAL = rx(r"(?:תגיד[יו]?(?: לי)? )?(?:מה|איך|ככה) (?:אתם )?(?:עושים|מתנהגים|מתייחסים|מתנהלים) (?:עם|ל|אל) ?(?:ה?לקוחות|אנשים)|(?:בשביל|על) מה (?:אני|אנחנו) (?:משלמת?|משלמים)|"
+                 r"(?:זה )?(?:נראה|נשמע) לכם (?:הגיוני|נורמלי|סביר|בסדר)|(?:אתם|אתה|את) שואל(?:ים|ת)? אותי(?: [א-ת]+){0,3}|מה זה (?:השירות|הדבר|השטויות) (?:הזה|האלה)|איזה מין (?:שירות|דבר)|מה (?:קורה|נסגר|הולך) (?:איתכם|אצלכם|פה)|איך (?:זה )?(?:יכול להיות|ייתכן)|אתם (?:נורמליים|רציניים)|כמה אפשר|למה זה (?:תמיד|כל הזמן|שוב)")
+_WHATS_WITH = rx(r"מה (?:קורה|המצב|נסגר|קרה|יש) עם ה([א-ת]+)(?: ה[א-ת]+)?(?: שלי| שלנו| אצלי| אצלנו)?(?![א-ת])")
 _URGENT = rx(r"לא (?:יכולה?|יכולים|אוכל) לחכות|(?:זה|לי|לנו) (?:מאוד |ממש |ממש ממש )?דחוף|דחוף (?:לי|לנו|מאוד)|(?:צריכה?|חייבת?|צריכים) את זה (?:היום|עכשיו|דחוף|מהר)|(?:אני )?עובדת? מהבית|(?:יותר מדי|המון) זמן(?![א-ת])")
 _UNCLEAR = rx(r"לא (?:מבינה?|ברור)|(?:מה|על מה) (?:זה|ה)|לא יודעת? (?:מה|על מה|למה)")
 _ABOUT = {"billing": "בירור חיוב", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
-          "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "account": "לבדוק בחשבון של הלקוח", "lost_item": "שכח אצלנו משהו"}
+          "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "account": "לבדוק בחשבון של הלקוח", "price": "לקוח קיים מבקש לבדוק את המחיר שלו", "lost_item": "שכח אצלנו משהו"}
 
 
 class Support:
@@ -54,6 +56,11 @@ class Support:
             if sc > score:
                 best, score = p, sc
         return best
+
+    def _whats_with(self, text: str) -> bool:
+        """"מה קורה עם האינטרנט שלי?": שואל על משהו שיש לנו עליו פתרון תקלות, ועוד לא אמר מה הבעיה."""
+        m = _WHATS_WITH.search(text)
+        return bool(m and any(roots(m[1]) & roots(x) for p in self.b.problems for x in p.match))
 
     def _problem(self) -> Problem | None:
         return next((p for p in self.b.problems if p.id == self.s.problem), None)
@@ -83,6 +90,14 @@ class Support:
             return plan
         step = problem.steps[s.step]
         part = step.parts[min(s.part, len(step.parts) - 1)]
+        if _RHETORICAL.search(text) and not _SINCE.search(text):      # "לא, היא לא דולקת! מה אתם עושים עם הלקוחות?": התשובה היא העיקר
+            rest = " ".join(_RHETORICAL.sub(" ", text).split()).strip(" ,.!?")
+            if signals.yes_no(rest) is None and signals.fixed(rest) is None and not _DID.search(rest) and s.tries.get("vent", 0) < 2:
+                s.tries["vent"] = s.tries.get("vent", 0) + 1
+                return Plan(lead=self.line("agree_angry"), scripted=self.fill(part))
+            text, sig = rest or text, sig - {"question", "lost"}
+        if signals.wants_it(text) and signals.yes_no(text) is not True and not _DID.search(text):      # "אני צריך אינטרנט עובד!". לא תשובה, ולא "הסתדר"
+            return Plan(lead=self.line("support_want"), scripted=" ".join(re.split(r"(?<=[.!?])\s+", self.fill(step.check or part) if s.part >= len(step.parts) - 1 else self.fill(part))[-2:]))
         if (since := _SINCE.search(text)) and s.tries.get("since", 0) < 2 and not (_DID.search(text) or "did" in sig) and signals.yes_no(text) is None:      # "זו כבר הפעם השלישית החודש!"
             s.tries["since"] = s.tries.get("since", 0) + 1
             return Plan(lead=self.line("support_since", since=since[0]) if s.tries["since"] == 1 else self.line("agree_angry"), scripted=self.fill(part))
@@ -175,6 +190,9 @@ class Support:
     def _identify(self, text: str, sig: set[str]) -> Plan:
         s = self.s
         problem = self._find_problem(text)
+        if "existing" in sig and "problem" not in sig and not s.unclear and (not problem or self._whats_with(text)) and _WHATS_WITH.search(text):      # "מה קורה עם האינטרנט שלי?"
+            s.unclear = 1
+            return Plan(scripted=f"{self.line('support_see')} {self.line('support_what')}")
         if problem and problem.steps:
             s.problem, s.stage, s.unclear, s.step, s.part, s.visited = problem.id, "steps", 0, 0, 0, [0]
             first = self.fill(problem.steps[0].parts[0])
@@ -182,6 +200,8 @@ class Support:
                 return Plan(scripted=first)
             since = _SINCE.search(text)
             s.tries["since"] = int(bool(since))
+            if _ENOUGH.search(text) and len(text.split()) <= 14:      # "אין אינטרנט, תשלחו מישהו": אומרים שאפשר, ולמה קודם בודקים
+                return Plan(lead=self.line("support_first"), scripted=first)
             if since or len(text.split()) <= 12 and ("question" not in sig or _RHETORICAL.search(text)):
                 return Plan(lead=self.line("support_since", since=since[0]) if since else self.line("support_start"), scripted=first)
             n = self._stage_note("empathy", "support")
@@ -227,7 +247,7 @@ class Support:
         self.store.add_to_ticket(self.call_id, "support", "הלקוח עדכן באותה שיחה שזה הסתדר.")
         return self._go(self._problem(), "solved")
 
-    def _escalate(self, problem: Problem | None, about: str = "", first: str = "") -> Plan:
+    def _escalate(self, problem: Problem | None, about: str = "", first: str = "", lead: str = "") -> Plan:
         """פותחים פנייה ואומרים מה יקרה עכשיו. ``first``: מה אומרים לפני זה, למשל שעשינו את כל מה שאפשר מרחוק."""
         s = self.s
         s.stage, s.outcome, s.promised = "escalate", "ticket", True
@@ -244,8 +264,8 @@ class Support:
         if about == "billing":
             text = f"{self.line('billing_unclear' if _UNCLEAR.search(self.said[-1]) else 'billing_sorry')} {text}"
         s.promise = text
-        if first:
-            text = f"{self.line(first)} {text}"
+        if first or lead:
+            text = f"{lead or self.line(first)} {text}"
         if about in ("upgrade", "go_on", "gift"):
             s.outcome = "lead"
         if s.name and s.phone:
