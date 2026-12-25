@@ -92,7 +92,7 @@ def _templates(b: Business) -> Iterator[tuple[str, int]]:
 
 
 # בשיחה חופשית המודל מדבר, ואלה המשפטים היחידים שהם תמיד אותם משפטים
-_FREE = ("greeting_inbound", "notice_inbound", "notice_late", "filler_free", "filler_question", "nod", "wait_short", "wait_long", "still_there", "silence_goodbye", "not_heard",
+_FREE = ("greeting_inbound", "greeting_outbound", "notice_inbound", "notice_outbound", "notice_late", "filler_free", "filler_question", "nod", "wait_short", "wait_long", "still_there", "silence_goodbye", "not_heard",
          "free_lost", "fallback_trouble", "ask_phone_missing", "ask_phone_again", "fix_phone", "card_details", "hold", "opt_out")
 
 
@@ -101,7 +101,10 @@ def ready_lines(b: Business) -> list[Phrase]:
     def lines() -> Iterator[tuple[str, int]]:
         for k in _FREE:
             v = b.lines.get(k) or LINES[k]
-            yield from ((x, 2 if k.startswith(("filler", "nod")) else 1) for x in ([v] if isinstance(v, str) else v))
+            for x in [v] if isinstance(v, str) else v:
+                yield x, 2 if k.startswith(("filler", "nod")) else 1
+                if "$notice" in x:                           # משפט קצר מתחבר לשכנו בהקראה, אז מקליטים אותם גם יחד
+                    yield from ((x.replace("$notice", n), 1) for n in LINES[k.replace("greeting", "notice")])
         yield from ((x, 1) for x in Ideas.load(Path(b.path or ".") / "hints.yaml").lines())
     return _phrases(b, lines(), said_to=lambda t, who: gender.adapt(colloquial(t), who or MASC))
 

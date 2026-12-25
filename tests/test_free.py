@@ -20,7 +20,7 @@ DANIEL = Path(__file__).parents[1] / "businesses" / "daniel"
 REAL = [
     ("כן, כן, אהלן דניאל, מה נשמע?", ()),
     ("אני בסדר גמור, מה תפקידך, מה אתה יודע לעשות? אתה התקשרת אליי ואני חוזר אליך, אני עניתי לך", ("טלפון",)),
-    ("אני עוד פה, אתה פשוט מדבר די לאט ואתה לא ברור לי תציג את עצמך, מי אתה? למה שאני אסגור איתך את העסקה? אני לא מבין.", ("המחשב הזה", "כי ")),
+    ("אני עוד פה, אתה פשוט מדבר די לאט ואתה לא ברור לי תציג את עצמך, מי אתה? למה שאני אסגור איתך את העסקה? אני לא מבין.", ("אני דניאל", "כי ")),
     ("אתה בינתיים לא יודע לעשות כלום, הרמה שלך די רדודה. אתה מאוד איטי, ולמה שאני סוגר איתך עסקה? מה היתרונות שלך?", ("סיבות",)),
     ("הטענה שלך מאוד חלשה וזה מרגיש לי כמו בזבוז זמן לדבר איתך.", ("חשבון",)),
     ("אתה מאוד גרוע במה שאתה עושה, אני חייב לציין למרות שזאת רק ההתחלה ויש לך המון להשתפר, אתה חייב להשתפר", ("צרם",)),
@@ -46,6 +46,19 @@ async def test_the_real_call_that_failed():
     sentences = [x for t in told for x in split_sentences(t)]
     assert len(sentences) == len(set(sentences))             # אף משפט לא חזר פעמיים
     assert not c.requests["reply"]                           # וכולן נענו בלי לחכות למודל
+
+
+async def test_two_questions_at_once_get_two_answers():
+    said = await say(talk(), "תציג את עצמך, מי אתה? ולמה שאני אסגור איתך את העסקה?")
+    assert "אני דניאל" in said and "כי " in said
+
+
+@pytest.mark.parametrize("direction", ["inbound", "outbound"])
+def test_the_opening_is_recorded_ahead(direction):
+    known = {p.text for p in ready_lines(load(DANIEL))}
+    for seed in range(12):
+        c = FreeConversation(load(DANIEL), FakeLLM(), Store(), direction=direction, seed=seed)
+        assert not [x for x in split_sentences(c.opening().text) if c.speech(x) not in known]
 
 
 async def test_the_reason_fits_the_trade():

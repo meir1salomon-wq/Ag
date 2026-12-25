@@ -23,11 +23,15 @@ def _calm(threads: int):
     if not threads:
         yield
         return
+    calm: dict[int, object] = {}
     make, before = ort.InferenceSession, os.environ.get("ORT_NUM_THREADS")
 
     def session(path, sess_options=None, **kw):
         sess_options = sess_options or ort.SessionOptions()
         sess_options.intra_op_num_threads = threads
+        if id(sess_options) in calm:                          # כמה מודלים חולקים אותן הגדרות, ופעם אחת מספיקה
+            return make(path, sess_options=sess_options, **kw)
+        calm[id(sess_options)] = sess_options
         sess_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         return make(path, sess_options=sess_options, **kw)
     ort.InferenceSession, os.environ["ORT_NUM_THREADS"] = session, str(threads)
