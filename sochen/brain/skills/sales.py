@@ -25,6 +25,7 @@ _TOLD_WHY = rx(r"(?:רופאה?|אורתופדי?ת?|פיזיותרפיסטי?ת
 _ONLY_WHEN = rx(r"^(?:(?:אוקיי?|טוב|אז|ואם|סבבה|יופי|מעולה|בסדר|נגיד|אולי|אפשר|מה עם|ומה עם|יש|נגיד) ?,? ?)*(?:היום|מחר|מחרתיים|הערב|הבוקר|ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|"
                 r"השבוע|שבוע הבא)(?:,? (?:ב|אחרי ה?|לפני ה?)?(?:בוקר|צהריים|ערב|אחר הצהריים|(?:שעה )?(?:אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר|\d{1,2}(?::\d\d)?)(?: וחצי| ורבע)?))*[\s?.!]*$")
 _CHOICES = re.compile(r"(?:,|בין) (?:[א-ת'\"]+(?: [א-ת'\"]+)?,? )*(?:[א-ת'\"]+ )?או [א-ת'\"]+(?: [א-ת'\"]+)?\?$")      # ", בשיחות עבודה או בנסיעות?"
+_WHAT_DATE = rx(r"לאיזה תאריך|לאיזה יום|(?<![א-ת])ומתי(?![א-ת])|^מתי(?![א-ת])")
 _WHAT_FOR = rx(r"מה (?:צריך|צריכים|רוצים|תרצה|תרצי|בא לך|מחפשים|עושים)(?![א-ת])|(?:איזה|על איזה) (?:טיפול|שירות)|במה מדובר")      # מי שכבר אמר איזה טיפול הוא רוצה ענה על זה
 _INTEREST = rx(r"(?:ראיתי|שמעתי|הבנתי|אמרו לי) ש(?:יש לכם|אתם|יש אצלכם)|לעבור אליכם|להחליף (?:ספק|חברה)|מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
                r"(?:תעזור|תעזרי|תעזרו) לי (?:לבדוק|להבין|למצוא)|רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
@@ -105,7 +106,7 @@ class Sales:
             return Plan(scripted=self.fill(q))
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
         if kind == "no_need" and "obj:later" in sig:          # "עכשיו זה לא מתאים לי"
-            kind = "later"
+            kind, sig = "later", sig - {"obj:no_need"}
         if kind == "not_for_me" and self.b.goal != "book" and not self._argument(kind):      # "לא בטוח שזה מתאים לי", על אינטרנט: זו התלבטות, ולא פחד
             kind, sig = "think", sig - {"obj:not_for_me"}
         if s.tries.get("send_offer") == s.turn - 1 and "no" in sig and kind in (None, "send_info", "no_need") and not s.objections.get("send_info"):      # "לא, תגידו לי את זה עכשיו"
@@ -385,14 +386,23 @@ class Sales:
         if len(s.learned) >= needed or len(s.asked) > needed:
             return ""
         said = set(tokens(" ".join(self.said)))
+        dated = any(find_when(x, self.now()) for x in self.said)
         for q in self.b.discovery:
             if q in s.asked:
                 continue
             s.asked.append(q)
+            if dated and _WHAT_DATE.search(q):               # "אני צריכה עוגה לשישי": לא שואלים "לאיזה תאריך זה?"
+                rest = [x for x in re.split(r",? ו(?=[א-ת])", q.rstrip("?")) if not _WHAT_DATE.search(x)]
+                if not rest:
+                    s.learned.append((q, text.strip()))
+                    if len(s.learned) >= needed:
+                        return ""
+                    continue
+                return f"{' ו'.join(rest).strip(' ,')}?"
             # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
             told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service or _TOLD_WHY.search(" . ".join(self.said))) or _WHAT_FOR.search(q) and s.service
             counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
-            if (m := _CHOICES.search(q)) and said & set(tokens(m[0])):      # "מה חשוב לך, מצלמה, סוללה או מחיר?", למי שכבר אמר "אני מצלמת הרבה"
+            if (m := _CHOICES.search(q)) and said & set(tokens(q if q.startswith("זה ל") else m[0])):      # "מה חשוב לך, מצלמה, סוללה או מחיר?", למי שכבר אמר "אני מצלמת הרבה"
                 told_why = True
             if told_why or counted or len(set(tokens(q)) & said) >= 2 and (len(s.asked) < len(self.b.discovery) or s.learned):
                 s.learned.append((q, text.strip()))
@@ -408,6 +418,8 @@ class Sales:
         if s.tries.get("once") == s.turn:                    # "אפשר לבוא רק לשיעור אחד?": מי ששואל את זה כבר בדרך
             s.stage, s.pitched = "match", s.pitched + 1
             return self._advance()
+        if s.stage == "discover" and self.b.goal == "book" and any(p.minutes for p in self._named(text, sure=True)):
+            s.stage, s.pitched = "match", s.pitched + 1      # "תספורת גברים, כמה זה עולה?": כבר יודע מה הוא רוצה, ולא חוקרים אותו
         if s.stage == "discover" and not s.hurry and (q := self._discovery(text)):
             first = len(s.asked) == 1 and not s.learned      # מי שיודע למה שואלים אותו עונה ברצון
             lead = lead or ("discovery_lead" if first else "")

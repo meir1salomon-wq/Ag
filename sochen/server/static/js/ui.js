@@ -68,6 +68,16 @@ export const act = (fn) => async (e) => {
   try { return await fn(e); } catch (err) { if (!(err instanceof ApiError)) console.error(err); toast(err.message, false); } finally { if (b) b.disabled = false; }
 };
 
+let sample = null;
+/** משמיע משפט בקול של הסוכן, כמו שהלקוח ישמע אותו. */
+export async function hear(text, voice = "noa", speed = 1) {
+  sample?.pause();
+  const r = await fetch(`/api/voice?voice=${encodeURIComponent(voice)}&speed=${speed}&text=${encodeURIComponent(text)}`);
+  if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).error ?? "אי אפשר להשמיע כרגע.", r.status);
+  sample = new Audio(URL.createObjectURL(await r.blob()));
+  await sample.play();
+}
+
 /** חלון עם טופס. ``build`` מחזירה את התוכן, ו-``submit`` מקבלת את הערכים. חלון שנשלח בהצלחה נסגר. */
 export function ask({ title, build, confirm = "אישור", danger = false, submit }) {
   const error = h("div", { class: "note bad", role: "alert", hidden: true });

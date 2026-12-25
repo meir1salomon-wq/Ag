@@ -131,6 +131,13 @@ class Knowledge:
         asked = set(tokens(question))
         return next((a for _, _, a, asks in self.faq if asked and asked == set(tokens(asks)) and _shape(question) == _shape(asks)), "")
 
+    def _rival(self, asked: set[str], q: set[str], a: set[str]) -> bool:
+        """"כמה זמן לוקח טסט?" לא נענית ב"כמה זמן לוקח טיפול?": אותה שאלה, על דבר אחר שהעסק מכיר."""
+        return bool(not (asked & q) - _FRAME and q - asked - _FRAME and any(t in self.common for t in asked - q - a - _LIGHT - _FRAME))
+
+    def rival(self, text: str, question: str, answer: str) -> bool:
+        return self._rival(set(tokens(text)), set(tokens(question)), set(tokens(answer)))
+
     def match(self, question: str, rules: bool = True) -> tuple[str, str]:
         """(השאלה כמו שהעסק כתב אותה, התשובה): רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""
         there = unplaced(question, self.own)                 # "יש סיבים בפתח תקווה?" היא "יש סיבים באזור שלי?"
@@ -144,8 +151,8 @@ class Knowledge:
         for q, a, text, asks in self.faq:
             if not asked or not q or not asked & q or what_is and len(asked) == 1:
                 continue
-            if not (asked & q) - _FRAME and q - asked - _FRAME and any(t in self.common for t in asked - q - a - _LIGHT - _FRAME):
-                continue                                     # "כמה זמן לוקח טסט?" לא נענית ב"כמה זמן לוקח טיפול?"
+            if self._rival(asked, q, a):
+                continue
             ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)
             if ours >= 0.5 and theirs >= 0.62 and ours + theirs > top:
                 best, top, wrote = text, ours + theirs, asks

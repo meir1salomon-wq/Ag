@@ -66,8 +66,10 @@ class Usual:
         if not (hit := topic_of(text, b.goal)):
             return ""
         topic, what = hit
+        if topic.key == "events" and b.calendar.get("people") and not re.search("אירוע|לסגור", text):      # "לעשות אצלכם יום הולדת" במסעדה הוא שולחן
+            return ""
         if "price_question" in sig:                          # "כמה עולה החניה?" נענית ב"יש חניה חינם", ולא במחירון
-            said = self._wrote(topic, what, text) or self._somewhere(topic, what)
+            said = self._wrote(topic, what, text) or self._somewhere(topic, what, text)
             if _NO_SUCH.search(said):
                 return self._once(self.fill(said), text)
             if topic.key not in _HAS_A_PRICE or self._named(text, sure=True):
@@ -77,7 +79,7 @@ class Usual:
         if topic.key == "cancel_rules" and self.s.booked and (hours := b.calendar.get("cancel_hours")):      # על המועד שקבענו עכשיו, ולא על מנוי
             return self.line("visit_terms", hours=f"{float(hours):g}")
         own = getattr(self, f"_usual_{topic.key}", None)
-        if said := self._wrote(topic, what, text) or topic.key == "cancel_rules" and own(text, what) or self._somewhere(topic, what):
+        if said := self._wrote(topic, what, text) or topic.key == "cancel_rules" and own(text, what) or self._somewhere(topic, what, text):
             return self._once(self.fill(said), text)
         if own and (said := own(text, what)):
             return said
@@ -98,9 +100,9 @@ class Usual:
             return bool(same and same[0] is topic and (not what or same[1] in ("", what) or what in a)) or bool(found and found.search(a))
         for asks in (text, *_ASKED_AS[topic.key]):
             q, a = self.know.match(asks, rules=False)
-            if a and about_it(q, a) and (asks is text or not what or what in a):
+            if a and about_it(q, a) and (asks is text or (not what or what in a) and not self.know.rival(text, q, a)):
                 return a
-        return next((suited(text, a) for q, a in self.b.faq if a and any(about_it(x, a) for x in q.split("?") if x.strip())), "")
+        return next((suited(text, a) for q, a in self.b.faq if a and any(about_it(x, a) and not self.know.rival(text, x, a) for x in q.split("?") if x.strip())), "")
 
     @staticmethod
     def _pattern(topic: Topic, what: str) -> re.Pattern | None:
@@ -109,15 +111,15 @@ class Usual:
             return None
         return rx(re.escape(what) if topic.written == "$what" else topic.written)
 
-    def _somewhere(self, topic: Topic, what: str) -> str:
+    def _somewhere(self, topic: Topic, what: str, text: str) -> str:
         """כתוב, אבל לא כתשובה לשאלה: בפרטים של מוצר, בכללים, או במה שהעסק מספר על עצמו."""
         found = self._pattern(topic, what)
-        return (self._in_products(found) or next((x for x in self._sentences() if found.search(x)), "")) if found else ""
+        return (self._in_products(found, text) or next((x for x in self._sentences() if found.search(x)), "")) if found else ""
 
-    def _in_products(self, found: re.Pattern) -> str:
+    def _in_products(self, found: re.Pattern, text: str) -> str:
         """"יש אחריות?": כתוב בפרטים של המוצרים. אומרים רק את החלק הזה, ואם הוא שונה ממוצר למוצר אומרים למי מה."""
         s, said = self.s, {}
-        have = [(p, re.sub(r"^ו?עם ", "", c.strip())) for p in self.b.products for c in re.split(r"[.;] ?|, ", f"{p.details}. {p.benefit}") if found.search(c)]
+        have = [(p, re.sub(r"^ו?עם ", "", c.strip())) for p in self.b.products for c in re.split(r"[.;] ?|, ", f"{p.details}. {p.benefit}") if found.search(c) and not self.know.rival(text, f"כמה זמן לוקח {p.name}", c)]
         for p, clause in [x for x in have if x[0].id in s.basket or x[0].id in (s.focus, s.recommended)] or have:
             said.setdefault(clause, p)
         if not said or len(said) > 3:
@@ -236,5 +238,7 @@ class Usual:
         if self.b.goal == "book" and self._one_for_all():
             return ""
         now = next((p for key in (self.s.service, self.s.focus, self.b.first_step) for p in self.b.products if p.id == key and p.minutes), None)
+        if self.know.rival(text, f"כמה זמן לוקח {now.name if now else self.b.calendar.get('what', '')}", ""):      # "כמה זמן לוקח טסט?": היומן יודע רק כמה לוקח טיפול
+            return ""
         minutes = now.minutes if now else int(self.b.calendar.get("minutes") or 0) if not any(p.minutes for p in self.b.products) else 0
         return self.line("takes_about", what=now.name if now else "זה", long=_LENGTHS[minutes]) if minutes in _LENGTHS else ""

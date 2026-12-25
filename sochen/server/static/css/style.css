@@ -233,6 +233,23 @@ td .btn { margin-block: -4px; }
 .formgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
 .formgrid .full { grid-column: 1 / -1; }
 
+/* ---------- השאלון ---------- */
+.asks { max-height: calc(100dvh - 40px); overflow-y: auto; padding: 2px; }
+.asks button { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 9px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font-size: 14px; line-height: 1.4; text-align: start; }
+.asks button:hover { background: var(--surface); color: var(--ink); }
+.asks button[aria-current] { background: var(--accent-wash); color: var(--accent-ink); }
+.asks .icon { width: 15px; height: 15px; margin-top: 3px; }
+.quest { display: grid; gap: 18px; padding: 22px 24px; }
+.quest h2 { font-size: 20px; }
+.quest .bubble { justify-self: start; } .quest .bubble.agent { justify-self: end; }
+.quest .bubble .meta { display: block; margin: 0 0 2px; }
+.eg { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 8px; background: var(--raised); }
+.eg p { flex: 1; min-width: 0; } .eg .btn { flex: none; }
+.service { display: grid; gap: 10px; padding: 9px 12px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); }
+.service .more { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; padding-inline-start: 27px; } .service .more .full { grid-column: 1 / -1; }
+.service.off { padding-block: 5px; background: none; } .service.off .row > input:not([type=checkbox]) { border-color: transparent; background: none; }
+.steps { display: grid; gap: 6px; list-style: decimal; padding: 2px 38px 14px 14px; color: var(--ink-2); font-size: 14px; }
+
 /* ---------- עריכת עסק ---------- */
 .edit { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 24px; align-items: start; }
 .toc { position: sticky; top: 20px; display: grid; gap: 1px; }
@@ -271,6 +288,7 @@ summary { cursor: pointer; }
   .nav .count { position: absolute; top: 1px; inset-inline-start: 54%; margin: 0; }
   .main { padding: 16px 14px 32px; } .two, .edit, .formgrid { grid-template-columns: minmax(0, 1fr); } .toc { display: none; }
   .hide-narrow { display: none; }
+  .quest { padding: 16px 14px; } .eg { flex-direction: column; align-items: stretch; } .service .more { padding-inline-start: 0; }
   .item { flex-wrap: wrap; } .item .actions { width: 100%; }
   th, td { padding-inline: 7px; } th:first-child, td:first-child { padding-inline-start: 14px; } td:last-child { padding-inline-end: 14px; } td.clip { min-width: 0; overflow-wrap: anywhere; }
   .slot { flex-wrap: wrap; gap: 4px 12px; padding-inline: 14px; } .day h3 { padding-inline: 14px; }

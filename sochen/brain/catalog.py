@@ -82,7 +82,13 @@ def _same(key, word: _Word, loose: bool) -> bool:
     """האם המילה שנאמרה היא המילה הזאת משם המוצר. ``loose``: גם בכתיב אחר."""
     if key in word.roots or not loose or not isinstance(key, str):
         return key in word.roots
-    return bool(bare := _spelling(key)) and any(isinstance(r, str) and _spelling(r) == bare for r in word.roots)
+    return bool(bare := _spelling(key)) and any(isinstance(r, str) and _spelling(r) == bare and (_within(r, key) or _within(key, r)) for r in word.roots)
+
+
+def _within(a: str, b: str) -> bool:
+    """כל האותיות של ``a`` נמצאות ב-``b`` לפי הסדר. "איפון" הוא "אייפון", ו"אופניים" לא."""
+    rest = iter(b)
+    return all(c in rest for c in a)
 
 
 def _words(text: str) -> list[_Word]:

@@ -37,6 +37,7 @@ from .skills.notes import Notes
 from .skills.money import Money
 from .skills.outbound import Outbound
 from .skills.pricelist import PriceList, priced_thing
+from .skills.range import Range
 from .skills.retention import Retention
 from .skills.safety import Safety
 from .skills.service import Service
@@ -149,7 +150,7 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
-class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -973,12 +974,12 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
             return plan
         if s.turn <= 2 and ("greeting_only" in sig or "who_is_this" in sig):
             return Plan(scripted=f"{self.line('introduce' if 'who_is_this' in sig else 'hello')} {self.line('how_help')}")
-        answer = self._known_answer(text, sig)
         fresh = s.mode == "service" and s.stage == "answer" and not s.asked and not s.client and not s.actions
+        answer = self._known_answer(text, sig)
         if s.client and "request" in sig and not self.know.answer(text) and "support" in self.b.modes and not s.did("ticket"):
             return self._escalate(None, "request")
         if fresh and "question" in sig and "sales" in self.b.modes and self.b.discovery and (answer or self.know.search(text)):
-            s.mode, s.stage = "sales", "discover"
+            s.mode, s.stage = "sales", s.stage if s.stage == "match" else "discover"
             return self._answered(answer, text) if answer else self._llm(self._stage_note("answer", "service"), text, sig, ask=self._discovery(text))
         if answer:
             return self._more(answer)
@@ -1099,16 +1100,14 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         if ("whats_in" in sig or (_ABOUT.search(text) or not self.s.priced and _WHAT_ABOUT.search(text)) and self._named(text, sure=True)) and (inside := self._whats_in(text)):
             return inside
         if _DO_YOU.search(text) and (does := self._meant(text)):      # "אני רוצה לקנות רכב יד שנייה, אתם בודקים?"
-            self.s.focus = does.id
-            return f"כן, {does.spoken}. {does.details}".strip()
+            return f"{self._yes_we_do(does)} {does.details}".strip()
         if paced := self._how_often(text):                   # "אפשר לבוא פעם אחת בשבוע?"
             return self._once(paced, text)
         if _JUST_ONCE.search(text) and (one := next((p for p in self.b.products if p.price is not None and not p.addon and (p.id == self.b.first_step or p.units == 1) and not p.monthly), None)):
             self.s.focus, self.s.tries["once"] = one.id, self.s.turn      # "אפשר לבוא רק לשיעור אחד?"
             return self._once(f"{'' if _AND_ONE.search(text) else 'כן, '}{one.spoken}. {one.details}".strip(), text)
         if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)):
-            self.s.focus = offered[0].id                     # "יש אפשרות לקנות כרטיסייה?"
-            return f"כן, {offered[0].spoken}."
+            return self._yes_we_do(offered[0])               # "יש אפשרות לקנות כרטיסייה?"
         if plan := self._which_plan(text):
             return self._once(plan, text)
         if "compare" in sig and (two := self._compare(text)):
@@ -1120,6 +1119,8 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
             return why
         if _LATER_ON.search(text) and (self.s.priced or "price_question" in sig):
             return self._once(self.fill(self.know.answer(text)) or self._how_long(text), text) or self._unknown(text, self.line("fallback_unknown"))
+        if depends := self._price_depends(text):             # "המחיר תלוי באורך השיער?"
+            return depends
         if "price_question" in sig and not self._named(text, sure=True) and (told := self._price_told(text)) \
                 and (told != self._price_told("כמה זה עולה?") or set(tokens(COST.sub(" ", text))) & set(tokens(told))):
             return self._once(told, text)                    # "כמה עולה סתימה?": על זה העסק כתב תשובה, ולא מחיר
@@ -1128,7 +1129,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         if (about := self._about_hours(text)) != text and (hours := hours_answer(self.b.calendar, about, self.now())):
             return hours                                     # "ועד מתי?"
         known = hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._in_details(text) or self._pointed(text)
-        return self._once(self.fill(known), text) or self._arrival(text) or self._delicate(text)
+        return self._once(self.fill(known), text) or self._arrival(text) or self._delicate(text) or self._do_you_do(text, sig)
 
     def _how_it_works(self) -> str:
         """"אני רוצה לדעת איך זה עובד": מה קורה מרגע שאומרים כן, לפי מה שהעסק הזה עושה. לא מחיר ולא נאום."""

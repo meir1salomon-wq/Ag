@@ -1,5 +1,5 @@
 // טופס שנבנה מתוך תיאור של שדות. הערכים נערכים ישירות בתוך אובייקט הנתונים של העסק.
-import { button, fill, h, icon, iconButton } from "./ui.js";
+import { act, button, fill, h, hear, icon, iconButton } from "./ui.js";
 
 const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Object.keys(v).length);
 
@@ -15,9 +15,11 @@ export function ref(root, path, changed) {
   };
 }
 
-const wrap = (f, control) => h(f.type === "list" || f.type === "hours" || f.type === "lines" || f.type === "many" ? "div" : "label", { class: `field ${f.wide || ["long", "list", "lines", "hours", "tags", "many"].includes(f.type) ? "full" : ""}` },
+const GROUPS = ["list", "hours", "lines", "many", "services", "problems"];      // כמה פקדים ביחד, ולכן לא תווית של אחד מהם
+const wrap = (f, control) => h(GROUPS.includes(f.type) ? "div" : "label", { class: `field ${f.wide || [...GROUPS, "long", "tags"].includes(f.type) ? "full" : ""}` },
   f.label && h("span", {}, f.label), control, f.hint && h("small", {}, f.hint));
 
+const VOICES = { noa: "נועה", maya: "מאיה", lily: "לילי", tamar: "תמר", shira: "שירה", yael: "יעל", emma: "אמה", sara: "שרה", adam: "אדם", daniel: "דניאל", david: "דוד", jonathan: "יונתן", ethan: "איתן", michael: "מיכאל", ariel: "אריאל" };
 const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 
 const CONTROLS = {
@@ -38,6 +40,43 @@ const CONTROLS = {
     now[e.target.checked ? "add" : "delete"](v);
     r.set(f.options.map(([x]) => x).filter((x) => now.has(x)));
   } }), t))),
+  /** ``voices``: מה מותקן. ``sample``: מה אומרים כדי לשמוע את הקול. */
+  voice(f, r) {
+    const named = [...new Set([...Object.keys(VOICES), ...(f.voices ?? [])])];
+    const el = h("select", { onchange: (e) => r.set(e.target.value) }, named.map((v) => h("option", { value: v }, VOICES[v] ?? v)));
+    el.value = r.get() ?? "noa";
+    return h("div", { class: "row" }, el, button("לשמוע", { onclick: act(() => hear(f.sample(el.value), el.value, f.speed?.() ?? 1)) }, "volume-2"));
+  },
+  /** מה מוכרים. מה שנהוג אצל עסק כזה כבר רשום: מסמנים מה יש, ורק אז כותבים מחיר. */
+  services(f, r) {
+    const list = r.get() ?? [], box = h("div", { class: "stack tight" });
+    const row = (p) => {
+      const put = (k, v) => { p[k] = v; r.set(list); }, number = (k) => (e) => put(k, e.target.value === "" ? undefined : +e.target.value);
+      const cell = (label, el, cls = "") => h("label", { class: `field ${cls}` }, h("span", {}, label), el);
+      const price = h("input", { type: "number", min: 0, step: "any", value: p.price ?? "", placeholder: p.eg !== undefined ? `למשל ${p.eg}` : "", oninput: number("price") });
+      const more = h("div", { class: "more", hidden: p.on === false },
+        cell("מחיר בשקלים", price), cell("עבור מה", h("input", { value: p.per ?? "", placeholder: "לטיפול, לחודש", oninput: (e) => put("per", e.target.value) })),
+        f.timed && cell("כמה דקות זה לוקח", h("input", { type: "number", min: 5, step: 5, value: p.minutes ?? "", placeholder: "60", oninput: number("minutes") })),
+        cell("מה כלול", h("input", { value: p.details ?? "", placeholder: p.eg_details ? `למשל: ${p.eg_details}` : "מה מקבלים במחיר הזה", oninput: (e) => put("details", e.target.value) }), "full"));
+      const name = h("input", { value: p.name ?? "", placeholder: "שם השירות או המוצר", "aria-label": "שם", oninput: (e) => put("name", e.target.value) });
+      const el = h("div", { class: `service ${p.on === false ? "off" : ""}` }, h("div", { class: "row" }, h("input", { type: "checkbox", checked: p.on !== false, "aria-label": `יש אצלי ${p.name ?? ""}`, onchange: (e) => {
+        put("on", e.target.checked);
+        more.hidden = !e.target.checked;
+        el.classList.toggle("off", !e.target.checked);
+        if (e.target.checked) price.focus();
+      } }), name), more);
+      return el;
+    };
+    const plus = h("div", {}, button("להוסיף עוד", { class: "slim", onclick: () => { const p = { on: true, name: "" }; list.push(p); r.set(list); const el = row(p); plus.before(el); el.querySelector("input:not([type=checkbox])").focus(); } }, "plus"));
+    return fill(box, list.map(row), plus);
+  },
+  /** תקלות שהצעדים שלהן כבר כתובים. בעל העסק קורא, ומסמן מה מתאים אצלו. */
+  problems(f, r) {
+    const on = new Set(r.get() ?? []);
+    return h("div", { class: "stack tight" }, f.options.map(([id, name, steps]) => h("details", { class: "rowbox" }, h("summary", {}, icon("chevron-left"),
+      h("input", { type: "checkbox", checked: on.has(id), "aria-label": name, onclick: (e) => e.stopPropagation(), onchange: (e) => { on[e.target.checked ? "add" : "delete"](id); r.set(f.options.map(([x]) => x).filter((x) => on.has(x))); } }),
+      h("span", { class: "name" }, name), h("span", { class: "small soft" }, steps.length === 1 ? "צעד אחד" : `${steps.length} צעדים`)), h("ol", { class: "steps" }, steps.map((x) => h("li", {}, x))))));
+  },
   lines(f, r) {
     const box = h("div", { class: "stack tight" });
     const draw = (focus) => {
@@ -102,7 +141,9 @@ const CONTROLS = {
   },
 };
 
-export const fields = (list, data, changed) => list.filter(Boolean).map((f) => wrap(f, f.control ? f.control(ref(data, f.key, changed)) : CONTROLS[f.type ?? "text"](f, ref(data, f.key, changed))));
+/** שדה אחד, עם גישה לערך שלו (get ו-set). */
+export const one = (f, r) => wrap(f, f.control ? f.control(r) : CONTROLS[f.type ?? "text"](f, r));
+export const fields = (list, data, changed) => list.filter(Boolean).map((f) => one(f, ref(data, f.key, changed)));
 
 /** מנקה לפני שמירה: רווחים מיותרים, שורות ריקות ושדות עזר של הטופס. */
 export function clean(x) {
