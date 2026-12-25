@@ -13,10 +13,11 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import struct
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
@@ -24,7 +25,10 @@ from typing import Any
 
 import httpx
 
+from . import cores
+from .brain import wiki
 from .config import Config
+from .engine import tune
 from .machine import Choice, Machine, choose, detect
 from .shrink import shrink
 
@@ -41,6 +45,11 @@ class Source:
     files: tuple[str, ...]
     size: float                    # GB, להערכה לפני ההורדה
     proof: str                     # קובץ שקיומו אומר שההורדה הושלמה
+    kind: str = "models"           # models | datasets
+
+    @property
+    def where(self) -> str:
+        return self.repo if self.kind == "models" else f"{self.kind}/{self.repo}"
 
 
 EARS = Source("ivrit-ai/whisper-large-v3-turbo-ct2", "72ad623a37947395efcc3933132353790e5a12f5", ("*",), 1.6, "model.bin")
@@ -56,6 +65,10 @@ _QAT = "unsloth/gemma-4-{}-it-qat-GGUF"
 BRAINS = {k: Source(_QAT.format(n), rev, (f"gemma-4-{n}-it-qat-UD-Q4_K_XL.gguf",), size, f"gemma-4-{n}-it-qat-UD-Q4_K_XL.gguf") for k, n, rev, size in (
     ("e2b", "E2B", "66a399f68ddd113b06dff02fca9523e55465d11d", 2.6), ("e4b", "E4B", "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265", 4.2))}
 BRAIN_FOLDER = "models/brain"
+# ויקיפדיה בעברית, החלק עם הערכים הגדולים. ממנה נבנה ספר קטן, כדי שהמודל לא ינחש עובדות
+BOOK = Source("wikimedia/wikipedia", "b04c8d1ceb2f5cd4588862100d08de323dccfbaa", ("20231101.he/train-00000-of-00004.parquet",), 0.35,
+              "20231101.he/train-00000-of-00004.parquet", "datasets")
+KNOWLEDGE = "models/knowledge/wiki.db"
 FAST = 13.0                        # כמה חלקי מילה בשנייה המודל הקטן צריך לכתוב כדי שהגדול, שכותב בחצי מהקצב, עוד יספיק לדבר ברצף
 
 
@@ -107,7 +120,7 @@ class Speed:
 # ------------------------------------------------------------------ הורדה
 
 async def _tree(http: httpx.AsyncClient, src: Source) -> list[dict]:
-    r = await http.get(f"/api/models/{src.repo}/tree/{src.revision}", params={"recursive": "true"})
+    r = await http.get(f"/api/{src.kind}/{src.repo}/tree/{src.revision}", params={"recursive": "true"})
     if r.status_code in (401, 403, 404):
         raise SetupError(f"המודל {src.repo} לא נמצא. ייתכן שהוא הוסר או שונה, וצריך לעדכן את התוכנה.")
     r.raise_for_status()
@@ -172,7 +185,7 @@ async def download(src: Source, folder: Path, step: Step, tell: Callable[[], Non
             part = target.with_name(target.name + ".part")
             if part.exists():
                 got(part.stat().st_size)
-            await _fetch(http, f"/{src.repo}/resolve/{src.revision}/{f['path']}", target, f["size"], sha, got)
+            await _fetch(http, f"/{src.where}/resolve/{src.revision}/{f['path']}", target, f["size"], sha, got)
 
 
 # ------------------------------------------------------------------ Ollama
@@ -327,6 +340,8 @@ def write_config(cfg: Config, model: str, device: str, precision: str) -> None:
         llm["model"] = model
     if llm.get("kind", "ollama") != cfg.llm.kind:
         llm["kind"] = cfg.llm.kind
+    if cfg.llm.kind == "builtin" and cfg.llm.threads:
+        llm["threads"] = cfg.llm.threads
     stt = data.setdefault("stt", {})
     stt.setdefault("device", device)
     stt.setdefault("precision", precision)
@@ -375,6 +390,13 @@ async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
     return out
 
 
+def _pages(file: Path) -> Iterator[tuple[str, str]]:
+    import pyarrow.parquet as pq
+    with pq.ParquetFile(file) as f:
+        for b in f.iter_batches(500, columns=["title", "text"]):
+            yield from zip(b["title"].to_pylist(), b["text"].to_pylist(), strict=True)
+
+
 # ------------------------------------------------------------------ הכול יחד
 
 @dataclass
@@ -413,6 +435,8 @@ class Setup:
         out = [sid for sid, folder, src in need if not (folder / src.proof).exists()]
         if self.cfg.llm.kind == "builtin" and not self.cfg.path(self.cfg.llm.model).is_file():
             out.append("brain")
+        elif self.cfg.llm.kind == "builtin" and not self.cfg.llm.threads:      # גרסה קודמת, שלא מדדה את המחשב
+            out.append("check")
         return list(dict.fromkeys(out))
 
     def snapshot(self) -> dict:
@@ -507,10 +531,31 @@ class Setup:
                     break
             else:
                 raise SetupError(f"המודל {', '.join(self.models)} לא נמצא בספרייה של Ollama. אפשר לבחור מודל אחר: sochen setup --model שם")
+        if llm.kind == "builtin":
+            await self._knowledge(step)
         c = self.cfg.stt
         if not self.cfg.file.exists():
             c.device, c.precision = self.choice.stt_device, self.choice.stt_precision
         write_config(self.cfg, "" if llm.kind == "none" else llm.model, c.device, c.precision)
+
+    async def _knowledge(self, step: Step) -> None:
+        """הידע הכללי. בלי זה הסוכן עובד רגיל ורק יודע פחות, ולכן תקלה כאן לא עוצרת את ההתקנה."""
+        file = self.cfg.path(KNOWLEDGE)
+        if file.exists():
+            return
+        step.note = "ידע כללי מוויקיפדיה"
+        self.tell()
+        page = file.parent / BOOK.proof
+        try:
+            await download(BOOK, file.parent, step, self._tick, self.hub)
+
+            def count(n: int) -> None:
+                step.note = f"בונה את ספר הידע, {n:,} ערכים"
+                self._tick()
+            await asyncio.to_thread(wiki.build, _pages(page), file, count)
+            shutil.rmtree(page.parent, ignore_errors=True)
+        except (SetupError, OSError, ValueError, ImportError, sqlite3.Error) as e:
+            log.warning("ספר הידע לא הותקן, וממשיכים בלעדיו: %s", e)
 
     async def _inside(self, key: str, step: Step) -> None:
         """מוריד מודל למנוע הפנימי ובוחר בו."""
@@ -520,9 +565,21 @@ class Setup:
         await download(src, self.cfg.path(BRAIN_FOLDER), step, self._tick, self.hub)
         llm.kind, llm.model = "builtin", f"{BRAIN_FOLDER}/{src.proof}"
 
+    async def _tune(self, step: Step) -> None:
+        """כמה ליבות נותנים למודל. מודדים פעם אחת בהתקנה, כי זה שונה ממחשב למחשב."""
+        llm = self.cfg.llm
+        if llm.kind != "builtin" or llm.threads or not self.cfg.path(llm.model).exists():
+            return
+        best, rate = await tune(self.cfg.path(llm.model), llm.context, lambda n: (setattr(step, "note", f"בודק כמה מהר המודל כותב עם {n} ליבות"), self.tell()))
+        llm.threads = best or cores.brain()
+        log.info("המודל ירוץ על %d ליבות, %.1f חלקי מילה בשנייה", llm.threads, rate)
+        if self.cfg.file.exists():
+            write_config(self.cfg, llm.model, self.cfg.stt.device, self.cfg.stt.precision)
+
     async def _check(self, step: Step, check: Callable[[], Any]) -> None:
         step.note = "טוען את המודלים"
         self.tell()
+        await self._tune(step)
         self.speed = await check()
         small = self.cfg.llm.kind == "builtin" and BRAINS["e2b"].proof in self.cfg.llm.model
         if small and self.choice.bigger and not self.model and self.speed.rate >= FAST and self.machine.free > BRAINS["e4b"].size + 3:

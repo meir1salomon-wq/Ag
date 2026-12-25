@@ -19,6 +19,7 @@ dependencies = [
   "blue-onnx>=3.1,<4",
   "renikud-plus>=0.6",
   "xllamacpp>=2026.12.13499",
+  "pyarrow>=17",
   "msvc-runtime>=14.40; sys_platform == 'win32'",
 ]
 

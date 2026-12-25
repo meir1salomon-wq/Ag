@@ -28,6 +28,7 @@ class LLM:
         self.http = httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers, trust_env=False,
                                       timeout=httpx.Timeout(timeout, connect=5.0))
         self.last: dict[str, float] = {}
+        self.rate = 0.0                                      # חלקי מילה בשנייה, בממוצע מתעדכן
         self._read: tuple[str, float] = ("", 0.0)            # ההנחיה שהמודל קרא אחרונה, ומתי
 
     async def close(self) -> None:
@@ -89,6 +90,9 @@ class LLM:
             raise LLMError(f"אין חיבור למודל השפה ({type(e).__name__})") from e
         finally:
             end = time.perf_counter()
+            if first and count >= 8 and end > first:
+                now = (count - 1) / (end - first)
+                self.rate = 0.5 * self.rate + 0.5 * now if self.rate else now
             self.last = {"first_token": round((first or end) - started, 3), "total": round(end - started, 3), "tokens": count}
 
     async def complete(self, messages: list[dict], max_tokens: int = 400, temperature: float = 0.2,

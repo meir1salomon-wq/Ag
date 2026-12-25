@@ -99,7 +99,7 @@ class VoiceSession:
         self._hummed = False
         self._warm: asyncio.Task | None = None
         self._opening = True
-        self._idle = self._bye = 0.0
+        self._idle = self._bye = self._heard_at = 0.0
         self._pitch: list[tuple[float, int]] = []
         self._digits, self._digit_at = "", 0.0
         self._echoes = 0
@@ -284,7 +284,10 @@ class VoiceSession:
         if self._digits:
             await self._typed()
         ear, player, tempo = self.ear, self.player, self.tempo
+        if ear.open:
+            self._heard_at = self._clock()
         if ear.push(frame):
+            self._heard_at = self._clock()
             self._idle = self._bye = 0.0
             self._over = player.remaining
             self._early_reply = bool(self.conv.state.waiting == "order_ok" and (self._busy or player.active))
@@ -598,6 +601,8 @@ class VoiceSession:
                 self.hangup("הועבר לנציג" if self.conv.transfer else "השיחה הסתיימה")
             return
         self._idle += TICK
-        if self._idle >= self.conv.patience:
+        # שמע שמגיע במכה אחרי תקיעה מריץ את מונה השקט מהר מהשעון. שואלים "שומעים אותי?" רק אם באמת עבר הזמן מאז הצליל האחרון
+        since = max(self._heard_at, self.player.quiet_since)
+        if self._idle >= self.conv.patience and self._clock() - since >= 0.95 * self.conv.patience:
             self._idle = 0.0
             await self._speak_now(self.conv.silence())

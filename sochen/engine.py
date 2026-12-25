@@ -15,29 +15,23 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
 
+from . import cores
 from .brain.llm import LLM, LLMError
 
 _HEBREW = r"root ::= [^\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]*"
 log = logging.getLogger("sochen.engine")
 
 
-def good_threads(cores: int | None = None) -> int:
-    """ליבה אחת נשארת לקול ולדפדפן. מעבר לשש אין רווח: הזיכרון הוא צוואר הבקבוק."""
-    cores = cores or os.cpu_count() or 4
-    physical = cores if cores <= 4 else max(4, cores // 2)       # שני חוטים על אותה ליבה רק מפריעים זה לזה
-    return max(2, min(6, physical))
-
-
 class Engine:
     """מפעיל את תהליך המודל, ומחכה עד שהוא מוכן."""
 
     def __init__(self, model: Path, context: int = 8192, threads: int = 0):
-        self.model, self.context, self.threads = model, context, threads or good_threads()
+        self.model, self.context, self.threads = model, context, threads or cores.brain()
         self.port = 0
         self.process: subprocess.Popen | None = None
         self.problem = ""
@@ -62,10 +56,11 @@ class Engine:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
             settings = json.dumps({"model": str(self.model), "port": port, "context": self.context, "threads": self.threads})
-            quiet = {"creationflags": 0x08004000} if os.name == "nt" else {}      # בלי חלון, ובעדיפות נמוכה מהקול
+            quiet = {"creationflags": 0x08000000} if os.name == "nt" else {}      # בלי חלון. בעדיפות רגילה: בעדיפות נמוכה כל תוכנה ברקע עוצרת אותו
             folder = self.model.parent / "engine.log"
             with folder.open("wb") as out:
-                self.process = subprocess.Popen([sys.executable, "-m", "sochen.engine", settings], stdin=subprocess.PIPE, stdout=out, stderr=out, **quiet)
+                self.process = subprocess.Popen([sys.executable, "-m", "sochen.engine", settings], stdin=subprocess.PIPE, stdout=out, stderr=out,
+                                                env=os.environ | cores.CALM, **quiet)
             self.port = port
             async with httpx.AsyncClient(trust_env=False, timeout=3) as http:
                 for _ in range(int(wait / 0.25)):
@@ -88,6 +83,32 @@ class Engine:
             self.process.kill()
             self.process.wait(10)
         self.process, self.port = None, 0
+
+
+async def tune(model: Path, context: int, tell: Callable[[int], None] = lambda n: None) -> tuple[int, float]:
+    """על כמה ליבות המודל הכי מהיר דווקא במחשב הזה. במעבדים עם ליבות חזקות וחלשות, יותר ליבות הן לפעמים פחות מהירות.
+
+    מחזיר את מספר הליבות ואת הקצב. בודקים כל אפשרות בשנייה-שתיים של כתיבה, והפרש קטן מוכרע לטובת מי שמשאיר מקום לקול.
+    """
+    best, top = 0, 0.0
+    for n in sorted({min(n, cores.brain()) for n in (2, 4, cores.brain())}):
+        tell(n)
+        engine = Engine(model, context, n)
+        try:
+            if not await engine.start():
+                continue
+            async with httpx.AsyncClient(trust_env=False, timeout=60) as http:
+                r = await http.post(f"{engine.url}/completion", json={"prompt": "ספר לי על העסק שלך.", "n_predict": 24, "temperature": 0, "ignore_eos": True})
+            rate = float(r.json()["timings"]["predicted_per_second"])
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("מדידה עם %d ליבות נכשלה: %r", n, e)
+            continue
+        finally:
+            engine.stop()
+        log.info("%d ליבות: %.1f חלקי מילה בשנייה", n, rate)
+        if rate > top * 1.08:
+            best, top = n, rate
+    return best, top
 
 
 class LocalLLM(LLM):
@@ -153,8 +174,6 @@ class LocalLLM(LLM):
 
 def serve(settings: dict) -> None:
     """התהליך עצמו: טוען את המודל ועונה לבקשות עד שהתוכנה נסגרת."""
-    if hasattr(os, "nice"):
-        os.nice(5)
     import xllamacpp as x
     p = x.CommonParams()
     p.model.path = settings["model"]

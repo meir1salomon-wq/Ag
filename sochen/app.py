@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import asyncio
 import contextlib
 import logging
@@ -20,12 +21,14 @@ from .brain.phrases import ready_lines
 from .brain.rehearse import rehearsed
 from .brain.prompt import system_prompt
 from .brain.said import said
+from .brain.wiki import Wiki
+from . import cores
 from .config import Config
 from .engine import Engine, LocalLLM
 from .phone.line import Call, CallFailed, Line
 from .phone.sip import SipError, israeli
 from .phone.transport import PhoneTransport
-from .setup import Setup, Speed, measure, ollama_start
+from .setup import KNOWLEDGE, Setup, Speed, measure, ollama_start
 from .store import Store
 from .voice.session import VoiceSession
 
@@ -65,6 +68,7 @@ class App:
         self.broken: dict[str, str] = {}             # עסקים שהקובץ שלהם לא תקין, והסיבה
         self.problems: dict[str, str] = {}           # רכיבים שלא עלו: stt | voice | llm
         self.loading = True
+        self._book: Wiki | None = None
         self.live: dict[str, VoiceSession] = {}
         self.lines: list[Line] = []
         self._watchers: set[asyncio.Queue] = set()
@@ -204,7 +208,7 @@ class App:
         local = self.cfg.path(c.model)
         if not local.exists() and c.model.startswith("models/"):
             raise Missing("התמלול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
-        return Whisper(str(local) if local.exists() else c.model, c.device, c.precision, c.beam, workers=max(1, self.cfg.calls.limit // 2))
+        return Whisper(str(local) if local.exists() else c.model, c.device, c.precision, c.beam, workers=max(1, self.cfg.calls.limit // 2), threads=cores.ears() if self.cfg.llm.kind == "builtin" else 0)
 
     def _make_mouth(self) -> Any:
         from .tts import Mouth
@@ -212,7 +216,7 @@ class App:
         folder = self.cfg.path(self.cfg.voice.folder)
         if not (folder / "onnx").exists() or not Blue.reading(folder):
             raise Missing("הקול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
-        return Mouth(Blue(folder, self.cfg.voice.steps, gpu=self.cfg.voice.gpu), self.cfg.data / "voice")
+        return Mouth(Blue(folder, self.cfg.voice.steps, gpu=self.cfg.voice.gpu, threads=cores.voice() if self.cfg.llm.kind == "builtin" else 0), self.cfg.data / "voice")
 
     def prepare_soon(self) -> None:
         """אחרי שמירה. מי שעונה על עשר שאלות ברצף לא צריך עשר הכנות, אלא אחת, כשהוא מסיים."""
@@ -222,10 +226,12 @@ class App:
 
     async def _prepare(self, after: float = 0.0) -> None:
         """מקריא מראש את המשפטים הצפויים של כל עסק, כדי שיישמעו מיד."""
-        await asyncio.sleep(after)
         if not self.mouth or not hasattr(self.mouth, "prepare"):
             return
         self.mouth.on_call = lambda: bool(self.live)
+        self.mouth.shelves = [d for b in self.businesses.values() if b.path and (d := Path(b.path) / "voice").is_dir()]
+        self.mouth.alone = self.cfg.llm.kind == "builtin"
+        await asyncio.sleep(after)
         for b in list(self.businesses.values()):
             taken = {heads: self.store.taken(b.id, heads=heads) for heads in (True, False)}
             if b.free and self.llm:
@@ -273,7 +279,18 @@ class App:
 
     def conversation(self, bid: str, **kw: Any) -> Conversation:
         b = self.business(bid)
-        return (FreeConversation if b.free and self.llm else Conversation)(b, self.llm, self.store, **kw)
+        if b.free and self.llm:
+            return FreeConversation(b, self.llm, self.store, knowledge=self.knowledge, **kw)
+        return Conversation(b, self.llm, self.store, **kw)
+
+    @property
+    def knowledge(self) -> Wiki | None:
+        if self._book is None and (file := self.cfg.path(KNOWLEDGE)).exists():
+            try:
+                self._book = Wiki(file)
+            except (sqlite3.Error, ValueError, TypeError) as e:
+                log.warning("ספר הידע לא נפתח: %s", e)
+        return self._book
 
     def check_voice(self) -> None:
         if self.loading:

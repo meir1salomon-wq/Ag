@@ -63,12 +63,14 @@ class Mouth:
 
     def __init__(self, engine: Engine, folder: Path | None = None, keep: int = 100):
         self.engine, self.folder, self.keep = engine, folder, keep
+        self.shelves: list[Path] = []       # הקלטות שהגיעו מוכנות עם העסק. קוראים מהן ולא כותבים אליהן
         self._memory: OrderedDict[str, np.ndarray] = OrderedDict()
         self._turns: dict[str, int] = {}
         self._pool = ThreadPoolExecutor(1, "tts")
         self._disk = ThreadPoolExecutor(1, "tts-save")
         self.drafts: dict[str, tuple] = {}                   # נאמר מהר בשיחה, ומחכה להקלטה באיכות מלאה אחריה
         self._live = 0                      # כמה משפטים של שיחות חיות ממתינים כרגע
+        self.alone = False       # הקול ומודל השפה חולקים מעבד אחד, ואז בזמן שיחה לא מכינים כלום
         self.on_call: Callable[[], bool] = lambda: False      # יש עכשיו שיחה. ההכנה מראש מפנה לה את המעבד
         if folder:
             folder.mkdir(parents=True, exist_ok=True)
@@ -76,11 +78,14 @@ class Mouth:
     def _key(self, text: str, voice: str, listener: str | None, speed: float) -> str:
         return hashlib.sha1(f"{self.engine.name}|{text}|{voice}|{spoken_to(text, listener)}|{speed:.3f}".encode()).hexdigest()[:20]
 
+    def _shelf(self, key: str) -> Path | None:
+        return next((f for s in self.shelves if (f := s / f"{key}.opus").exists()), None)
+
     def _file(self, key: str) -> Path | None:
         return self.folder / f"{key}.opus" if self.folder else None
 
     def _has(self, key: str) -> bool:
-        return key in self._memory or bool(f := self._file(key)) and f.exists()
+        return key in self._memory or bool(f := self._file(key)) and f.exists() or bool(self._shelf(key))
 
     def ready(self, text: str, voice: str, listener: str | None = None, speed: float = 1.0) -> bool:
         """האם זה כבר הוקלט, ויישמע בלי המתנה."""
@@ -101,12 +106,14 @@ class Mouth:
         if key in self._memory:
             self._memory.move_to_end(key)
             return self._memory[key]
-        path = self._file(key)
+        path, ready = self._file(key), self._shelf(key)
+        path = ready or path
         if path and path.exists():
             try:
                 audio = unpack(path.read_bytes())
             except (OSError, ValueError):
-                path.unlink(missing_ok=True)       # קובץ שנקטע באמצע כתיבה
+                if not ready:
+                    path.unlink(missing_ok=True)       # קובץ שנקטע באמצע כתיבה
                 return None
             self._remember(key, audio)
             return audio
@@ -179,7 +186,7 @@ class Mouth:
                 if take >= p.takes:
                     continue
                 if self._has(key):
-                    if path := self._file(key):
+                    if (path := self._file(key)) and path.exists():
                         path.touch()                 # עדיין בשימוש. מה שנשאר מאחור הוא ניסוחים ישנים, ואותם prune ימחק
                     continue
                 await self._record(key, p.text, voice, p.listener, speed * p.pace)
@@ -189,7 +196,7 @@ class Mouth:
     async def _record(self, key: str, *what) -> None:
         loop = asyncio.get_running_loop()
         since = loop.time()
-        while self._live or self.on_call() and loop.time() - since < 60:
+        while self._live or self.on_call() and (self.alone or loop.time() - since < 60):
             await asyncio.sleep(0.2)
         audio = await loop.run_in_executor(self._pool, self._make, *what)
         self._remember(key, audio)

@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from pathlib import Path
 
+from ..hebrew import gender
 from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import spoken_digits
+from ..hebrew.register import colloquial
 from ..hebrew.sentences import split_sentences
 from ..hebrew.speech import to_speech
 from ..tts import TAKES, Phrase
 from .business import Business, _num, fill
+from .ideas import Ideas
 from .discovery import joined, parts
 from .playbook import LINES, OBJECTIONS
 from .skills.fixing import fixes
@@ -98,7 +102,8 @@ def ready_lines(b: Business) -> list[Phrase]:
         for k in _FREE:
             v = b.lines.get(k) or LINES[k]
             yield from ((x, 2 if k.startswith(("filler", "nod")) else 1) for x in ([v] if isinstance(v, str) else v))
-    return _phrases(b, lines())
+        yield from ((x, 1) for x in Ideas.load(Path(b.path or ".") / "hints.yaml").lines())
+    return _phrases(b, lines(), said_to=lambda t, who: gender.adapt(colloquial(t), who or MASC))
 
 
 def predictable(b: Business) -> list[Phrase]:
@@ -106,14 +111,14 @@ def predictable(b: Business) -> list[Phrase]:
     return _phrases(b, _templates(b))
 
 
-def _phrases(b: Business, templates: Iterator[tuple[str, int]]) -> list[Phrase]:
+def _phrases(b: Business, templates: Iterator[tuple[str, int]], said_to=lambda text, who: text) -> list[Phrase]:
     cheap = b.cheapest
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
              "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.at if cheap else "האפשרות הבסיסית")}
     seen: dict[tuple[str, str | None], Phrase] = {}
     for t, takes in templates:
         for who in (None, FEM, MASC):
-            for part in split_sentences(" ".join(fill(t, b.agent.gender, who, **known).split())) if t else ():
+            for part in split_sentences(said_to(" ".join(fill(t, b.agent.gender, who, **known).split()), who)) if t else ():
                 speech = to_speech(part, who, b.pronounce)
                 if "$" not in part:
                     seen.setdefault((speech, who), Phrase(speech, who, pace(part), takes))
