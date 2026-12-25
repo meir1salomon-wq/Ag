@@ -302,3 +302,42 @@ async def test_a_goodbye_is_not_met_with_another_question():
     c = talk("יום טוב!")
     await say(c, "יש לי מוסך")
     assert "?" not in await say(c, "תודה, אני אחשוב על העסק. להתראות") and c.ended
+
+
+@pytest.mark.parametrize("text, worth", [("לילה עולה אלף מאתיים", 1200), ("שיפוץ ממוצע אצלי זה שמונים אלף", 80_000), ("לק ג'ל זה מאה עשרים", 120)])
+def test_a_price_he_mentions_is_half_of_the_sum(text, worth):
+    s = State(trade="עסק")
+    assert "חצי מהחשבון" in reckon(text, "", s) and s.tries["worth"] == worth
+
+
+@pytest.mark.parametrize("text", ["תן לי שתי סיבות טובות נגדך", "כמה זה עולה, מאה שקל?", "הטלפון שלי זה 0501234567"])
+def test_not_every_number_is_about_the_business(text):
+    assert not reckon(text, "תגיד, כמה שיחות נשארות אצלך בלי מענה ביום, בערך?", State(trade="עסק"))
+
+
+async def test_no_light_curiosity_about_an_accident():
+    c = talk("אוי.")
+    await say(c, "יש לי מוסך")
+    assert (await say(c, "אצלנו עובד נפצע פעם במכונה")).startswith("אוי")
+
+
+async def test_he_says_yes_with_his_name():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "שירה" in await say(c, "בסדר תרשום, שירה") and c.state.waiting == "phone"
+
+
+async def test_letters_from_two_languages_in_one_word_are_not_said():
+    c = talk("זה עניין של קONSISTENCIA.")
+    assert "ONS" not in await say(c, "ספר לי משהו על הים")
+
+
+def test_those_who_already_left_are_not_a_guess():
+    s = State(trade="הוראת נהיגה", tries={"worth": 180})
+    assert "2,160" in reckon("אולי שלושה תלמידים חדשים בשבוע הולכים למישהו אחר", "", s)
+
+
+@pytest.mark.parametrize("text", ["אני מתקין מזגנים", "אני מפיץ עיתונים", "אני משווקת קוסמטיקה"])
+async def test_what_he_does_is_his_business(text):
+    c = talk()
+    assert "?" in await say(c, text) and c.state.trade and not c.requests["reply"]

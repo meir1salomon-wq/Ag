@@ -23,7 +23,7 @@ import httpx
 from . import cores
 from .brain.llm import LLM, LLMError
 
-_HEBREW = r"root ::= [^\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]*"
+_HEBREW = r"root ::= [^\u00C0-\u024F\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]*"
 log = logging.getLogger("sochen.engine")
 
 
