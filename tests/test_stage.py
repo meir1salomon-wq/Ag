@@ -352,3 +352,14 @@ async def test_crying_families_are_not_a_curiosity():
 def test_twice_a_day_is_two():
     s = State(trade="מוסך", tries={"worth": 700})
     assert "2,800" in reckon("פעמיים ביום זה קורה", "וכמה שיחות ביום נשארות בלי מענה, בערך?", s)
+
+
+async def test_who_am_i_talking_to_is_not_about_the_desert():
+    c = talk("אוי.")
+    assert "דניאל" in await say(c, "שלום, עם מי אני מדבר") and not c.requests["reply"]
+
+
+async def test_a_threat_to_leave_is_not_a_case_about_a_customer():
+    c = talk("ברור.")
+    await say(c, "אני מלמד שחייה")
+    assert c.state.trade and "לא מאלתר" not in await say(c, "אם זה לא טוב אני מנתק אותך, ברור?")
