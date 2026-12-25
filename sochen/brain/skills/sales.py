@@ -90,6 +90,9 @@ DO_YOU = rx(r"(?<![א-ת])(?:אתם|אתן) [א-ת]+ים(?: [א-ת]+){0,2}\s*\?"
 _SAW_PROMO = rx(r"(?:ראיתי|ראינו|שמעתי|שמענו|קראתי|קיבלתי|כתוב|כתבתם|פרסמתם|שלחתם|אמרו|אמרתם|נאמר|סיפרו|הבטחתם|מפורסם|מופיע|לפי הפרסום)(?![א-ת])")
 
 
+_ONLY_ASKING = rx(r"(?:רק|סתם|פשוט|בינתיים) (?:שואלת?|שואלים|שאלתי|שאלנו|בודקת?|בודקים|מתעניינת?|מתעניינים|מבררת?|מבררים|התעניינתי|רציתי (?:לדעת|לשאול|לברר))(?![א-ת])")
+
+
 class Sales:
     def _sales(self, text: str, sig: set[str]) -> Plan:
         s = self.s
@@ -97,6 +100,8 @@ class Sales:
             return self._refused()
         if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
             return self._answered(confirmed, text)
+        if s.turn > 1 and _ONLY_ASKING.search(text) and "question" not in sig and len(text.split()) <= 8 and not {x for x in sig if x.startswith("obj:")} - {"obj:think"}:
+            return Plan(scripted=self.line("only_asking"))   # "לא, אני רק שואלת"
         if plan := self._after_objection(text, sig):
             return plan
         if s.stage == "discover" and _NOTHING.match(text) and not s.tries.get("ask_again") and _OPEN_Q.search(asked := re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]):
@@ -400,7 +405,7 @@ class Sales:
                     continue
                 return f"{' ו'.join(rest).strip(' ,')}?"
             # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
-            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service or _TOLD_WHY.search(" . ".join(self.said))) or _WHAT_FOR.search(q) and s.service
+            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service or _TOLD_WHY.search(" . ".join(self.said))) or _WHAT_FOR.search(q) and (s.service or s.about)
             counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
             if (m := _CHOICES.search(q)) and said & set(tokens(q if q.startswith("זה ל") else m[0])):      # "מה חשוב לך, מצלמה, סוללה או מחיר?", למי שכבר אמר "אני מצלמת הרבה"
                 told_why = True
@@ -418,7 +423,7 @@ class Sales:
         if s.tries.get("once") == s.turn:                    # "אפשר לבוא רק לשיעור אחד?": מי ששואל את זה כבר בדרך
             s.stage, s.pitched = "match", s.pitched + 1
             return self._advance()
-        if s.stage == "discover" and self.b.goal == "book" and any(p.minutes for p in self._named(text, sure=True)):
+        if s.stage == "discover" and self.b.goal == "book" and (s.about and s.about_at == s.turn or any(p.minutes for p in self._named(text, sure=True))):
             s.stage, s.pitched = "match", s.pitched + 1      # "תספורת גברים, כמה זה עולה?": כבר יודע מה הוא רוצה, ולא חוקרים אותו
         if s.stage == "discover" and not s.hurry and (q := self._discovery(text)):
             first = len(s.asked) == 1 and not s.learned      # מי שיודע למה שואלים אותו עונה ברצון
@@ -668,7 +673,7 @@ class Sales:
         if kind in ("consult", "think", "later") and WILL_RETURN.search(text):      # "אדבר איתו ואחזור אליכם, תודה": הוא כבר בדרך החוצה, ולא חוקרים אותו
             if nth or any(k in s.objections for k in ("consult", "think", "later")) or s.callback:
                 s.outcome = s.outcome or "undecided"
-                return Plan(scripted=self.line("will_return"), end=True)
+                return Plan(scripted=self._see_you_then(text), end=True)
             nth = 1
         s.objections[kind] = nth + 1                         # האחרונה תמיד בסוף
         if kind in _LETS_GO:
@@ -719,7 +724,7 @@ class Sales:
         if asks and arg and not nth and not many and o.get("asked") and len(text.split()) <= 14:
             # "אני מרמת גן, זה רחוק?" היא שאלה, והתשובה של העסק באה ראשונה
             return Plan(scripted=self.fill(self._pick(f"asked_{kind}", o["asked"]), argument=arg), beat=0.4)
-        if asks and not arg and (told := self._usual(text, sig)):      # "יש לכם המלצות?", ולעסק אין תשובה כתובה לאמון
+        if asks and not arg and (told := self._usual(self._about_it(text), sig)):      # "יש לכם המלצות?", ולעסק אין תשובה כתובה לאמון
             return self._answered(told, text)
         if asks and not arg and step.get("bare") and not nth and not many:      # "ואיך אני יודעת שאתם טובים?", כשבעל העסק עוד לא כתב מה לומר על זה
             self.store.add_gap(self.b.id, text, self.call_id, self.now())

@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 import shutil
 import time
 from datetime import datetime
@@ -263,6 +264,18 @@ def test_edit_business(web):
     assert r.status_code == 422 and r.json()["error"] and core.business("galnet").agent.name == "רון"
     assert c.post("/api/businesses", json={"id": "new-one", "name": "חדש", "kind": "hair"}).json() == {"id": "new-one"}
     assert "new-one" in core.businesses and c.get("/api/businesses/..%2F..").status_code in (404, 422)
+
+
+def test_the_questionnaire_over_the_web(web):
+    core, client = web
+    assert {"id": "hair", "label": "מספרה"} in client.get("/api/kinds").json()["kinds"]
+    bid = client.post("/api/businesses", json={"name": "מספרת דנה", "kind": "hair"}).json()["id"]
+    assert re.fullmatch(r"[a-z0-9-]+", bid)                                           # שם התיקייה נגזר מהשם, ואף אחד לא מתבקש לכתוב באנגלית
+    cards = client.get(f"/api/businesses/{bid}/interview").json()["cards"]
+    assert [c["id"] for c in cards][:3] == ["agent", "pitch", "place"] and not next(c for c in cards if c["id"] == "parking")["done"]
+    cards = client.post(f"/api/businesses/{bid}/interview", json={"card": "parking", "value": {"a": "יש חניה בחצר."}}).json()["cards"]
+    parking = next(c for c in cards if c["id"] == "parking")
+    assert parking["done"] and parking["says"].startswith("יש חניה בחצר.") and core.business(bid).faq
 
 
 def test_hear_a_voice(web):

@@ -13,7 +13,7 @@ import random
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,7 +58,9 @@ class Mouth:
         self._memory: OrderedDict[str, np.ndarray] = OrderedDict()
         self._turns: dict[str, int] = {}
         self._pool = ThreadPoolExecutor(1, "tts")
+        self._disk = ThreadPoolExecutor(1, "tts-save")
         self._live = 0                      # כמה משפטים של שיחות חיות ממתינים כרגע
+        self.on_call: Callable[[], bool] = lambda: False      # יש עכשיו שיחה. ההכנה מראש מפנה לה את המעבד
         if folder:
             folder.mkdir(parents=True, exist_ok=True)
 
@@ -119,15 +121,19 @@ class Mouth:
         finally:
             self._live -= 1
         if keep:
-            self._store(f"{key}-0", audio)
+            self._remember(f"{key}-0", audio)
+            self._disk.submit(self._write, f"{key}-0", audio)
         return audio
 
-    def _store(self, key: str, audio: np.ndarray) -> None:
-        self._remember(key, audio)
+    def _write(self, key: str, audio: np.ndarray) -> None:
+        """שומר לדיסק, תמיד בצד: כיווץ של משפט אחד לוקח כשלושים אלפיות שנייה, ובזמן הזה השיחות היו נתקעות."""
         if path := self._file(key):
             tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(pack(audio))
-            tmp.replace(path)
+            try:
+                tmp.write_bytes(pack(audio))
+                tmp.replace(path)
+            except OSError as e:
+                log.warning("לא הצלחתי לשמור הקראה: %s", e)
 
     def prune(self, limit_mb: int = 400) -> None:
         """מוחק את ההקראות שלא היה בהן צורך הכי הרבה זמן, אם הן תופסות יותר מדי מקום."""
@@ -141,9 +147,9 @@ class Mouth:
     async def prepare(self, phrases: Iterable[Phrase], voice: str, speed: float = 1.0) -> int:
         """מקריא מראש ושומר: קודם כל המשפטים פעם אחת, ואז הקלטות נוספות של מה שנאמר הרבה.
 
-        שיחה חיה תמיד קודמת: ההכנה מחכה לה בין משפט למשפט.
+        שיחה חיה תמיד קודמת: כל עוד יש כזאת מכינים לכל היותר משפט אחד בדקה.
         """
-        made, phrases = 0, list(phrases)
+        made, phrases, loop = 0, list(phrases), asyncio.get_running_loop()
         for take in range(TAKES):
             for p in phrases:
                 key = f"{self._key(p.text, voice, p.listener, speed * p.pace)}-{take}"
@@ -153,10 +159,11 @@ class Mouth:
                     if path := self._file(key):
                         path.touch()                 # עדיין בשימוש. מה שנשאר מאחור הוא ניסוחים ישנים, ואותם prune ימחק
                     continue
-                while self._live:
+                since = loop.time()
+                while self._live or self.on_call() and loop.time() - since < 60:
                     await asyncio.sleep(0.2)
-                audio = await asyncio.get_running_loop().run_in_executor(
-                    self._pool, self._make, p.text, voice, p.listener, speed * p.pace)
-                self._store(key, audio)
+                audio = await loop.run_in_executor(self._pool, self._make, p.text, voice, p.listener, speed * p.pace)
+                self._remember(key, audio)
+                await loop.run_in_executor(self._disk, self._write, key, audio)
                 made += 1
         return made

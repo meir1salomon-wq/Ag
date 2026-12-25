@@ -1038,8 +1038,13 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
 
     def _known_answer(self, text: str, sig: set[str]) -> str:
         """שאלה שהעסק כתב לה תשובה: נאמרת כמו שהיא, מיד ובלי המודל. רק כשההתאמה ברורה והשאלה פשוטה."""
-        if answer := self._look_up(text, sig):
-            self._replied = self.s.turn
+        s = self.s
+        if again := self._that_too(text):
+            return again
+        if answer := "price_question" in sig and self._price_of_it(text) or self._look_up(self._about_it(text), sig):
+            self._replied = s.turn
+            if s.tries.get("unknown") != s.turn and (thing := self._thing(text, answer)):
+                s.about, s.about_at = thing, s.turn
         return answer
 
     def _look_up(self, text: str, sig: set[str]) -> str:
@@ -1100,13 +1105,13 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
         if ("whats_in" in sig or (_ABOUT.search(text) or not self.s.priced and _WHAT_ABOUT.search(text)) and self._named(text, sure=True)) and (inside := self._whats_in(text)):
             return inside
         if _DO_YOU.search(text) and (does := self._meant(text)):      # "אני רוצה לקנות רכב יד שנייה, אתם בודקים?"
-            return f"{self._yes_we_do(does)} {does.details}".strip()
+            return self._another_job(text, does) or f"{self._yes_we_do(does)} {does.details}".strip()
         if paced := self._how_often(text):                   # "אפשר לבוא פעם אחת בשבוע?"
             return self._once(paced, text)
         if _JUST_ONCE.search(text) and (one := next((p for p in self.b.products if p.price is not None and not p.addon and (p.id == self.b.first_step or p.units == 1) and not p.monthly), None)):
             self.s.focus, self.s.tries["once"] = one.id, self.s.turn      # "אפשר לבוא רק לשיעור אחד?"
             return self._once(f"{'' if _AND_ONE.search(text) else 'כן, '}{one.spoken}. {one.details}".strip(), text)
-        if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)):
+        if _HAVE.search(text) and (offered := self._named(text, sure=True) or self._named(_HAVE.sub(" ", text), sure=True)) and not self._for_others(text, offered[0]):
             return self._yes_we_do(offered[0])               # "יש אפשרות לקנות כרטיסייה?"
         if plan := self._which_plan(text):
             return self._once(plan, text)

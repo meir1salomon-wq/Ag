@@ -54,7 +54,9 @@ _WHO = rx(r"מי (?:זה|זאת|זו|מדברת?|אתה|את|אתם|רוצה|ש�
 _REMOVE = rx(r"להסיר|תסירי?ו?|להוריד|תורידי?ו?|תמחקי?ו?|למחוק")
 _FORGET_IT = rx(r"(?<![א-ת])(?:עזוב|עזבי|תעזוב|תעזבי|תשכחי?(?: מזה)?|לא משנה|לא צריך(?: כבר)?|ירד לי|התחרטתי)(?![א-ת])")
 _WILL_SEND = rx(r"(?<![א-ת])(?:אשלח|נשלח|אכתוב|אעביר|אסמס|אסמסס)(?: לכם| לך)?(?![א-ת])")      # "אני אשלח לכם את מספר הטלפון". הוא על הקו עכשיו
-WILL_RETURN = rx(r"(?:אחזור|נחזור|אתקשר|נתקשר) (?:אליכם|אלייך|אליך|לכם)(?![א-ת])")
+_TALK_OVER = rx(r"(?:אדבר|נדבר|אתייעץ|נתייעץ|להתייעץ|לדבר|אשאל|נשאל)(?![א-ת])")
+WILL_RETURN = rx(r"(?:אחזור|נחזור|אתקשר|נתקשר) (?:אליכם|אלייך|אליך|לכם)(?![א-ת])|"
+                 r"(?:^|[.,!]|לא צריך|לא צריכה|תודה|אז) ?(?:אני |אנחנו )?(?:כבר )?(?:אתקשר|נתקשר)(?: אני| בעצמי| לבד| כבר| אם (?:צריך|ארצה|נרצה|אחליט|נחליט)| כש(?:אחליט|נחליט|אדע|נדע|ארצה))?[\s.!]*$")
 _THIS_PHONE = rx(r"(?:ה?מספר|ה?טלפון|ה?נייד|זה|למספר|לטלפון) (?:ה?זה (?:ש)?)?(?:ש(?:אני |אתה |את )?(?:מדברת?|מתקשרת?|התקשרתי|מחוברת?)(?: אליכם| אליך| איתך| עכשיו)* ?(?:ממנו|ממנה|איתו|עכשיו)?|שממנו (?:אני )?(?:מדברת?|מתקשרת?|התקשרתי))|"
                   r"(?:ה?מספר|ה?טלפון|ה?נייד) ה(?:זה|נוכחי)(?![א-ת])|^(?:זה|אותו|מאותו|לאותו|על אותו)(?: ה)? ?(?:מספר|טלפון)[\s.!]*$|זה שמופיע (?:אצלך|אצלכם|לך|על הצג)|(?:יש|מופיע|רואים?) (?:לך|לכם|אצלך|אצלכם) (?:על הצג|את המספר|כבר את המספר)")
 _GIVING = rx(r"(?<![א-ת])(?:לתת|להשאיר|למסור|אשאיר|אתן|אמסור|נשאיר) (?:לך |לכם )?(?:את )?ה?(?:מספר|טלפון|נייד|פרטים)")
@@ -272,7 +274,7 @@ class Details:
             return Plan(scripted=self.line("phone_later"), open=True)
         if WILL_RETURN.search(text) and not s.booked and not s.did("ticket") and not s.did("send_info") and "question" not in sig:      # "אדבר איתו ואחזור אליכם": הם יתקשרו, ולא אנחנו
             s.waiting, s.callback = None, None
-            return Plan(scripted=self.line("will_return"), end=True)
+            return Plan(scripted=self._see_you_then(text), end=True)
         if "question" in sig and not signals.is_echo_question(text):
             return self._answer_then(text, sig)
         if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
@@ -574,6 +576,10 @@ class Details:
             lead = self.line("slot_missed" if missed else ("slot_open_calm" if calm else "slot_open") if s.tries["slot"] == 1 else "slot_again")
         return Plan(scripted=f"{lead} {self._options()}")
 
+    def _see_you_then(self, text: str) -> str:
+        """הוא יחזור אלינו. "תדברו על זה בנחת" אומרים רק למי שהולך לדבר עם מישהו."""
+        return self.line("will_return_talk" if "consult" in self.s.objections or _TALK_OVER.search(text) else "will_return")
+
     def _which_service(self) -> str:
         """"מה לקבוע לך, תספורת או צבע?", כשהטיפולים באורך שונה והלקוח עוד לא אמר. ריק כשאין מה לשאול."""
         own = [p for p in self.b.products if p.minutes and not p.addon]
@@ -585,7 +591,7 @@ class Details:
     def _said_why(self) -> bool:
         """כבר סיפר מה קרה: "יש לי נורה אדומה בלוח המחוונים". לא שואלים אותו איזה טיפול זה, זה בדיוק מה שהוא לא יודע."""
         s = self.s
-        return bool(s.tries.get("risk") or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or _WHATS_WRONG.search(s.topic)))
+        return bool(s.tries.get("risk") or s.about or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or _WHATS_WRONG.search(s.topic)))
 
     def _collect_service(self, text: str, sig: set[str]) -> Plan | None:
         """לאיזה טיפול לקבוע. מה שלא מוכר נרשם במילים של הלקוח, ולא מעכב את הקביעה."""

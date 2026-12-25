@@ -182,7 +182,7 @@ def test_whoever_calls_back_himself_is_let_go(isp):
     c = isp()
     quiet(c, "היי, רציתי לשמוע פרטים על מה שאתם מציעים", "אני רוצה לספר לבעלי")
     said = quiet(c, "אוקיי, אני אדבר איתו ואחזור אליכם. תודה רבה.")
-    assert says(said, "will_return") and c.c.ended and c.s.outcome == "undecided"
+    assert says(said, "will_return_talk") and c.c.ended and c.s.outcome == "undecided"
 
 
 def test_he_will_send_the_number(isp):

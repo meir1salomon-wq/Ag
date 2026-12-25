@@ -82,4 +82,4 @@ class Notes:
     def _note(self) -> str:
         """מה שהעסק צריך לדעת לפני שהלקוח מגיע: מה הוא ענה לשאלות שלנו, ומה הוא ביקש."""
         s = self.s
-        return "; ".join(dict.fromkeys(x.strip(" .,!") for x in [*(a for _, a in s.learned), *s.wishes] if x.strip()))[:400]
+        return "; ".join(dict.fromkeys(x.strip(" .,!") for x in [*(a for _, a in s.learned), s.about, *s.wishes] if x.strip()))[:400]

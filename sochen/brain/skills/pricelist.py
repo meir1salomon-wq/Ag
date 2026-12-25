@@ -10,6 +10,7 @@ import re
 
 from ...hebrew.parse import number_words
 from ...hebrew.patterns import rx
+from ..business import Product
 from ..catalog import mentions
 from ..knowledge import roots, tokens
 from ..plan import Plan
@@ -26,6 +27,8 @@ _ANY = set(tokens("""שירות שירותים מנוי מנויים חבילה 
     רגיל רגילה בודד בודדת ראשון ראשונה שני שנייה קטן קטנה גדול גדולה בינוני בינונית זול זולה יקר יקרה בסיסי בסיסית פשוט פשוטה מלא מלאה שלם שלמה סטנדרטי סטנדרטית
     אדם איש אישה זוג זוגי משפחה ילד ילדה ילדים אנשים מבוגר מבוגרים חברים בית הביתה מקום יותר פחות עוד גם רק הכי חדש חדשה ביותר סופי כולל מעם נוסף נוספת תוספת אופציה אפשרות
     צבע מידה גודל משלוח שליח איסוף כמות יחידה יחידות סוג סוגים דגם דגמים שלכם שלך שלו שלה אותו אותה אותם זאת זו העסק תשלום תשלומים מתחיל התחלה""" ))
+# למי זה: "תספורת לילדים" היא לא "תספורת גברים". אבל "שני מבוגרים וילד" זה רק כמה באים
+WHOM = rx(r"(?:ילדים|ילדות|ילדה?|תינוקות|תינוקת?|פעוטות|נוער|נערים|נערות|גברים|גבר|נשים|אישה|מבוגרים|קשישים|קשישות|גיל השלישי|כלות|כלה|חתנים|חתן|הריון|היריון|כלבים|חתולים|גורים|סטודנטים|חיילים)(?![א-ת])")
 _INCLUDES = re.compile(r"(?<![א-ת])(?:כולל|כוללת|כוללים|כלול|כלולה|כלולים|יחד עם|ביחד עם)(?![א-ת])")
 _MONEY = rx(r"₪|שקל|חינם|(?:בלי|ללא) (?:תוספת|עלות|תשלום|חיוב)|כלול(?:ה|ים|ות)?(?![א-ת])|מחיר|עולה|עולים|עלות|הצעה|הנחה|ריבית")
 _YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח)[,.] (?!אבל|רק|ו)")
@@ -107,11 +110,11 @@ class PriceList:
         if not what or len(what.split()) > 5:
             return None
         words = [(w, t[0]) for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}", what) if (t := tokens(w)) and not number_words(w)]
-        said = [(w, t) for w, t in words if t not in _ANY]
+        said = [(w, t) for w, t in words if t not in _ANY or WHOM.search(w) and not number_words(what)]
         if not said:
             return None
         sold = set(tokens(" ".join([self.b.category, *(f"{p.name} {p.per} {p.say} {p.unit} {p.fits} {' '.join(p.match)}" for p in self.b.products)])))
-        if all(t in sold for _, t in said) or any(m.sure and not self._leftover(what, m) for m in mentions(self.b.products, what)):
+        if all(t in sold for _, t in said) or any(m.sure and not self._leftover(what, m) and not (m.one and self._for_others(what, m.one)) for m in mentions(self.b.products, what)):
             return None
         inside = next((x for p in self.b.products for x in re.split(r"(?<=[.!?])\s+", p.details)
                        if _INCLUDES.search(x) and roots(" ".join(w for w, _ in said)) <= roots(_INCLUDES.split(x, maxsplit=1)[1])), "")
@@ -132,6 +135,13 @@ class PriceList:
             return self._order_next(answer)
         s.mode = "sales" if "sales" in self.b.modes else s.mode
         return Plan(scripted=answer, open=True)
+
+    def _for_others(self, text: str, p: Product) -> bool:
+        """הוא שאל על ילדים, והשירות הזה כתוב לגברים (או שלא כתוב למי). על זה לא אומרים "כן"."""
+        if number_words(text):
+            return False
+        whom = set(tokens(" ".join(m[0] for m in WHOM.finditer(text))))
+        return bool(whom - set(tokens(f"{p.name} {p.fits} {p.say} {p.details} {' '.join(p.match)}")))
 
     def _price_told(self, text: str) -> str:
         """מה שהעסק כתב על המחיר מחוץ למחירון: "כמה עולה טסט?" כשכתוב "אתם עושים טסט? כן, 180 ₪". תשובה בלי מחיר היא לא תשובה לזה."""

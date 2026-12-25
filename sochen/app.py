@@ -205,6 +205,7 @@ class App:
         await asyncio.sleep(after)
         if not self.mouth or not hasattr(self.mouth, "prepare"):
             return
+        self.mouth.on_call = lambda: bool(self.live)
         for b in list(self.businesses.values()):
             made = await self.mouth.prepare(predictable(b), b.agent.voice, b.agent.speed)
             if made:

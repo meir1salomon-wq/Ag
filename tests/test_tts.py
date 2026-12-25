@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 
 import numpy as np
 import pytest
@@ -43,9 +44,16 @@ def test_packed_speech_keeps_its_length_and_sound():
         unpack(b"not audio")
 
 
+def say_and_save(engine, folder, text):
+    mouth = Mouth(engine, folder)
+    audio = asyncio.run(mouth.say(text, "noa", keep=True))
+    mouth._disk.shutdown()                                                         # השמירה לדיסק נעשית בצד, אחרי שהלקוח כבר שומע
+    return audio
+
+
 def test_a_phrase_is_read_once_and_then_ready(tmp_path):
     engine = Engine()
-    first = asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))
+    first = say_and_save(engine, tmp_path, "שלום")
     assert abs(len(first) / RATE - 0.58) < 0.02                                    # בלי השקט שהמנוע הוסיף, ובקצב של הנגן
     again = asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa"))                # תוכנה שנפתחה מחדש
     assert len(engine.made) == 1 and pitch(again) == pitch(first)
@@ -72,9 +80,37 @@ def test_a_phrase_is_read_again_only_if_it_sounds_different(tmp_path):
 
 def test_a_broken_file_is_read_again(tmp_path):
     engine = Engine()
-    asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))
+    say_and_save(engine, tmp_path, "שלום")
     next(tmp_path.glob("*.opus")).write_bytes(b"OggS")
     assert len(asyncio.run(Mouth(engine, tmp_path).say("שלום", "noa", keep=True))) and len(engine.made) == 2
+
+
+def test_saving_a_phrase_never_stops_the_calls(tmp_path, monkeypatch):
+    """כיווץ של משפט לוקח עשרות אלפיות שנייה. אם הוא ירוץ על הצינור של השמע, כל שיחה חיה תקפוץ."""
+    where = []
+    monkeypatch.setattr("sochen.tts.pack", lambda x: where.append(threading.current_thread()) or b"x")
+    mouth = Mouth(Engine(), tmp_path)
+
+    async def run():
+        await mouth.say("שלום.", "noa", keep=True)
+        await mouth.prepare([Phrase("כתובת.")], "noa")
+    asyncio.run(run())
+    assert len(where) == 2 and threading.main_thread() not in where
+
+
+def test_preparing_waits_for_a_live_call(tmp_path):
+    engine = Engine()
+    mouth, on = Mouth(engine, tmp_path), [True]
+    mouth.on_call = lambda: on[0]
+
+    async def run():
+        job = asyncio.create_task(mouth.prepare([Phrase("כתובת.")], "noa"))
+        await asyncio.sleep(0.05)
+        waited = not engine.made
+        await mouth.say("שלום.", "noa")                                            # השיחה עצמה לא מחכה לאף אחד
+        on[0] = False
+        return waited, await job
+    assert asyncio.run(run()) == (True, 1) and [x[0] for x in engine.made] == ["שלום.", "כתובת."]
 
 
 def test_old_wordings_are_deleted_first(tmp_path):

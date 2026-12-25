@@ -57,6 +57,9 @@ class State:
     booked: Slot | None = None
     people: int = 1                   # כמה באים, כולל מי שמדבר
     service: str = ""                 # הטיפול שהלקוח ביקש לקבוע, בעסק שיש בו כמה
+    about: str = ""                   # "אתם עושים טסט?" "כן": על זה הוא מדבר גם כשישאל "כמה זמן זה לוקח?"
+    unlisted: str = ""                # "יש לכם טאבלטים?" ולא כתוב. "וכמה זה עולה?" אחרי זה שואל על הטאבלט
+    about_at: int = 0                 # באיזה תור זה היה
     wish: str = ""                    # סוג הבקשה שנאמרה בתור הזה: care | need | joy | place | person
     wishes: list[str] = field(default_factory=list)                # "ליד החלון", "אצל דנה". נשמרות עם המועד
     moving: Slot | None = None        # המועד הישן, בזמן שמחפשים אחר במקומו. הוא תקף עד שנקבע חדש
