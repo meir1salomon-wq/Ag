@@ -47,6 +47,7 @@ _ADDS = rx(r"^(?:זה|היא|הוא|על|של|עם|בגלל|כי) ")
 _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
 _DIARY = rx(r"(?<![א-ת])(?:אבדוק|לבדוק|נבדוק|אסתכל|להסתכל|אראה|לראות)(?: [א-ת]+){0,2}? (?:ביומן|ב?לו\"ז|את ה?יומן|את ה?לו\"ז|את ה?(?:שעות|זמנים|ימים|תאריכים)|מה יש לי|אם אני (?:פנויה?|יכולה?)|אם זה מסתדר(?: לי)?|(?:את ה)?משמרות|(?:את )?סידור ה?עבודה|עם העבודה)(?![א-ת])")
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
+_TOO_WHEN = rx(r"(?:מוקדם|מאוחר) (?:לי )?(?:מדי|יותר)")
 _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 ENDS = rx(r"(?<![א-ת])(?:נגמרת?|מסתיימת?|פגה?|מתחדשת?|מתחתנים|נכנסים|יוצאים|עוברים|טסים|התחילה?|קרה)(?![א-ת])")      # "נגמר לי בסוף החודש" הוא לא מועד לפגישה
 _SOONEST = rx(r"(?:הכי|כמה שיותר) (?:מוקדם|מהר|קרוב)(?: ש(?:יש|אפשר|תוכלו|יש לכם))?|בהקדם(?: האפשרי)?|דחוף|מתי ש(?:רק )?(?:אפשר|תוכלו|יש(?: לכם)?(?: מקום| פנוי)?)(?![א-ת])")
@@ -140,6 +141,12 @@ class Details:
             return self._rebook(when)
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and not self._given and _NOT_THEN.search(text):      # "אה לא, זה לא מסתדר לי": המועד, ולא השם
             return self._rebook(None)
+        if s.booked and s.waiting in ("name", "phone", "phone_ok") and not self._given and (m := _TOO_WHEN.search(text)):      # "מוקדם מדי לי", אחרי ששמרנו לו תשע בבוקר
+            return self._other_hour(later="מוקדם מדי" in m[0] or "מאוחר יותר" in m[0])
+        if "cancel" in sig and not s.leaving and "retention" in self.b.modes and s.waiting in ("name", "phone", "phone_ok") and not (s.did("ticket") or s.booked or s.visit or self._drafting()):      # "אני רוצה לבטל", כשביקשנו שם. עכשיו מדברים על זה
+            s.waiting, s.outcome, s.mode, s.client = None, None, "retention", True
+            s.stage = "open"
+            return None
         if s.mode == "support" and s.did("ticket") and s.waiting in ("name", "phone") and not self._given and signals.wants_it(text) and not s.tries.get("urgent"):
             s.tries["urgent"] = 1                               # "אני לא צריך הבטחות, אני צריך אינטרנט עובד!"
             self.store.add_to_ticket(self.call_id, "support", f'דחוף ללקוח: "{text}"')
@@ -882,6 +889,13 @@ class Details:
             return self._after_details()
         what = f"{self._what()}, " if s.people > 1 else ""      # "שולחן לחמישה, היום בשמונה": אומרים את המספר, כדי שיוכלו לתקן
         return self._ask("phone" if s.name else "name", self.line("slot_saved_for" if what else "slot_saved", a=f"{what}{self._slot_said(slot)}"))
+
+    def _other_hour(self, later: bool) -> Plan:
+        """"מוקדם מדי": אותו יום, בשעה מאוחרת יותר. אם אין, מה שכן פנוי."""
+        at = self.s.booked.start
+        when = When(day=at.date(), part=(at.hour + 1.5, 23) if later else (0, at.hour + 0.01))
+        free = any(when.matches(x.start) for x in self.calendar().free(self.now()))
+        return self._rebook(when if free else None)
 
     def _rebook(self, when: When | None) -> Plan:
         """הלקוח רוצה מועד אחר. הקודם נשאר שמור עד שבוחרים."""

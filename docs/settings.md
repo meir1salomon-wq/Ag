@@ -8,7 +8,7 @@
 
 | שדה | ברירת מחדל | הסבר |
 |---|---|---|
-| `kind` | `ollama` | `openai` לכל שרת תואם: llama.cpp, LM Studio, vLLM |
+| `kind` | `ollama` | `openai` לכל שרת תואם: llama.cpp, LM Studio, vLLM. `none`: המצב הקל, בלי מודל שפה, למחשב בלי כרטיס מסך |
 | `url` | `http://127.0.0.1:11434` | הכתובת של השרת |
 | `model` | לפי המחשב | שם המודל. להחלפה: `sochen setup --model שם` |
 | `temperature` | `0.6` | גבוה יותר = מגוון יותר, ופחות צפוי |

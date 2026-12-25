@@ -210,3 +210,55 @@ def test_the_two_plans_and_not_the_trial():
 def test_the_day_can_come_first(asked):
     _, said = _call("studio", f"היי, {asked}")
     assert "ביום שישי אנחנו" in said[0]
+
+
+def test_cancelling_is_heard_even_when_we_asked_for_a_name():
+    c, said = _call("insurance", "שלום, אני מחפש ביטוח", "על הבריאות", "כבר שמונה שנים", "אני רוצה לבטל", "לא, זהו, החלטתי")
+    assert c.c.state.mode == "retention" and "ביטול" in said[-1]
+
+
+@pytest.mark.parametrize("said_now, ok", [("מוקדם מדי לי", lambda h: h > 9), ("אפשר מוקדם יותר?", lambda h: True)])
+def test_too_early_gets_a_later_hour(said_now, ok):
+    c, said = _call("beauty", "היי, אפשר לקבוע לק ג'ל?", "יש משהו מחר?", said_now)
+    assert c.c.state.waiting == "slot" and all(ok(x.start.hour) for x in c.c.state.slots)
+
+
+def test_a_diet_goes_with_the_order():
+    c, said = _call("bakery", "היי, אני צריכה עוגה ליום הולדת", "לשבת הקרובה", "בערך עשרים איש", "בלי גלוטן, זה אפשרי?", "מעולה בואי נזמין", "יעל", "לאסוף", "0523334444")
+    assert any("בלי גלוטן" in x for x in c.c.state.order_notes) and any("בלי גלוטן" in x for x in said[4:])
+
+
+def test_today_with_a_spreadsheet_is_not_a_date():
+    c, said = _call("software", "היי, אנחנו מחפשים מערכת לניהול לקוחות", "עשרים עובדים", "היום באקסל", "זה מתחבר לוואטסאפ?")
+    assert "רשמתי" not in said[2] and not c.c.state.name
+
+
+def test_where_he_is_does_not_answer_what_the_lights_do():
+    _, said = _call("garage", "היי, האוטו לא מניע", "אני בפתח תקווה", "2012")
+    assert said[1].endswith("דולקים כרגיל?") and said[2].endswith("דולקים כרגיל?")
+
+
+def test_a_name_after_an_offer_is_a_yes():
+    c, _ = _call("office", "שלום, פיטרו אותי אתמול", "עבדתי שם חמש שנים", "משה")
+    assert c.c.state.name == "משה" and c.c.state.waiting == "slot"
+
+
+def test_a_couple_is_two():
+    c, _ = _call("restaurant", "היי, יש לכם מקום להערב?", "זוג")
+    assert c.c.state.people == 2
+
+
+def test_a_detail_after_the_booking_is_kept():
+    c, said = _call("hair", "היי, אפשר תור לפן?", "הראשון", "שרית", "0523334444", "כן", "אה ויש לי שיער ממש ארוך")
+    assert "רשמתי" in said[-1] or "הוספתי" in said[-1]
+    assert c.c.state.wishes
+
+
+def test_a_budget_is_not_a_complaint():
+    _, said = _call("realestate", "היי, אני מחפש דירה ברמת גן", "ארבעה חדרים", "התקציב שלי שני מיליון")
+    assert "יקר" not in said[-1]
+
+
+def test_a_move_is_not_priced_like_a_sofa():
+    _, said = _call("moving", "היי, אנחנו עוברים דירה בסוף החודש", "מחיפה לנתניה", "שלושה חדרים", "כמה זה יוצא בערך?")
+    assert "450" not in said[-1]
