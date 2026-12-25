@@ -594,7 +594,7 @@ def number_words(text: str) -> list[float]:
     digits = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
     found: list[float] = []
     total = group = 0
-    active = False
+    active = ranged = False
 
     def close() -> None:
         nonlocal total, group, active
@@ -619,15 +619,29 @@ def number_words(text: str) -> list[float]:
                 group += 500 if tok == "וחצי" and total >= 1000 and not group else 0.5
             continue
         if w in ("מאות",) and active:
-            group = group * 100 if group < 10 else group
+            if group >= 100 and 0 < group % 10 and not group % 100 // 10 and not toks[i - 1].startswith("ו"):      # "שלוש מאות חמש מאות" הוא טווח, ולא 305
+                found.append(float(total + group - group % 10))
+                total, group = 0, group % 10 * 100
+            else:
+                if ranged and found and found[-1] < 10 and group < 10:      # "שלוש ארבע מאות"
+                    found[-1] *= 100
+                group = group * 100 if group < 10 else group
         elif w in ("אלף", "אלפים") and active and group:
+            if total >= 1000 and not toks[i - 1].startswith("ו"):      # "אלפיים שלושת אלפים"
+                found.append(float(total))
+                total = 0
+            elif ranged and found and found[-1] < 1000:      # "ארבעים חמישים אלף": שניהם אלפים
+                found[-1] *= 1000
             total, group = total + group * 1000, 0
         elif w in ("עשר", "עשרה") and active and 0 < group % 10 < 10 and group % 100 < 10 and toks[i - 1] in _WORD_NUM:
             group += 10
         elif w in _WORD_NUM:
             v = _WORD_NUM[w]
-            if active and v < 10 and group % 10 and not tok.startswith("ו"):
+            if active and not tok.startswith("ו") and (v < 10 and (group % 10 or toks[i - 1] in ("עשר", "עשרה") and group == 10) or 10 <= v < 100 and group % 100 and not (v == 10 and group < 10) or 100 <= v < 1000 and group):
                 close()
+                ranged = True
+            elif not active:
+                ranged = False
             active = True
             if v >= 1000:
                 total += v

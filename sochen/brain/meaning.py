@@ -146,6 +146,10 @@ class Replies:
         v = v - self._middle
         return v / np.maximum(1e-6, np.linalg.norm(v, axis=1, keepdims=True))
 
+    def vectors(self, texts: list[str]) -> np.ndarray:
+        """משפטים כנקודות באותו מרחב של המאגר. מכפלה של שתיים היא כמה הן קרובות."""
+        return self._center(self.meaning(texts))
+
     def find(self, text: str, last: str = "") -> tuple[Reply, float] | None:
         """התשובה הקרובה ביותר, וכמה היא קרובה. באמירה ארוכה בודקים גם כל חלק ממנה, כי השאלה היא בדרך כלל בסוף."""
         parts = [p for p in _PARTS.split(text) if len(p.split()) >= 3]
