@@ -2,6 +2,8 @@
 
 import json
 import re
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +19,12 @@ from sochen.brain.state import State
 from sochen.config import Config
 from sochen.kinds import kinds
 from sochen.setup import MEANING, MEANING_FOLDER, Setup, Step
+
+
+def read_text(text):
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "replies.txt").write_text(text, encoding="utf-8")
+        return read(Path(d) / "replies.txt")
 
 
 class Words:
@@ -206,3 +214,91 @@ async def test_a_no_is_heard():
     await say(c, "יש לי מוסך")
     c._after("לאיזה מספר לחזור אליך?")
     assert "מה המספר" in await say(c, "כן")
+
+
+@pytest.mark.parametrize(("lines", "total"), [
+    (["אתמול איבדתי עבודה של שמונת אלפים שקל כי לא עניתי", "קורה לי פעמיים בשבוע"], "64,000"),
+    (["שלוש מאות שקל שולחן, נופלים לי איזה עשרה בשבוע"], "12,000"),
+    (["בערך חמש ביטולים בשבוע, שמונים שקל כל אחד"], "1,600"),
+    (["לקוח אחד שווה לי שלושת אלפים", "אני מפספס אולי שניים ביום"], "12,000"),
+])
+def test_a_real_loss_is_counted_from_his_own_words(lines, total):
+    s, said = State(trade="חברת הובלות"), ""
+    for line in lines:
+        said = reckon(line, said, s)
+    assert total in said
+    assert total in reckon("אז כמה זה יוצא", said, s)
+    half = reckon("אתה מגזים, תוריד לחצי", said, s)
+    assert f"{int(total.replace(',', '')) // 2:,}" in half
+
+
+@pytest.mark.parametrize("text", ["אני רוצה התחייבות שתביא לי עשרים לקוחות חדשים בחודש", "כמה אתה טוב באמת מאחת עד עשר"])
+def test_a_number_about_daniel_is_not_a_lost_call(text):
+    assert not reckon(text, "תגיד, כמה שיחות נשארות אצלך בלי מענה ביום, בערך?", State(trade="מוסך"))
+
+
+def test_who_is_tired():
+    """"אני עייף מהטלפון" ו"אתה מתעייף מהטלפון" הן אותן מילים, על שני אנשים."""
+    r = Replies(read_text("> אתה מתעייף מהטלפון\nאני לא.\n\n> אני רוצה פיצה\nבכיף."), Words())
+    about_me, about_him = r.find("אתה מתעייף מהטלפון")[1], r.find("אני מתעייף מהטלפון")[1]
+    assert about_me > about_him + 0.1
+
+
+async def test_yes_closes_and_a_doctor_keeps_the_title():
+    c = talk()
+    assert "על איזה שם" in await say(c, "יאללה, סגרנו")
+    c = talk()
+    assert "דוקטור לוי" in await say(c, "בסדר תרשום אותי, דוקטור לוי") and c.state.name == "דוקטור לוי" and not c.requests["reply"]
+
+
+async def test_goodbye_is_goodbye():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "יום טוב" in await say(c, "טוב לא מתאים, ביי") and c.ended and not c.requests["reply"]
+
+
+async def test_a_story_about_the_business_is_met_with_a_question():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    first = await say(c, "הספקים מגיעים מאוחר ואז הכול נתקע")
+    second = await say(c, "ואז לקוחות מחכים בחוץ ומתעצבנים")
+    assert first.endswith("?") and second.endswith("?") and first != second and not c.requests["reply"]
+
+
+async def test_the_model_never_leaves_the_sale_hanging():
+    c = talk("אני עונה ומעביר הלאה.")
+    await say(c, "יש לי מוסך")
+    c.state.tries["back"] = 9                                # השאלות שלו נגמרו, והמודל עונה
+    assert (await say(c, "ואתה מסתדר עם לקוחות מוזרים?")).endswith("בלי מענה ביום, בערך?")
+
+
+async def test_the_agents_own_name_is_not_the_customers():
+    c = talk("היי.")
+    await say(c, "היי דניאל, מה הולך")
+    assert c.state.name is None
+    c.state.waiting = "name"
+    await say(c, "דניאל")                                     # גם ללקוח מותר לקרוא דניאל
+    assert c.state.name == "דניאל"
+
+
+def test_a_what_if_is_not_a_count():
+    s = State(trade="פיצרייה")
+    assert not reckon("ואם נופלות חמש הזמנות ביחד?", "תגיד, כמה שיחות נשארות אצלך בלי מענה ביום, בערך?", s) and "won" not in s.tries
+
+
+async def test_a_case_nobody_wrote_gets_what_is_always_true():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "לא מאלתר" in await say(c, "ואם הוא אומר שזה רחוק לו?") and not c.requests["reply"]
+
+
+async def test_sign_me_up_while_asked_for_a_name():
+    c = talk()
+    await say(c, "יאללה, סגרנו")
+    assert "על איזה שם" in await say(c, "אוקיי, תרשום אותי") and not c.requests["reply"]
+
+
+async def test_a_goodbye_is_not_met_with_another_question():
+    c = talk("יום טוב!")
+    await say(c, "יש לי מוסך")
+    assert "?" not in await say(c, "תודה, אני אחשוב על העסק. להתראות") and c.ended

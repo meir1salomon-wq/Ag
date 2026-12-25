@@ -20,7 +20,7 @@ import numpy as np
 
 log = logging.getLogger("sochen.meaning")
 
-SURE = 0.52              # מכאן התשובה הכתובה נאמרת כמו שהיא
+SURE = 0.54              # מכאן התשובה הכתובה נאמרת כמו שהיא
 _KEEP = re.compile(r"[▁א-תa-zA-Z0-9 .,!?'\"\-:;()/%&+״׳₪–…]*")
 _PARTS = re.compile(r"(?<=[.?!])\s+|,\s+(?=ו?(?:למה|מה|איך|כמה|אבל|אז|תגיד|מי|ולמה)(?![א-ת]))")
 
@@ -67,6 +67,14 @@ class Meaning:
             v = self._session.run(None, {"input_ids": ids, "attention_mask": np.ones_like(ids)})[0][0][0]
             out.append(v / np.linalg.norm(v))
         return np.array(out, np.float32)
+
+
+_ME, _YOU = re.compile(r"(?<![א-ת])(?:אני|לי|שלי|אצלי|אותי|אנחנו|לנו|שלנו|עליי)(?![א-ת])"), re.compile(r"(?<![א-ת])ו?(?:אתה|לך|שלך|אצלך|אותך|אתם|לכם|שלכם|עליך|בך)(?![א-ת])")
+
+
+def _whom(text: str) -> int:
+    """על מי מדברים: 1 על עצמו, 1- על דניאל, 0 על שניהם או שלא נאמר."""
+    return bool(_ME.search(text)) - bool(_YOU.search(text))
 
 
 def _bare(text: str) -> str:
@@ -127,6 +135,7 @@ class Replies:
         self.replies, self.meaning = replies, meaning
         self._which = np.repeat(np.arange(len(replies)), [len(r.asks) for r in replies])
         points = _saved([a for r in replies for a in r.asks], meaning, saved)
+        self._whom = np.array([_whom(a) for r in replies for a in r.asks])
         self._middle = points.mean(0)                        # מה שמשותף לכל המשפטים לא אומר כלום, אז מורידים אותו
         self._points = self._center(points)
 
@@ -141,6 +150,8 @@ class Replies:
         near = self._center(self.meaning(asked)) @ self._points.T
         near[1:] -= 0.04                                     # חלק של משפט פחות בטוח מהמשפט כולו
         near = near.max(0)
+        if whom := _whom(text):                              # "אני עייף" ו"אתה מתעייף?" קרובים במשמעות, אבל מדברים על מישהו אחר
+            near[self._whom == -whom] -= 0.12
         for i, r in enumerate(self.replies):
             if r.about and not r.about.search(text):
                 near[self._which == i] = -9

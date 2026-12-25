@@ -100,6 +100,8 @@ _FREE = ("greeting_inbound", "greeting_outbound", "notice_inbound", "notice_outb
 
 def ready_lines(b: Business) -> list[Phrase]:
     """מה להקריא מראש לסוכן שמדבר חופשי: פתיחה, מילות גישור, "שומעים אותי?"."""
+    from .free import FREE_LINES                             # free משתמש במודולים שמשתמשים כאן
+
     def lines() -> Iterator[tuple[str, int]]:
         for k in _FREE:
             v = b.lines.get(k) or LINES[k]
@@ -107,7 +109,7 @@ def ready_lines(b: Business) -> list[Phrase]:
                 yield x, 2 if k.startswith(("filler", "nod")) else 1
                 if "$notice" in x:                           # משפט קצר מתחבר לשכנו בהקראה, אז מקליטים אותם גם יחד
                     yield from ((x.replace("$notice", n), 1) for n in LINES[k.replace("greeting", "notice")])
-        yield from ((x, 1) for x in STAGE_LINES)
+        yield from ((x, 1) for x in (*STAGE_LINES, *FREE_LINES))
         yield from ((x, 1) for r in read(Path(b.path or ".") / "replies.txt") for x in r.say)
         yield from ((x, 1) for x in Ideas.load(Path(b.path or ".") / "hints.yaml").lines())
     return _phrases(b, lines(), said_to=lambda t, who: gender.adapt(colloquial(t), who or MASC))
