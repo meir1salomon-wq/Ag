@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..hebrew.parse import number_words
 from .business import Business
 from .director import Director
 from .knowledge import Knowledge
@@ -20,7 +21,7 @@ _PRICE = re.compile("כמה עולה|מה המחיר|כמה זה|כמה עולו
 _AGAIN = re.compile("שוב|עוד פעם|לא שמעתי|לא הבנתי|תחזרי על")
 _GREETING = "מצוין, תודה! רוצה לשמוע איך הייתי מוכרת לך אוזניות?"
 _SKILLS = "אני עונה ללקוחות ועוזרת להם לבחור מה מתאים להם. למשל, בחנות אוזניות, הייתי שואלת קודם איפה משתמשים בהן."
-_DEMO = "נניח שנכנסת לחנות אוזניות. מה יותר חשוב לך, שישמעו אותך ברור בשיחות עבודה, או שיהיה לך שקט בנסיעות?"
+_DEMO = "נניח שנכנסת לחנות אוזניות. מה חשוב לך יותר, שיחות ברורות בעבודה או שקט בנסיעות?"
 
 
 class Showcase(Director):
@@ -58,7 +59,7 @@ class Showcase(Director):
             s.stage = "offered"
             return self._examples("role", _SKILLS,
                                   "התפקיד שלי הוא לברר מה הלקוח צריך, להסביר את המחיר ולטפל בהתלבטות שלו. אפשר לנסות עליי שאלה קשה.")
-        if s.stage == "offered" and q in ("לא", "ממש לא", "לא עכשיו"):
+        if s.stage in ("open", "offered") and q in ("לא", "ממש לא", "לא עכשיו"):
             s.stage = "open"
             return Plan(scripted="בסדר. מה מעניין אותך לדעת עליי?")
         if s.stage == "studio" and re.search("אוזניות|מוצר אחר|להחליף דוגמה", q):
@@ -131,9 +132,24 @@ class Showcase(Director):
         if re.search("אחריות|משלוח", q):
             answer = self.shop_faq.answer(q) or self.shop_faq.exact("יש אחריות?" if "אחריות" in q else "כמה עולה משלוח?")
             return Plan(scripted=answer)
+        if re.search(r"תקציב|שקל|עד [0-9]|גג |מקסימום", q) or s.tries.get("budget") == s.turn - 1:
+            amounts = number_words(q)
+            if len(amounts) == 1 and not re.search(r"לא |שעות|דקות|חודשים|טלפון|\d{5}", q) and 0 < amounts[0] < 10000:
+                budget = amounts[0]
+                if budget < office.price:
+                    return Plan(scripted=f"הדגם הכי זול אצלנו עולה {office.price:g} שקלים. לא הייתי מציעה לך לחרוג מהתקציב.")
+                if budget < travel.price:
+                    noisy = s.stage == "travel"
+                    s.stage = "office"
+                    tradeoff = "אבל הוא לא כולל את סינון הרעשים שרצית" if noisy else "ויש לו מיקרופון מתכוונן"
+                    return Plan(scripted=f"הדגם המשרדי עולה {office.price:g} שקלים, {tradeoff}. כבל למחשב מתאים לך?")
+                if s.stage == "travel":
+                    return Plan(scripted=f"דגם הנסיעות מתאים לתקציב שלך. הוא עולה {travel.price:g} שקלים, כולל סינון רעשים.")
+                return Plan(scripted="שני הדגמים בתקציב. איפה יהיה לך יותר שימוש באוזניות?")
         if re.search(r"\b(?:ה?יקר[הותים]*|זול[הותים]*|ה?תקציב)\b", q):
+            s.tries["budget"] = s.turn
             if s.stage == "travel":
-                return Plan(scripted=f"אפשר לחסוך {travel.price - office.price:g} שקלים עם הדגם המשרדי, אבל הוא עם כבל. עד כמה חשוב לך סינון הרעש?")
+                return Plan(scripted=f"אפשר לחסוך {travel.price - office.price:g} שקלים עם הדגם המשרדי, אבל הוא עם כבל. מה התקציב שלך?")
             return Plan(scripted=f"הדגם המשרדי עולה {office.price:g} שקלים. איזה סכום נוח לך להוציא?")
         if "לא" in q.split() and not re.search(r"לא (?:ב)?(?:נסיעות|עבודה|משרד|רכבת)", q):
             return Plan(scripted="מה פחות מתאים לך, המחיר או הדגם עצמו?")
@@ -145,8 +161,9 @@ class Showcase(Director):
             key = "office" if office_use else "travel"
             s.stage = key
             item = models[key]
-            question = "כבל למחשב מתאים לך?" if office_use else "מה אורך הנסיעה שלך?"
-            return Plan(scripted=f"{item.name} עולות {item.price:g} שקלים. {item.benefit} {question}")
+            if office_use:
+                return Plan(scripted=f"הייתי הולכת על הדגם המשרדי. יש לו מיקרופון מתכוונן והוא עולה {item.price:g} שקלים. כבל למחשב מתאים לך?")
+            return Plan(scripted=f"אז כדאי לשקול את דגם הנסיעות. יש לו סינון רעשים והוא עולה {item.price:g} שקלים. זה בתקציב שלך?")
         if "כבל" in q and "כן" in q.split() and s.stage == "office":
             s.stage = "done"
             return Plan(scripted="אז הדגם המשרדי מתאים. כאן הייתי מבקשת אישור להזמנה, אבל זו רק הדגמה.")
@@ -154,7 +171,7 @@ class Showcase(Director):
             if s.stage in models:
                 return Plan(scripted=f"{models[s.stage].name} עולות {models[s.stage].price:g} שקלים.")
             return Plan(scripted=f"אוזניות משרד עולות {office.price:g} שקלים, ואוזניות נסיעה {travel.price:g}. איפה הן ישמשו אותך יותר?")
-        if s.stage in models and (_YES.match(q) or "שעה" in q or "דקות" in q or "לקנות" in q):
+        if s.stage in models and (_YES.match(q) or "לקנות" in q):
             s.stage = "done"
             return Plan(scripted="כאן הייתי מסכמת את הבחירה ומבקשת אישור לפני הזמנה. בהדגמה לא מתבצעת רכישה.")
         if "אוזני" in q:

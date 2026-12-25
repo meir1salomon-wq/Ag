@@ -222,3 +222,16 @@ async def test_only_selected_asr_is_downloaded_once(monkeypatch, tmp_path):
     for fast in [False, False, True, True, False]:
         await lite.prepare(cache, fast)
     assert calls == ["/he", "/fast"]
+
+
+@pytest.mark.parametrize(("budget", "result"), [("שלוש מאות", "249"), ("מאתיים", "לחרוג"), ("450 שקל", "399")])
+async def test_budget_after_price_objection(budget, result):
+    with closing(Store()) as store:
+        c = lite.demo("voice", store)
+        c.strict = True
+        c.opening()
+        await answer(c, "תמכרי לי אוזניות")
+        assert "399" in await answer(c, "אני בעיקר ברכבת")
+        assert "תקציב" in await answer(c, "יקר לי")
+        assert result in await answer(c, budget)
+        assert not c.state.actions
