@@ -337,6 +337,8 @@ class Sales:
         return self._story_line(key, "say"), self._story_line(key, "ask")
 
     def _story_line(self, key: str, part: str) -> str:
+        if key == "fact" and part == "say" and (self.s.tries.get("poor") or set(self.s.moments) & {"hard", "pain", "loss", "split"}):      # סתימה מהבוקר. לא "מעולה"
+            return self.line("heard")
         options = STORIES.get(key, {}).get(part)
         return self.fill(self._pick(f"story_{key}_{part}", options)) if options else ""
 

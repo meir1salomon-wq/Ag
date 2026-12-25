@@ -461,6 +461,9 @@ class Orders:
         if not s.name and not skip_name and s.tries.get("name", 0) < 2:
             return self._ask("name", lead)
         if s.phone:
+            if s.diet and not any(s.diet in f"{p.name} {p.details}" for p in self.b.products if p.id in s.basket) and not s.tries.get("diet"):      # ביקש בלי גלוטן, ובסל עוגה רגילה
+                s.tries["diet"] = 1
+                lead = f"{lead} {self.line('order_diet', diet=s.diet)}".strip()
             return self._check(lead)
         if skip_phone or s.tries.get("phone", 0) >= 3:
             s.tries["no_details"] = 1

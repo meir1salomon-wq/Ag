@@ -9,6 +9,7 @@ from .. import signals
 from ..business import Problem, Step
 from ..knowledge import roots, tokens
 from ..plan import Plan
+from .facts import fact
 
 _LOST = rx(r"לא (?:יודעת?|רוא(?:ה|ים)|מוצאת?|מבינה?|בטוחה?|מכירה?|הבנתי|מצליחה?|הצלחתי|ברור|זוכרת?)|(?<![א-ת])(?:איפה|מאיפה|לאן|איזה|באיזה|איזו|איך|מה זה|מהו|ל?מה הכוונה|מה זאת אומרת|מה כוונתך)(?![א-ת])|התבלבלתי|מבולבלת?|"
            r"יש (?:פה |כאן |שם |לי )*(?:הרבה|מלא|המון|כמה|מיליון)(?: [א-ת]+)? ?(?:נוריות|נורות|כבלים|חוטים|קופסאות|מכשירים|כפתורים|שקעים|חורים)?")
@@ -124,6 +125,10 @@ class Support:
         works, still = verdict is True, verdict is False       # "עדיין לא עובד" הוא לא סתם "לא"
         if verdict is None:
             verdict = signals.yes_no(text)
+        if verdict is None and not (did or doing) and "question" not in sig and s.tries.get("fact", 0) < 3 and (told := fact(text)) and told.sure and len(text.split()) <= 6:      # "אני בפתח תקווה", "2012": פרט, ולא תשובה למה שביקשנו לבדוק
+            s.tries["fact"] = s.tries.get("fact", 0) + 1
+            s.learned.append(("עוד פרט", text.strip(" .,!")))
+            return Plan(lead=self.line("noted_echo", it=told.echo) if told.echo else self.line("heard"), scripted=" ".join(re.split(r"(?<=[.!?])\s+", self.fill(part))[-1:]), again=True)
         lost = bool(sig & {"question", "lost"}) or bool(_LOST.search(text))
         if "what_now" in sig or still and _IN_USE.search(text):      # "חיברתי, מה עכשיו?"
             lost = False

@@ -26,6 +26,7 @@ class State:
     delivery: str = ""                # pickup | delivery
     ship_to: str = ""                 # הכתובת למשלוח
     look: str = ""                    # צבע או מידה, במילים של הלקוח
+    diet: str = ""                                                 # "בלי גלוטן". נאמר שוב כשמסכמים את ההזמנה
     order_notes: list[str] = field(default_factory=list)           # תנאים ובקשות על ההזמנה. הצוות בודק אותם לפני התשלום
     order_turn: int = 0               # באיזה תור נאמר הסיכום. "כן" הוא אישור רק מיד אחריו
     recap: str = ""                   # הסיכום שהלקוח כבר שמע
