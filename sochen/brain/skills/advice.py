@@ -15,7 +15,7 @@ from ..catalog import mentions
 from ..discovery import PEOPLE
 from ..knowledge import tokens
 from ..plan import Plan
-from .orders import _SHIPPING_COST, _TOTAL, approval, instead, look_of, quote
+from .orders import TAKING_IT, _SHIPPING_COST, _TOTAL, approval, instead, look_of, quote
 
 # "תקציב של", "לא יותר מ": אחרי אלה גם מספר בלי "שקל" הוא כסף. אחרי "עד" ו"יש לי" לא: "עד 4 אנשים", "יש לי 100 מגה"
 _LIMIT = rx(r"[בהל]?תקציב(?: שלי| שלנו| שלי הוא)?(?: הוא| זה| של| עד| בערך| סביב| בסביבות| איזה)*|מקסימום|גג|(?:לא|בלי|אין) (?:[א-ת]+ ){0,2}(?:יותר מ|לעבור את ה?|לחרוג מ)|"
@@ -331,7 +331,7 @@ class Advice:
             words = set(tokens(text)) - set(tokens(self.b.category))
             score = [len(words & set(tokens(f"{x.fits} {x.benefit} {x.details}"))) + 2 * any(self._means(text, m) for m in x.match) for x in pair]
             p = pair[score.index(max(score))] if max(score) and score.count(max(score)) == 1 else None
-            if p and not approval(text):
+            if p and not approval(text) and not TAKING_IT.search(text):
                 s.choices, s.focus, s.recommended = [], p.id, p.id
                 return Plan(scripted=f"{self.line('choice_pick', name=p.name)} {self._because(p, text, words)}".strip(), ask=self.line("how_sounds" if self.b.goal == "book" else "choice_ok"))
         if not p:

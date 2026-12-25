@@ -17,6 +17,7 @@ from .. import signals
 from ..business import Product, _num
 from ..calendar import when_phrase
 from ..catalog import Mention, amount, corrects, mentions, only
+from ..discovery import kinds
 from ..knowledge import tokens
 from ..plan import Plan
 from .details import _CALL_ME
@@ -62,6 +63,7 @@ _TAKES = rx(r"(?:(?:רוצה|רוצים|רציתי|צריכה?|צריכים|אש
 _TAKING = rx(r"(?<![א-ת])(?:רוצה|רוצים|מחפשת?|מחפשים|תביא[יו]?|אקח|ניקח|לוקחת?|להזמין|לקנות|תזמינ[יו]|תזמין|יש לכם)(?![א-ת])")
 _SOME = rx(r"אקח|ניקח|לוקחת?|לוקחים|קחי?|תביא[יו]?|תרשמ[יו]|תרשום|רוצה|רוצים|צריכה?|צריכים")
 _STRONG = rx(r"לוקחת?|לוקחים|אקח|ניקח|תביא[יו]?|תזמינ[יו]|תזמין|להזמין|מזמינה?|מזמינים|לקנות|לרכוש|קונה|תרשמ[יו]|תרשום|הולכת? על|הולכים על|נלך על|אלך על|סוגר|תשלח[יו]?")
+TAKING_IT = rx(r"(?<!אם )(?<!אם אני )(?:אקח|ניקח|לוקחת?|לוקחים|בוחרת?|בחרתי|הולכת? על|הולכים על|נלך על|אלך על|סוגרת? על|נסגור על|תזמינ[יו]|תזמין|להזמין|תשלח[יו]?|תביא[יו]?|תרשמ[יו]|תרשום|מזמינה?|קונה|רוצה|רוצים|מעדיפה?|נראה לי|יאללה|אז)(?: [א-ת]+){0,2} (?:את |על )?ה[א-ת]{2,}")
 _CHANGE = rx(r"לשנות|לתקן|להחליף|לעדכן|לערוך|טעיתי|תשנ[יו]|תשנה|תתקנ[יו]|תתקן|תעדכנ[יו]|תעדכן|להוסיף משהו")
 _WRONG = rx(r"לא (?:נכו(?:ן|נה|נים)|מדויקת?|ככה)|טעות|טעית|שגויה?|התבלבלתם?")
 _THEY_AGREE = rx(r"(?:היא|הוא|הם|אשתי|בעלי|אמא|אבא|השותף|השותפה|אצלנו|כולם) (?:[א-ת]+ )?(?:אומרת?|אומרים|אמרה?|אמרו|אישרה?|אישרו|מסכימה?|מסכימים|הסכימה?|הסכימו|זורמ(?:ת|ים)|זורם|בעד|אהבה?|אהבו)|"
@@ -255,6 +257,21 @@ class Orders:
 
     # ---- לקרוא מה הוא רוצה
 
+    def _picked(self, text: str, sig: set[str]) -> Plan | None:
+        """"אני אקח את הפשוטות", "אז את הזול יותר": אמר במילים שלו איזה מאלה ששמע עליהם. ממשיכים עם זה, ולא ממליצים עליו שוב."""
+        s = self.s
+        told = [p for p in self.b.products if p.id in s.priced and not p.addon]
+        if len(told) < 2 or "question" in sig or "no" in sig or any(k.startswith("obj:") for k in sig) or not TAKING_IT.search(text) or mentions(self.b.products, text):
+            return None
+        words = set(tokens(text)) - set(tokens(self.b.category))
+        score = [len(words & set(tokens(f"{p.name} {p.fits} {p.details}"))) + 2 * any(self._means(text, m) for m in p.match) for p in told]
+        p = self._nth(text, told) or (told[score.index(max(score))] if max(score) and score.count(max(score)) == 1 else None)
+        if not p:
+            return None
+        s.focus = s.recommended = p.id
+        s.choices, s.service = [], p.id if p.minutes else s.service
+        return self._close(text, sig | {"buy"})
+
     def _start_order(self, text: str, sig: set[str]) -> Plan:
         """הלקוח רוצה להזמין. מה שנאמר, ואם לא נאמר אז מה שדיברנו עליו."""
         s = self.s
@@ -431,6 +448,10 @@ class Orders:
         if not s.basket:
             s.waiting = "pick"
             return Plan(scripted=f"{lead} {self.line('order_what')}".strip())
+        if q := self._must_know():
+            s.asked.append(q)
+            s.asking, s.waiting = self._open(q), "order_info"
+            return Plan(scripted=f"{lead} {self.fill(s.asking)}".strip())
         if self.b.delivery_fee is not None and not s.delivery:
             return self._ask_way(lead)
         if s.delivery == "delivery" and s.tries.get("address", 0) < 3 and not s.tries.get("address_ok"):
@@ -443,6 +464,20 @@ class Orders:
             s.tries["no_details"] = 1
             return Plan(scripted=f"{lead} {self.line('order_no_details')}".strip(), open=True)
         return self._ask("phone", lead)
+
+    def _must_know(self) -> str:
+        """עוגה ליום הולדת בלי תאריך היא לא הזמנה: השאלות של העסק שבלי התשובה עליהן אי אפשר להכין אותה, ועוד לא נענו."""
+        return next((q for q in self.b.discovery if q not in self.s.asked and kinds(q) & {"date", "people"} and self._open(q)), "")
+
+    def _collect_order_info(self, text: str, sig: set[str]) -> Plan | None:
+        """"לאיזה תאריך זה?" "לשישי": נרשם על ההזמנה, ונאמר בחזרה."""
+        s = self.s
+        if self._given & {"name", "phone"}:
+            return self._order_next(self._met() if "name" in self._given else self.line("got_details"))
+        noted = self._fact(text, sig, dates=True)
+        if noted is None and "no" not in sig and "unsure" not in sig:
+            s.order_notes.append(f"{s.asking} {text.strip(' .,!')}")
+        return self._order_next(noted or self.line("ack"))
 
     def _ask_way(self, lead: str = "") -> Plan:
         """לאסוף או לשלוח? מי שענה "כן" או "סבבה" נשאל בפעם השנייה שאלה של כן ולא."""
@@ -839,7 +874,8 @@ class Orders:
     def _order_text(self) -> str:
         s = self.s
         asked = [f"הלקוח שאל, ומחכה לתשובה: {s.owed}"] if s.owed else []
-        return "\n".join([f"{self._what_order()}. סך הכול {self._total()}.", *s.order_notes, *asked])
+        told = [f"{q.rstrip(' ?:')}: {a}" for q, a in s.learned if not any(a in n for n in s.order_notes)]      # "לאיזה תאריך זה? לשישי הקרוב"
+        return "\n".join([f"{self._what_order()}. סך הכול {self._total()}.", *s.order_notes, *told, *asked])
 
     def _after_order(self, text: str, sig: set[str], found: list[Mention]) -> Plan | None:
         """ההזמנה כבר אצל העסק, והלקוח נזכר במשהו: "אה, תוסיפי גם כיסוי"."""
@@ -925,6 +961,8 @@ class Orders:
             about = self.s.focus or self.s.recommended
             return "buy" if about and about in self.s.priced and not asks and amount(text) and _SOME.search(text) else ""
         for m in found:
+            if not m.full and not self.s.basket and self._must_know():      # "אני צריכה עוגה ליום הולדת": עוד לא אמרה איזו. קודם לאיזה תאריך ולכמה אנשים
+                return ""
             lead = re.split(r"[.!?]", text[:m.start])[-1]
             tail = text[m.end:]
             if m.model or re.search(r"(?<![א-ת])לא (?:רוצה|צריך|צריכה)", lead) or re.search(r"יש לי ", lead):

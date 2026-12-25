@@ -1,4 +1,5 @@
 """השאלות ששואלים כל עסק: חניה, תשלום, נגישות, ותק, משלוחים. לכולן יש תשובה מיד, בלי לחכות למודל.
+וגם השאלות של הענף שלו: קרטונים אצל מוביל, צום לפני ניתוח אצל וטרינר (asks בתוך kinds/).
 
 מה שהעסק כתב נאמר גם כשהשאלה מנוסחת במילים אחרות לגמרי. ומה שהוא לא כתב נאמר ביושר ובשם הדבר
 ("לגבי החניה, אברר"), והשאלה מגיעה לבעל העסק. הרשימה עצמה ב-playbooks/topics.yaml.
@@ -8,11 +9,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cache
 
 from ...hebrew.numbers import spell_digits
 from ...hebrew.parse import find_when
 from ...hebrew.patterns import rx
 from ...hebrew.places import place_in
+from ...kinds import kinds
 from ..calendar import hours_answer
 from ..knowledge import suited, tokens
 from ..plan import Plan
@@ -27,12 +30,23 @@ class Topic:
     says: re.Pattern
     written: str                  # ביטוי, "$what", או "-"
     goals: tuple[str, ...]
+    asked: tuple[str, ...]        # כך השאלה כתובה אצל עסקים
+    trade: bool = False           # שאלה של ענף אחד
 
 
-TOPICS_BY_KEY = {k: Topic(k, t.get("about", ""), rx(t["says"]), t.get("written") or t["says"], tuple(t.get("goals") or ())) for k, t in TOPICS.items()}
-_ASKED_AS = {k: [f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()] for k, t in TOPICS.items()}      # כך השאלה כתובה אצל עסקים
+_LETTERS = "(?:ו?[השבכלמ]|ו|ש[הבכלמ]|כש|מה|בה|כה)?"       # ב"עבודה בשבת" המילה היא "שבת"
+_NEXT_WORD = re.compile(r" (?=\((?:\?:|\?P<what>)(?!\[| ))|(?<=\}) (?=[א-ת])")
+
+
+def _topic(key: str, t: dict, trade: bool = False) -> Topic:
+    says = _NEXT_WORD.sub(f" {_LETTERS}", t["says"]) if trade else t["says"]      # "עובדים (?:לילה|שבת)" הוא גם "עובדים בלילה"
+    return Topic(key, t.get("about", ""), rx(says), t.get("written") or t["says"], tuple(t.get("goals") or ()), tuple(f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()), trade)
+
+
+TOPICS_BY_KEY = {k: _topic(k, t) for k, t in TOPICS.items()}
 _NOT_NOW = {"discount", "promo", "cancel", "billing", "problem", "ask_bot", "want_human", "compare"}
 _NO_SUCH = rx(r"^(?:אין|לא)(?![א-ת])|חינם|ללא עלות|בלי תוספת|כלול|כלולה|בתשלום|₪|שקל|שקלים")      # תשובה טובה גם ל"כמה עולה החניה?"
+_IF_IT = {"problem", "cancel", "billing"}                 # "מה קורה אם משהו נשבר?" היא שאלה, ולא תקלה
 _HAS_A_PRICE = {"parking", "delivery", "home_visit", "events"}
 _SHIPS = rx(r"(?:יש|עושים|עושה|מציעים|אפשר|ניתן|מה עם|אתם)(?: [א-ת]+){0,2} משלוח(?:ים)?|(?:שולחים|תשלחו|מביאים|תביאו|מגיע|מגיעים|יגיע|לשלוח)(?: [א-ת]+){0,2} (?:עד |ל)?(?:ה)?(?:בית|הביתה|אליי|אלינו|דלת)|"
             r"(?:שולחים|מגיעים|משלוחים|משלוח) (?:גם )?(?:ל|עד )[א-ת]+")
@@ -47,9 +61,14 @@ _LENGTHS = {15: "רבע שעה", 20: "עשרים דקות", 30: "חצי שעה",
             150: "שעתיים וחצי", 180: "שלוש שעות", 240: "ארבע שעות", 300: "חמש שעות", 360: "שש שעות", 480: "יום שלם"}
 
 
-def topic_of(text: str, goal: str = "") -> tuple[Topic, str] | None:
-    """על מה השאלה: (הנושא, המילה שהלקוח אמר כשיש כמה אפשרויות, כמו "ביט")."""
-    for t in TOPICS_BY_KEY.values():
+@cache
+def of_trade(kind: str) -> tuple[Topic, ...]:
+    return tuple(_topic(f"{kind}_{i}", a, trade=True) for i, a in enumerate(kinds()[kind].asks) if a.get("says")) if kind in kinds() else ()
+
+
+def topic_of(text: str, goal: str = "", kind: str = "") -> tuple[Topic, str] | None:
+    """על מה השאלה: (הנושא, המילה שהלקוח אמר כשיש כמה אפשרויות, כמו "ביט"). קודם השאלות של הענף, כי הן מדויקות יותר."""
+    for t in (*of_trade(kind), *TOPICS_BY_KEY.values()):
         if (not t.goals or not goal or goal in t.goals) and (m := t.says.search(text)):
             return t, next((x for x in m.groupdict().values() if x), "")
     return None
@@ -58,23 +77,24 @@ def topic_of(text: str, goal: str = "") -> tuple[Topic, str] | None:
 class Usual:
     def _is_usual(self, text: str) -> bool:
         """אחת השאלות ששואלים כל עסק: חניה, תשלום, שעות."""
-        return bool(topic_of(text, self.b.goal))
+        return bool(topic_of(text, self.b.goal, self.b.kind))
 
     def _usual(self, text: str, sig: set[str]) -> str:
         """תשובה לשאלה ששואלים כל עסק. ריק כשזו שאלה אחרת, או כשזה בדיוק מה שהעסק עושה."""
         b = self.b
-        if sig & _NOT_NOW:
+        hit = topic_of(text, b.goal, b.kind)
+        if sig & (_NOT_NOW - _IF_IT if hit and hit[0].trade else _NOT_NOW):
             return ""
         if (b.goal == "order" or b.delivery_fee is not None) and (said := self._about_shipping(text)):
             return said
-        if not (hit := topic_of(text, b.goal)):
+        if not hit:
             return ""
         topic, what = hit
         if topic.key == "events" and b.calendar.get("people") and not re.search("אירוע|לסגור", text):      # "לעשות אצלכם יום הולדת" במסעדה הוא שולחן
             return ""
         if "price_question" in sig:                          # "כמה עולה החניה?" נענית ב"יש חניה חינם", ולא במחירון
             said = self._wrote(topic, what, text) or self._somewhere(topic, what, text)
-            if _NO_SUCH.search(said):
+            if _NO_SUCH.search(said) or said and topic.trade and not self._named(text, sure=True):
                 return self._once(self.fill(said), text)
             if topic.key not in _HAS_A_PRICE or self._named(text, sure=True):
                 return ""
@@ -87,8 +107,12 @@ class Usual:
             return self._once(self.fill(said), text)
         if own and (said := own(text, what)):
             return said
-        core = set(tokens(f"{b.category} {b.name} {' '.join(p.name for p in b.products)}"))      # סוכן ביטוח לא עונה "לגבי ביטוח, אברר"
-        if not topic.about or core & set(tokens(what or topic.about)):
+        asked = set(tokens(what or topic.about))
+        if topic.trade:                                      # "אתם גם אורזים?", כש"שירות אריזה" כתוב במחירון
+            ours = any(asked <= set(tokens(f"{p.name} {' '.join(p.match)}")) for p in b.products)
+        else:                                                # סוכן ביטוח לא עונה "לגבי ביטוח, אברר"
+            ours = asked & set(tokens(f"{b.category} {b.name} {' '.join(p.name for p in b.products)}"))
+        if not topic.about or ours:
             return ""
         self.s.tries["usual"] = self.s.tries.get("usual", 0) + 1
         named, _, general = topic.about.partition(" | ")     # "תשלום במזומן", ומי ששאל "איך משלמים?" שומע "אמצעי התשלום"
@@ -100,9 +124,9 @@ class Usual:
         found = self._pattern(topic, what)
 
         def about_it(q: str, a: str) -> bool:                # "אפשר בתשלומים?" לא נענית ב"אין תשלום על הציוד"
-            same = topic_of(q, self.b.goal)
+            same = topic_of(q, self.b.goal, self.b.kind)
             return bool(same and same[0] is topic and (not what or same[1] in ("", what) or what in a)) or bool(found and found.search(a))
-        for asks in (text, *_ASKED_AS[topic.key]):
+        for asks in (text, *topic.asked):
             q, a = self.know.match(asks, rules=False)
             if a and about_it(q, a) and (asks is text or (not what or what in a) and not self.know.rival(text, q, a)):
                 return a

@@ -30,6 +30,9 @@ _ANY = set(tokens("""שירות שירותים מנוי מנויים חבילה 
 # למי זה: "תספורת לילדים" היא לא "תספורת גברים". אבל "שני מבוגרים וילד" זה רק כמה באים
 WHOM = rx(r"(?:ילדים|ילדות|ילדה?|תינוקות|תינוקת?|פעוטות|נוער|נערים|נערות|גברים|גבר|נשים|אישה|מבוגרים|קשישים|קשישות|גיל השלישי|כלות|כלה|חתנים|חתן|הריון|היריון|כלבים|חתולים|גורים|סטודנטים|חיילים)(?![א-ת])")
 _INCLUDES = re.compile(r"(?<![א-ת])(?:כולל|כוללת|כוללים|כלול|כלולה|כלולים|יחד עם|ביחד עם)(?![א-ת])")
+# "ועם הסרה?", "זה כולל התקנה?"
+_WITH_IT = rx(r"^(?:ו|אז |וזה |זה |גם |המחיר )*(?:עם|כוללת?|ומה עם|מה עם|וכולל)(?: גם| את)? ?(?P<what>ה?[א-ת]{3,}(?: [א-ת]{2,}){0,2})\s*\?*$")
+_NOT_IN = rx(r"(?<![א-ת])(?:לא|בלי|ללא|בתוספת|בנפרד)(?![א-ת])")
 _MONEY = rx(r"₪|שקל|חינם|(?:בלי|ללא) (?:תוספת|עלות|תשלום|חיוב)|כלול(?:ה|ים|ות)?(?![א-ת])|מחיר|עולה|עולים|עלות|הצעה|הנחה|ריבית")
 _YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח)[,.] (?!אבל|רק|ו)")
 
@@ -100,6 +103,16 @@ class PriceList:
             return ""
         s.focus = named[0].id
         return f"{'כן' if named[0].free == bool(free) else 'לא'}, {named[0].spoken}."
+
+    def _with_it(self, text: str) -> str:
+        """"ועם הסרה?", "זה כולל את ההתקנה?": על מה שמדברים עליו עכשיו. מה שכתוב שהוא כלול, כלול."""
+        if not (m := _WITH_IT.search(text)):
+            return ""
+        s, what = self.s, roots(m["what"])
+        if inside := next((x for x in self._sentences() if _INCLUDES.search(x) and what <= roots(x)), ""):
+            return self._once(self.fill(inside), text)
+        now = next((p for key in (s.service, s.focus, s.recommended) for p in self.b.products if p.id == key and p.details), None)
+        return f"{self.line('price_included')} {self.fill(now.details)}" if now and what and what <= roots(now.details) and not _NOT_IN.search(now.details) else ""
 
     def _other_price(self, text: str, sig: set[str]) -> Plan | None:
         """שאלו כמה עולה משהו שאין במחירון."""

@@ -423,7 +423,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if sense.clear(sig) or not words or words <= 2 and sig & {"yes", "no", "greeting_only"} or self.s.waiting in ("who", "phone_ok", "info") \
                 or self.s.waiting in ("name", "phone") and (words <= 3 or find_phone(text)):
             return sense.Reading()
-        if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or topic_of(text, self.b.goal)):
+        if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._is_usual(text)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
         r = sense.read(text, self.s.mode, sig)
         if r.sure and r.sure.key in ("busy", "busy_now", "far", "later", "tried", "competitor") and "question" not in sig and self._meant(text):
@@ -1098,7 +1098,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return self._arrival(text) or (self._known_answer(asked[0], signals.detect(asked[0]) | {"question"}) if len(asked) == 1 and len(asked[0].split()) >= 3 else "")
         if known := self.know.exact(text):
             return self._once(self.fill(known), text)
-        if confirmed := self._confirm(text) or self._is_it_free(text):
+        if confirmed := self._confirm(text) or self._is_it_free(text) or self._with_it(text):
             return confirmed
         if "discount" in sig and self.s.waiting in ("slot", "people", "name", "phone", "phone_ok") and not self.know.search(text, must="הנח"):
             self.s.objections["discount"] = self.s.objections.get("discount", 0) + 1      # באמצע קביעת תור לא מתחילים לשכנע מחדש
@@ -1410,7 +1410,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if told and (recap or _TOLD_PRICE.search(text)):     # "כמה אמרת?"
             hits = told[:2]
         else:
-            about = [p for p in priced if p.id == self.s.focus]
+            now = self.s.service if self.s.waiting or self.s.booked else ""      # "כמה זה עולה?", כשכבר קובעים תור ללק ג'ל
+            about = [p for p in priced if p.id == (now or self.s.focus)]
             if self.b.goal == "order" and (exact := [m.one for m in mentions(priced, text) if m.one and m.sure]):      # "כמה עולה אייפון 15?", כשיש גם "אייפון 15 פרו"
                 return self._price_again(exact[:1]) if len(exact) == 1 and exact[0] in told else ", ו".join(p.spoken for p in exact[:3]) + "."
             called = priced_thing(text)[1]                   # "כמה עולה המגבר?": כך קוראים לזה הלקוחות, והעסק כתב את זה ליד המוצר

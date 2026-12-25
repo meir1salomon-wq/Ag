@@ -44,6 +44,7 @@ class Mention:
     count: int | None = None
     sure: bool = True             # נאמר שם העצם עצמו ("אייפון"), ולא רק מילה מתוך השם ("הפרו")
     model: str = ""               # "אייפון 14": מספר שאין לאף מוצר שלנו
+    full: bool = True             # נאמר השם כולו. "עוגה ליום הולדת" היא עוד לא "עוגת שוקולד ליום הולדת"
 
     @property
     def one(self) -> Product | None:
@@ -160,10 +161,11 @@ def mentions(products: list[Product], text: str, picking: bool = False) -> list[
         items = [p for p in products if found.get(p.id) == span]
         said = [w for w in words[i:i + span] if w.text not in ("ה", "של", "עם")]
         whole = [p for p in items if len(names[p.id]) == len(said)]
+        full = bool(whole)
         sure = any(_same(names[p.id][0], w, True) for p in items for w in said)
         if not whole and not sure:                           # "את ה-15": זה בלי ה"פרו"
             whole = [p for p in items if len(names[p.id]) == len(said) + 1]
-        m = Mention(whole or items, first.start, words[i + span - 1].end, sure=sure)
+        m = Mention(whole or items, first.start, words[i + span - 1].end, sure=sure, full=full)
         i += span
         if len(m.items) > 1 and i < len(words) and words[i].digits and not text[m.end:words[i].start].strip("- ") and _numbered(m.items, names) \
                 and not (i + 1 < len(words) and words[i + 1].text in _NOT_COUNT | _EACH):

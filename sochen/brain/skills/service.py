@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ...hebrew.patterns import rx
+from .. import signals
 from ..business import Product
 from ..plan import Plan
 from .advice import FINER, SPECIAL
@@ -345,7 +346,11 @@ class Service:
             return Plan(scripted=self.line("praise" if s.tries["praise"] == 1 else "praise_again"), open=True)
         if "account" in sig and "existing" not in sig and not s.client and "question" in sig and "לקבל" not in text and (hit := topic_of(text)) and hit[0].key == "invoice":
             return None                                      # "אפשר חשבונית?" של מי שעוד לא קנה
-        kind = next((k for k in ("lost_item", "account") if k in sig), "") or ("request" if "request" in sig and _MINE.search(text) else "")
+        ordered = bool(signals.ORDERED.search(text)) and self.b.goal != "book"
+        kind = next((k for k in ("lost_item", "account") if k in sig), "") or ("request" if "request" in sig and (_MINE.search(text) or ordered) else "")
+        if kind == "request" and ordered:                    # "הזמנתי עוגה לשישי, אפשר לשנות את הכיתוב?": אם זה אפשרי, ומי מסדר את זה
+            s.mode, s.client, s.topic = "service", True, text[:200]
+            return self._escalate(None, kind, lead=self.fill(self.know.answer(text)))
         if not kind or self.know.answer(text):
             return None
         s.mode, s.client = "service", True

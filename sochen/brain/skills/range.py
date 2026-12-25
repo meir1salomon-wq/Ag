@@ -14,7 +14,6 @@ from ..business import Product
 from ..catalog import mentions
 from ..knowledge import _FRAME, _LIGHT, stem, tokens
 from .pricelist import _ENDS
-from .usual import topic_of
 
 _BY_THE_WAY = r"(?: גם| בכלל| אולי| במקרה| פה| שם| כאן| אצלכם| אצלך| איזה| איזשהו| איזושהי| סוג של| את)*"
 _TRADE = (r"(?:מתקינ|מתקנ|קונ|משכיר|מלמד|מטפל|מנק|מצלמ|בונ|צובע|מספר|גוזר|מחליפ|מרכיב|מוביל|מאמנ|אופ|מבשל|מייצר|מדפיס|תופר|מארגנ|בודק|מייבא|מייעצ|מלוו|מבטח|מתווכ|מאלפ|מגדל|משפצ|"
@@ -52,7 +51,7 @@ class Range:
     def _thing(self, text: str, answer: str) -> str:
         """הדבר שהוא שאל עליו ושאנחנו עושים, כשהוא לא במחירון: "טסט". אחרי זה לא שואלים אותו "מה צריך לעשות באוטו?"."""
         what, words = self._asked_for(text)
-        if not words or _NO.match(answer) or topic_of(text, self.b.goal) or any(x.sure for x in mentions(self.b.products, what)):
+        if not words or _NO.match(answer) or self._is_usual(text) or any(x.sure for x in mentions(self.b.products, what)):
             return ""
         return what
 

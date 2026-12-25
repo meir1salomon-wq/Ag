@@ -62,13 +62,14 @@ class Facts:
         if "?" in text or long > 14 or sig & _HEAVY or {x for x in sig if not x.startswith(("life:", "mood:"))} - _QUIET:
             return None
         found = fact(text)
-        if not (found and found.sure) and self._unclear(sig):
+        when = find_when(text, self.now()) if dates or self._dated else None
+        dated = bool(when and (when.day or when.days or when.week_offset))
+        if not (found and found.sure or dated) and self._unclear(sig):
             return None                                     # אולי הוא התקדם או היסס, ולא רק סיפר
         there, echo = bool(found), found.echo if found else ""
         if plain and not self._dated and (long > 9 if echo else long > 5 and not (self.fixes and WRONG.search(text))):
             return None
-        when = find_when(text, self.now()) if dates or self._dated else None
-        if when and (when.day or when.days or when.week_offset):
+        if dated:
             there, echo = True, when_phrase(when, self.now())
         if not there:
             return None

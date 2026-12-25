@@ -80,10 +80,10 @@ class Details:
     def _question(self, what: str) -> str:
         """השאלה שמבקשת פרט, לפי ההקשר: בביטול מנוי שואלים על שם החשבון, ולא "על איזה שם לרשום"."""
         key = f"ask_{what}"
-        if what in ("name", "phone") and self.s.did("cancel"):
+        if what in ("name", "phone") and (self.s.tries.get("old_order") or any(signals.ORDERED.search(x) for x in self.said)):
+            key += "_order"                                  # "על איזה שם ההזמנה?", ולא "על שם מי החשבון?"
+        elif what in ("name", "phone") and self.s.did("cancel"):
             key += "_cancel"
-        elif what == "name" and self.s.tries.get("old_order"):
-            key += "_order"
         elif what == "name" and (self.s.other or "gift" in self.s.themes):
             key += "_other"
         return self.line(key)

@@ -9,7 +9,7 @@ import pytest
 from conftest import ROOT, Call, says
 from sochen.brain.business import load, load_all
 from sochen.brain.playbook import TOPICS
-from sochen.brain.skills.usual import _ASKED_AS, topic_of
+from sochen.brain.skills.usual import TOPICS_BY_KEY, topic_of
 
 SHOPS = {p.parent.name: load(p) for p in (ROOT / "tests/businesses").glob("*/business.yaml")}
 ALL = load_all(ROOT / "businesses") | SHOPS
@@ -60,7 +60,7 @@ def test_the_ways_people_ask(key):
 
 def test_every_topic_knows_its_own_question():
     """מה שכתוב ב-q הוא גם מה שבעל עסק היה כותב, אז חייבים לזהות אותו."""
-    for key, asks in _ASKED_AS.items():
+    for key, asks in ((k, t.asked) for k, t in TOPICS_BY_KEY.items()):
         goal = (TOPICS[key].get("goals") or ["book"])[0]
         assert [q for q in asks if not (hit := topic_of(q, goal)) or hit[0].key != key] == [], key
 
