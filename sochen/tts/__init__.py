@@ -52,7 +52,10 @@ class Engine(Protocol):
     def voices(self) -> list[str]: ...
 
     def synthesize(self, text: str, voice: str, listener: str | None, speed: float) -> np.ndarray:
-        """``listener`` הוא מין הלקוח ("m", "f" או None): "לך" נשמע אחרת לגבר ולאישה."""
+        """``listener`` הוא מין הלקוח ("m", "f" או None): "לך" נשמע אחרת לגבר ולאישה.
+
+        למנוע שיש לו גם ``draft`` באותה חתימה, ו-``quick`` שונה מאפס, זה מה שרץ כשלקוח מחכה.
+        """
 
 
 class Mouth:
@@ -64,6 +67,7 @@ class Mouth:
         self._turns: dict[str, int] = {}
         self._pool = ThreadPoolExecutor(1, "tts")
         self._disk = ThreadPoolExecutor(1, "tts-save")
+        self.drafts: dict[str, tuple] = {}                   # נאמר מהר בשיחה, ומחכה להקלטה באיכות מלאה אחריה
         self._live = 0                      # כמה משפטים של שיחות חיות ממתינים כרגע
         self.on_call: Callable[[], bool] = lambda: False      # יש עכשיו שיחה. ההכנה מראש מפנה לה את המעבד
         if folder:
@@ -113,9 +117,10 @@ class Mouth:
         while len(self._memory) > self.keep:
             self._memory.popitem(last=False)
 
-    def _make(self, text: str, voice: str, listener: str | None, speed: float) -> np.ndarray:
+    def _make(self, text: str, voice: str, listener: str | None, speed: float, quick: bool = False) -> np.ndarray:
         t = time.perf_counter()
-        made = np.asarray(self.engine.synthesize(text, voice, listener, speed), np.float32)
+        read = self.engine.draft if quick else self.engine.synthesize
+        made = np.asarray(read(text, voice, listener, speed), np.float32)
         audio = resample(trim(made, self.engine.rate), self.engine.rate, self.rate)
         log.debug("הוקראו %.1f שניות תוך %.2f: %s", len(audio) / self.rate, time.perf_counter() - t, text)
         return audio
@@ -125,14 +130,17 @@ class Mouth:
         key = self._key(text, voice, listener, speed)
         if (ready := self._recall(key)) is not None:
             return ready
+        quick = bool(getattr(self.engine, "quick", 0))
         self._live += 1
         try:
-            audio = await asyncio.get_running_loop().run_in_executor(self._pool, self._make, text, voice, listener, speed)
+            audio = await asyncio.get_running_loop().run_in_executor(self._pool, self._make, text, voice, listener, speed, quick)
         finally:
             self._live -= 1
         if keep:
             self._remember(f"{key}-0", audio)
-            if self.folder:
+            if quick:
+                self.drafts[f"{key}-0"] = (text, voice, listener, speed)
+            elif self.folder:
                 self._disk.submit(self._write, f"{key}-0", audio)
         return audio
 
@@ -160,7 +168,11 @@ class Mouth:
 
         שיחה חיה תמיד קודמת: כל עוד יש כזאת מכינים לכל היותר משפט אחד בדקה.
         """
-        made, phrases, loop = 0, list(phrases), asyncio.get_running_loop()
+        made, phrases = 0, list(phrases)
+        while self.drafts:
+            key, what = next(iter(self.drafts.items()))
+            await self._record(key, *what)
+            self.drafts.pop(key, None)
         for take in range(TAKES):
             for p in phrases:
                 key = f"{self._key(p.text, voice, p.listener, speed * p.pace)}-{take}"
@@ -170,11 +182,15 @@ class Mouth:
                     if path := self._file(key):
                         path.touch()                 # עדיין בשימוש. מה שנשאר מאחור הוא ניסוחים ישנים, ואותם prune ימחק
                     continue
-                since = loop.time()
-                while self._live or self.on_call() and loop.time() - since < 60:
-                    await asyncio.sleep(0.2)
-                audio = await loop.run_in_executor(self._pool, self._make, p.text, voice, p.listener, speed * p.pace)
-                self._remember(key, audio)
-                await loop.run_in_executor(self._disk, self._write, key, audio)
+                await self._record(key, p.text, voice, p.listener, speed * p.pace)
                 made += 1
         return made
+
+    async def _record(self, key: str, *what) -> None:
+        loop = asyncio.get_running_loop()
+        since = loop.time()
+        while self._live or self.on_call() and loop.time() - since < 60:
+            await asyncio.sleep(0.2)
+        audio = await loop.run_in_executor(self._pool, self._make, *what)
+        self._remember(key, audio)
+        await loop.run_in_executor(self._disk, self._write, key, audio)

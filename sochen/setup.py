@@ -44,7 +44,11 @@ class Source:
 
 
 EARS = Source("ivrit-ai/whisper-large-v3-turbo-ct2", "72ad623a37947395efcc3933132353790e5a12f5", ("*",), 1.6, "model.bin")
-VOICE = Source("notmax123/BlueV3-onnx", "main", ("onnx/*", "voices/*", "frontend/*"), 0.8, "onnx")
+# רק מה שנחוץ לעברית. בלי מודל ההגייה המקורי (1.2 ג'יגה) וכלי השפות האחרות
+VOICE = Source("notmax123/BlueV3-onnx", "e9fbcd90b01e0f265c176ce00533bb14fc329944",
+               ("onnx/[!r]*", "voices/*"), 0.4, "onnx/vector_estimator.onnx")
+# איך קוראים כל מילה. גרסה מכווצת של אותו מודל: פחות מאלפית המילים נקראת אחרת, ברבע מהזיכרון והזמן
+READING = Source("notmax123/RenikudPlus", "679c56ca449d41873fb8ff7711ddf7563d28198f", ("model_int8.onnx",), 0.3, "model_int8.onnx")
 
 
 class SetupError(RuntimeError):
@@ -386,13 +390,14 @@ class Setup:
 
     def missing(self) -> list[str]:
         """אילו קבצים עוד לא ירדו. המודל של Ollama נבדק בנפרד, מול Ollama עצמו."""
-        return [sid for sid, src in (("ears", EARS), ("voice", VOICE)) if not (self.folder(sid) / src.proof).exists()]
+        need = (("ears", self.folder("ears"), EARS), ("voice", self.folder("voice"), VOICE), ("voice", self.folder("voice") / "reading", READING))
+        return list(dict.fromkeys(sid for sid, folder, src in need if not (folder / src.proof).exists()))
 
     def snapshot(self) -> dict:
         return {"running": self.running, "error": self.error, "steps": [asdict(s) for s in self.steps],
                 "machine": self.machine.line() if self.machine else "", "problem": self.machine.problem if self.machine else "",
                 "why": self.choice.why if self.choice else "", "model": next(iter(self.models), "") if self.choice else "",
-                "size": round(EARS.size + VOICE.size + self.choice.size, 1) if self.choice else 0, "free": round(self.machine.free, 1) if self.machine else 0,
+                "size": round(EARS.size + VOICE.size + READING.size + self.choice.size, 1) if self.choice else 0, "free": round(self.machine.free, 1) if self.machine else 0,
                 "speed": asdict(self.speed) | {"total": self.speed.total, "wait": self.speed.wait, "verdict": self.speed.verdict} if self.speed else None}
 
     def _tick(self) -> None:
@@ -420,11 +425,11 @@ class Setup:
             self.look()
             if self.machine.problem:
                 raise SetupError(self.machine.problem)
-            need = sum(src.size for sid, src in (("ears", EARS), ("voice", VOICE)) if sid in self.missing()) + self.choice.size
+            need = sum(src.size for sid, src in (("ears", EARS), ("voice", VOICE), ("voice", READING)) if sid in self.missing()) + self.choice.size
             if self.machine.free < need + 2 and self.missing():
                 raise SetupError(f"צריך כ-{need + 2:.0f} ג'יגה פנויים בדיסק, ויש {self.machine.free:.0f}. פנו מקום ונסו שוב.")
             await self._do("ears", self._ears)
-            await self._do("voice", lambda s: download(VOICE, self.folder("voice"), s, self._tick, self.hub))
+            await self._do("voice", self._voice)
             await self._do("brain", self._brain)
             if check:
                 await self._do("check", lambda s: self._check(s, check))
@@ -451,6 +456,11 @@ class Setup:
                 small.touch()
             except (ValueError, OSError, struct.error) as e:       # המודל המקורי נשאר ועובד, רק בזיכרון גדול יותר
                 log.warning("המודל לא כווץ: %s", e)
+
+    async def _voice(self, step: Step) -> None:
+        folder = self.folder("voice")
+        await download(READING, folder / "reading", step, self._tick, self.hub)
+        await download(VOICE, folder, step, self._tick, self.hub)
 
     async def _brain(self, step: Step) -> None:
         llm = self.cfg.llm

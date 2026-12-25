@@ -181,7 +181,8 @@ def test_this_machine_is_recognised(tmp_path):
 
 def full(tmp_path, fake, monkeypatch, check=None, free=100, machine=None, **kw):
     monkeypatch.setattr(setup, "EARS", Source("org/ears", "a", ("*.bin",), 0.01, "model.bin"))
-    monkeypatch.setattr(setup, "VOICE", Source("org/voice", "a", ("onnx/*",), 0.01, "onnx"))
+    monkeypatch.setattr(setup, "VOICE", Source("org/voice", "a", ("onnx/*",), 0.01, "onnx/a.onnx"))
+    monkeypatch.setattr(setup, "READING", Source("org/reading", "a", ("*.bin",), 0.01, "model.bin"))
     cfg = load_config(tmp_path)
     cfg.llm.url = fake
     seen = []
@@ -196,6 +197,8 @@ def test_whole_installation(tmp_path, fake, monkeypatch):
     s, seen = full(tmp_path, fake, monkeypatch, check)
     assert not s.error and [x.state for x in s.steps] == ["done"] * 4 and ["working", "waiting", "waiting", "waiting"] in seen
     assert (tmp_path / "models/whisper-he/model.bin").exists() and (tmp_path / "models/blue/onnx/a.onnx").exists() and not s.missing()
+    (tmp_path / "models/blue/reading/model.bin").unlink()
+    assert s.missing() == ["voice"]                             # מי שהתקין גרסה קודמת מקבל את החלק החדש במסך ההתקנה
     cfg = load_config(tmp_path)
     assert cfg.llm.model == "gemma4:12b" and cfg.stt.device == "cuda" and cfg.stt.precision == "int8_float16"
     assert s.snapshot()["speed"]["total"] == 0.9 and "זה מהיר" in s.snapshot()["speed"]["verdict"]

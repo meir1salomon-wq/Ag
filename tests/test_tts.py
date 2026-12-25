@@ -113,6 +113,22 @@ def test_preparing_waits_for_a_live_call(tmp_path):
     assert asyncio.run(run()) == (True, 1) and [x[0] for x in engine.made] == ["שלום.", "כתובת."]
 
 
+def test_a_waiting_customer_hears_a_quick_draft_and_the_full_recording_is_made_later(tmp_path):
+    class Quick(Engine):
+        quick = 5
+
+        def draft(self, text, voice, listener, speed):
+            return self.synthesize(text + " (מהר)", voice, listener, speed)
+    engine = Quick()
+    mouth = Mouth(engine, tmp_path)
+    first = asyncio.run(mouth.say("רשמתי, מחר בשש.", "noa", keep=True))
+    asyncio.run(mouth.say("רשמתי, דנה.", "noa"))                                    # עם שם של לקוח: לא נשמר ולא מוקלט שוב
+    assert [x[0] for x in engine.made] == ["רשמתי, מחר בשש. (מהר)", "רשמתי, דנה. (מהר)"] and not list(tmp_path.glob("*.opus"))
+    asyncio.run(mouth.prepare([], "noa"))
+    assert engine.made[2:] == [("רשמתי, מחר בשש.", None, 1.0)] and len(list(tmp_path.glob("*.opus"))) == 1
+    assert pitch(asyncio.run(mouth.say("רשמתי, מחר בשש.", "noa"))) != pitch(first) and not mouth.drafts
+
+
 def test_old_wordings_are_deleted_first(tmp_path):
     mouth = Mouth(Engine(), tmp_path)
     asyncio.run(mouth.prepare([Phrase("ניסוח ישן."), Phrase("ניסוח חדש.")], "noa"))

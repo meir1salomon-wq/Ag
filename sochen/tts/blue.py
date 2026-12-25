@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+DRAFT = 5                 # צעדים למשפט שהלקוח מחכה לו. ברור באותה מידה, ומוכן מהר יותר בשליש
 _HINT = {None: 0, "m": 1, "f": 2}
 FEMALE = ("noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara")
 MALE = ("adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel")
@@ -27,9 +28,17 @@ class Blue:
         with contextlib.redirect_stdout(io.StringIO()):          # הספרייה מדפיסה למסך בכל טעינה
             self._tts = BlueTTS(onnx_dir=str(self.folder / "onnx"), style_json=str(self._path(self.voices()[0])),
                                 providers=["CUDAExecutionProvider", "CPUExecutionProvider"] if gpu else None)
-            self._g2p = self._tts.tts.g2p
-            self._g2p._load_renikud().niqqud = "use"             # מילה שנכתבה עם ניקוד נקראת לפי הניקוד
+        from renikud_onnx import G2P
+        self._g2p = self._tts.tts.g2p
+        self._g2p.renikud = G2P(self.reading(self.folder), niqqud="use")      # מילה שנכתבה עם ניקוד נקראת לפי הניקוד
         self.rate = self._tts.sample_rate
+        self.quick = 0 if gpu else min(DRAFT, steps)
+
+    @staticmethod
+    def reading(folder: Path) -> Path | None:
+        """המודל שיודע איך קוראים כל מילה. בהתקנות ישנות הוא יושב במקום אחר, בגרסה הכבדה."""
+        places = (Path(folder) / "reading" / "model_int8.onnx", Path(folder) / "frontend" / "renikud" / "model.onnx")
+        return next((p for p in places if p.exists()), None)
 
     def _path(self, voice: str) -> Path:
         return self.folder / "voices" / f"{voice}.json"
@@ -54,7 +63,11 @@ class Blue:
             self._g2p.target_speaker = _HINT[listener]
             return self._g2p.phonemize(text, lang="he")
 
-    def synthesize(self, text: str, voice: str, listener: str | None, speed: float) -> np.ndarray:
+    def draft(self, text: str, voice: str, listener: str | None, speed: float) -> np.ndarray:
+        """משפט שהלקוח מחכה לו עכשיו."""
+        return self.synthesize(text, voice, listener, speed, self.quick)
+
+    def synthesize(self, text: str, voice: str, listener: str | None, speed: float, steps: int = 0) -> np.ndarray:
         audio, _ = self._tts.synthesize(self.phonemes(text, voice, listener), lang="he", style=self._style(voice), speed=speed,
-                                        total_step=self.steps, cfg_scale=self.cfg, text_is_phonemes=True, normalize_text=False)
+                                        total_step=steps or self.steps, cfg_scale=self.cfg, text_is_phonemes=True, normalize_text=False)
         return audio

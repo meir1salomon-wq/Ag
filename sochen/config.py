@@ -41,7 +41,7 @@ class Stt:
 @dataclass
 class VoiceConfig:
     folder: str = "models/blue"
-    steps: int = 8                           # יותר צעדים = איכות גבוהה יותר ואיטי יותר
+    steps: int = 8                           # יותר צעדים = איכות גבוהה יותר ואיטי יותר. בשיחה חיה בלי כרטיס מסך: 5 לכל היותר
     gpu: bool = False
 
 

@@ -196,7 +196,7 @@ class App:
         from .tts import Mouth
         from .tts.blue import Blue
         folder = self.cfg.path(self.cfg.voice.folder)
-        if not (folder / "onnx").exists():
+        if not (folder / "onnx").exists() or not Blue.reading(folder):
             raise Missing("הקול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
         return Mouth(Blue(folder, self.cfg.voice.steps, gpu=self.cfg.voice.gpu), self.cfg.data / "voice")
 
@@ -284,7 +284,8 @@ class App:
 
     def finished(self, conv: Conversation, result: dict) -> None:
         self.publish("ended", id=conv.id, business=conv.b.id, outcome=result.get("outcome"))
-        if conv.state.booked:                                   # מועד נתפס, אז מעכשיו מציעים מועדים אחרים
+        # מועד נתפס, אז מעכשיו מציעים מועדים אחרים. ומה שנאמר בחופזה מוקלט שוב, באיכות מלאה, לפעם הבאה
+        if conv.state.booked or getattr(self.mouth, "drafts", None):
             self.prepare_soon()
         self.spawn(self._study(conv.b))                         # הסיכום של השיחה דחק מהזיכרון של המודל את המידע של העסק
         if url := conv.b.webhook:
