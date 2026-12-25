@@ -56,8 +56,8 @@ class Transport(Protocol):
 class Tempo:
     """קצב השיחה, בשניות. ערכים נמוכים עונים מהר יותר אבל עלולים להתפרץ."""
     peek: float = 0.19            # שקט שאחריו מתחילים לתמלל, עוד לפני שהוחלט שהלקוח סיים
-    notice: float = 0.096          # קול של הלקוח באמצע דברי הסוכן: אחרי כמה זמן הסוכן מנמיך מעט
-    barge: float = 0.16           # ואחרי כמה הוא נעצר ומקשיב. ההמשך נשמר, למקרה שזה היה רק "אהה"
+    notice: float = 0.25          # קול של הלקוח באמצע דברי הסוכן: אחרי כמה זמן הסוכן מנמיך מעט
+    barge: float = 0.45           # ואחרי כמה הוא נעצר ומקשיב. ההמשך נשמר, למקרה שזה היה רק "אהה"
     barge_opening: float = 1.1    # בפתיחה יש גילוי נאות, אז "הלו?" קצר לא עוצר אותה
     filler: float = 1.1           # שתיקה שאחריה נאמרת מילת גישור, אם עוד אין תשובה
     filler_slow: float = 0.6      # אותו דבר כשהמודל איטי ממילא, ואז אין טעם לחכות
@@ -76,6 +76,8 @@ class VoiceSession:
         self.conv, self.stt, self.mouth, self.out = conv, stt, mouth, transport
         self.tempo = tempo or Tempo()
         self._clock = asyncio.get_running_loop().time
+        if conv.llm is None and hasattr(mouth, "ready"):
+            conv.director.ready = self._ready
         self.ear = Ear(vad or Vad())
         self.player = Player(self._send, transport.rate, transport.lead)
         self.recorder = Recorder(recording) if recording else None
@@ -545,6 +547,10 @@ class VoiceSession:
                 filler.cancel()
             self.player.add(louder(audio, self.conv.state.loud), self.mouth.rate, part, self._breath(), answer=say.source != "lead")
             self._ending = part[-1:]
+
+    def _ready(self, text: str) -> bool:
+        agent, who = self.conv.b.agent, self.conv.state.address
+        return all(self.mouth.ready(self.conv.speech(x), agent.voice, who, agent.speed * pace(x) * self.conv.state.pace) for x in split_sentences(text))
 
     def _breath(self) -> float:
         """הרווח לפני המשפט הבא. קצר אחרי פסיק, ארוך יותר אחרי נקודה, ואף פעם לא בדיוק אותו דבר."""

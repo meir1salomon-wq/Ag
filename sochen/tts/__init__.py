@@ -31,6 +31,11 @@ TAKES = 3
 _TO_YOU = re.compile(r"[א-ת]ך(?![א-ת])|[א-ת]{2}ת(?![א-ת])")
 
 
+def spoken_to(text: str, listener: str | None) -> str | None:
+    """למי זה נאמר, אם זה משנה את ההקראה."""
+    return listener if _TO_YOU.search(text) else None
+
+
 @dataclass(frozen=True)
 class Phrase:
     """משפט להקראה מראש."""
@@ -65,14 +70,17 @@ class Mouth:
             folder.mkdir(parents=True, exist_ok=True)
 
     def _key(self, text: str, voice: str, listener: str | None, speed: float) -> str:
-        who = listener if _TO_YOU.search(text) else None
-        return hashlib.sha1(f"{self.engine.name}|{text}|{voice}|{who}|{speed:.3f}".encode()).hexdigest()[:20]
+        return hashlib.sha1(f"{self.engine.name}|{text}|{voice}|{spoken_to(text, listener)}|{speed:.3f}".encode()).hexdigest()[:20]
 
     def _file(self, key: str) -> Path | None:
         return self.folder / f"{key}.opus" if self.folder else None
 
     def _has(self, key: str) -> bool:
         return key in self._memory or bool(f := self._file(key)) and f.exists()
+
+    def ready(self, text: str, voice: str, listener: str | None = None, speed: float = 1.0) -> bool:
+        """האם זה כבר הוקלט, ויישמע בלי המתנה."""
+        return self._has(f"{self._key(text, voice, listener, speed)}-0")
 
     def _recall(self, key: str) -> np.ndarray | None:
         """משפט שכבר הוקרא. אם יש לו כמה הקלטות, בכל פעם נשמעת אחרת."""

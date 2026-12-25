@@ -15,7 +15,7 @@ from .brain.business import Business, BusinessError, load
 from .brain.calendar import is_open
 from .brain.conversation import Conversation
 from .brain.llm import LLM
-from .brain.phrases import predictable
+from .brain.rehearse import rehearsed
 from .brain.prompt import system_prompt
 from .brain.said import said
 from .config import Config
@@ -116,7 +116,7 @@ class App:
         self.spawn(self._wake())
         self.spawn(asyncio.to_thread(said, self.cfg.data / "cache" / "said.bin"))
         await self._load_models()
-        await self._prepare()
+        self._soon = self.spawn(self._prepare())
 
     async def _wake(self) -> None:
         if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
@@ -213,7 +213,9 @@ class App:
             return
         self.mouth.on_call = lambda: bool(self.live)
         for b in list(self.businesses.values()):
-            made = await self.mouth.prepare(predictable(b), b.agent.voice, b.agent.speed)
+            taken = {heads: self.store.taken(b.id, heads=heads) for heads in (True, False)}
+            phrases = await asyncio.to_thread(rehearsed, b, lambda _, heads=True, taken=taken: taken[heads], stop=lambda: bool(self.live))
+            made = await self.mouth.prepare(phrases, b.agent.voice, b.agent.speed)
             if made:
                 log.info("%s: הוכנו מראש %d משפטים", b.name, made)
         self.mouth.prune(200 + 60 * len(self.businesses))            # עסק אחד צריך בערך 30 מגה
@@ -282,6 +284,8 @@ class App:
 
     def finished(self, conv: Conversation, result: dict) -> None:
         self.publish("ended", id=conv.id, business=conv.b.id, outcome=result.get("outcome"))
+        if conv.state.booked:                                   # מועד נתפס, אז מעכשיו מציעים מועדים אחרים
+            self.prepare_soon()
         self.spawn(self._study(conv.b))                         # הסיכום של השיחה דחק מהזיכרון של המודל את המידע של העסק
         if url := conv.b.webhook:
             self.spawn(self._tell(url, conv))
@@ -375,6 +379,8 @@ class App:
             if cleaned != datetime.now().date():
                 cleaned = datetime.now().date()
                 await asyncio.to_thread(self._purge)
+                if rounds > 1:                                  # יום חדש, ו"מחר בתשע" הוא כבר מועד אחר
+                    self.prepare_soon()
             try:
                 await self._call_due()
             except Refused as e:

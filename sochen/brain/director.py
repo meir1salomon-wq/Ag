@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import random
 import re
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -222,6 +223,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self._used: dict[str, int] = {}
         self._last: dict[str, str] = {}                     # הניסוח האחרון שנבחר, כדי שלא יחזור מיד
         self._given: set[str] = set()                       # פרטים שהלקוח מסר בתור הזה
+        self.ready: Callable[[str], bool] | None = None      # האם משפט כבר מוקלט. נקבע רק כשההקראה איטית
         self.alone = False                                  # אין מודל שפה: מה שלא הובן צריך לברר עם הלקוח
         self.heard = sense.Reading()                        # מה המאגר אומר על התור הזה, כשהכללים לא בטוחים
         self._turn: tuple[str, set[str], tuple] | None = None      # נקודת החזרה, אם המודל הבין אחרת
@@ -242,7 +244,10 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         """משפט מוכן, מתוך השורות של העסק או מתוך ספר השיחה הכללי."""
         if key == "ack" and self._heavy():
             key = "ack_plain"                                # "מעולה!" למי שהאינטרנט שלו נפל נשמע כמו מישהו שלא הקשיב
-        return self.fill(self._pick(key, self._wordings(key)), **kw)
+        options = self._wordings(key)
+        if self.ready and len(options) > 1:                  # מחשב חלש: בין ניסוחים שווים, עדיף אחד שכבר מוקלט ונשמע מיד
+            options = [x for x in options if x != self._last.get(key) and self.ready(self.fill(x, **kw))] or options
+        return self.fill(self._pick(key, options), **kw)
 
     def _wordings(self, key: str) -> list[str]:
         options = self.b.lines.get(key) or LINES[key]
