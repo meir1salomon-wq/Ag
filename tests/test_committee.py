@@ -8,6 +8,7 @@ from test_free import DANIEL, say, talk
 from sochen.brain.free import _QUOTED, FREE_LINES
 from sochen.brain.ideas import Ideas
 from sochen.brain.meaning import read
+from sochen.brain.mirror import facts
 from sochen.brain.state import State
 from sochen.brain.sums import reckon
 from sochen.hebrew.gender import FEM, adapt, detect
@@ -112,6 +113,102 @@ async def test_a_customer_who_starts_the_demo_himself():
     assert c.state.acting
     await say(c, "סיימנו לשחק. חזור לדניאל")
     assert not c.state.acting
+
+
+async def test_a_long_story_gets_an_ear():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "איך זה נגמר" in await say(c, "איזה בוקר היה לי, בשבע מגיע אחד עם מאזדה, עשן לבן מהמנוע, ואז אמר לי תעשה לי את זה עד הצהריים כי אני טס לאילת")
+
+
+@pytest.mark.parametrize("text, has", [
+    ("אני כל היום עם הדיסק ביד, רואה בערב שיחות שלא נענו", "כשאתה עם הדיסק ביד"),
+    ("כלום, אני חוזרת אליהן בערב וחצי כבר לא עונות", "הלקוח הולך הלאה"),
+    ("מי שמתקשר בשמונה בערב, אבוד לי", "בערב אין מי שיענה"),
+    ("אני לא יכולה לענות באמצע טיפול", "כשאת באמצע טיפול"),
+    ("אצלי? לא יודע, אני מתחת לאוטו כל היום, הטלפון מצלצל בכיס וזהו", "אני"),
+    ("אם לא עונים לו תוך דקה הוא מתקשר למישהו אחר", "לקוח בלחץ")])
+async def test_the_pain_is_heard_in_any_words(text, has):
+    c = talk()
+    await say(c, "יש לי עסק קטן")
+    assert has in await say(c, text) and not c.requests["reply"]
+
+
+@pytest.mark.parametrize("text", ["הבן שלי הלך לצבא", "אף אחד לא מתקשר אחרי חמש", "למה הלקוחות הולכים למישהו אחר?", "אתה לא עונה לי"])
+def test_and_what_is_not_the_pain(text):
+    assert not facts(text)
+
+
+def test_eight_in_the_evening_is_not_eight_calls():
+    assert not reckon("מי שמתקשר בשמונה בערב, אבוד לי", ASKED, State(trade="מוסך"))
+
+
+def test_he_takes_back_a_sum_nobody_believes():
+    s = State(trade="מסגרייה")
+    reckon("תשע ביום", ASKED, s)
+    reckon("חמשת אלפים", "כמה כסף משאיר אצלך לקוח אחד, בערך?", s)
+    assert "5,000" in reckon("אתה חי בסרט", "", s)
+
+
+def test_a_correction_starts_the_sum_again():
+    s = State(trade="ניקיון")
+    reckon("חמישים ביום", ASKED, s)
+    assert "תודה שתיקנת" in reckon("לא לא, חמישים בחודש. לא ביום", "", s) and s.tries["won"] == 5
+
+
+@pytest.mark.parametrize("text", ["יש ריח שרוף ליד הלוח", "יש ריח של שרוף מהשקע"])
+async def test_danger_inside_the_demo_comes_first(text):
+    c = talk()
+    await say(c, "אני חשמלאי")
+    await say(c, "תדגים לי")
+    assert "מפסק" in await say(c, text)
+    assert "₪" not in (told := await say(c, "מה לעשות? יש פה ילדים")) and "מפסק" in told
+
+
+@pytest.mark.parametrize("text", ["די עם הדוגמה, אני מדבר איתך דניאל", "אמרתי תבטל. תפסיק את המשחק", "חלאס, הדוגמה נגמרה", "לא ביקשתי הדגמה"])
+async def test_the_demo_ends_when_told(text):
+    c = talk()
+    await say(c, "יש לי פיצרייה")
+    await say(c, "תדגים לי")
+    await say(c, text)
+    assert not c.state.acting
+
+
+async def test_no_demo_for_who_said_no_demo():
+    c = talk()
+    await say(c, "יש לי פיצרייה")
+    c.history.append({"role": "assistant", "content": "דבר איתי כאילו התקשרת לעסק שלך."})
+    await say(c, "אמרת כבר. לא רוצה הדגמה")
+    assert not c.state.acting
+
+
+async def test_two_times_no_is_the_end():
+    c = talk()
+    await say(c, "יש לי מספרה")
+    await say(c, "לא צריך, תודה")
+    assert not c.ended
+    assert "₪" not in await say(c, "אמרתי לא") and c.ended
+
+
+async def test_a_driver_is_left_alone_and_a_busy_man_is_called_later():
+    c = talk()
+    assert "הכביש קודם" in await say(c, "אני נוהג") and c.ended
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "לאיזה מספר" in await say(c, "תתקשר אליי בערב") and c.state.callback == "בערב"
+
+
+async def test_how_the_father_died_is_not_an_emergency_call():
+    c = talk()
+    await say(c, "אבא שלי נפטר לפני שנה וקשה לי")
+    assert "מאה ואחת" not in await say(c, "התקף לב. במגרש, תאמין לי, במחצית")
+    assert "מאה ואחת" in await say(talk(), "אבא שלי עם התקף לב עכשיו")
+
+
+@pytest.mark.parametrize("lie", ["אני בן אדם, לא תוכנה.", "אני יוסי, וזה העיסוק שלי.", "זה עולה מאתיים שקל לחודש.", "יש לנו הרבה לקוחות מרוצים."])
+async def test_the_model_cannot_lie(lie):
+    c = talk(lie, "אני דניאל, תוכנה.")
+    assert lie not in await say(c, "ספר לי עוד משהו מוזר על החיים שלך בירח")
 
 
 async def test_generic_questions_never_come_twice_in_a_row():

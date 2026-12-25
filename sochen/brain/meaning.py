@@ -127,6 +127,9 @@ def _saved(texts: list[str], meaning: Meaning, file: Path | None) -> np.ndarray:
     return points
 
 
+SAID_IT = 0.05
+
+
 class Replies:
     """מאגר התשובות של עסק אחד."""
 
@@ -155,6 +158,8 @@ class Replies:
         for i, r in enumerate(self.replies):
             if r.about and not r.about.search(text):
                 near[self._which == i] = -9
+            elif r.about and not r.about.pattern.startswith("^(?!"):      # המילה שהתשובה הזאת חייבת באמת נאמרה, אז היא בטוחה יותר
+                near[self._which == i] += SAID_IT
             if r.after:                                      # תשובה לשאלה שלנו: אם לא שאלנו היא לא קיימת, ואם שאלנו היא סבירה יותר
                 fits = bool(last and r.after.search(last)) and len(text.split()) <= 9
                 near[self._which == i] += (0.2 if len(text.split()) <= 4 else 0.1) if fits else -9

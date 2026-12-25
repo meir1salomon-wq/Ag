@@ -33,6 +33,9 @@ _SMOKE = rx(r"(?:עולה|יוצא|יש|מלא|נכנס|מעלה|מוציא|מו
 # "יש ריח של שרוף מהשקע", "יוצאים ניצוצות מהלוח"
 _SPARKS = rx(r"(?:ריח (?:[א-ת]+ )?(?:של )?(?:שרוף|חרוך|שריפה)|ניצוצות|ניצוץ|פיצפוצים|מפצפצת?|השחירה?|שחור)(?: [א-ת]+){0,4}? ?(?:מ|ב|על |ליד )?(?:ה)?(?:שקע|שקעים|לוח ה?חשמל|ארון ה?חשמל|תקע|מפסק|חוט|חוטי|חיווט)|"
              r"(?:מהשקע|השקע|מהתקע|לוח החשמל|ארון החשמל|הלוח חשמל|הארון חשמל|המפסק)(?: [א-ת]+){0,4}? (?:ריח (?:של )?(?:שרוף|חרוך|שריפה)|ניצוצות|ניצוץ|מפצפצת?|השחירה?|שחור|מסריח)")
+_SMELL = rx(r"ריח (?:[א-ת]+ ){0,2}?(?:של )?(?:שרוף|חרוך|שריפה)|ניצוצות|ניצוץ|(?:נשרף|שרוף|שרופה) (?:ה|לי |לי ה)?(?:לוח|שקע|תקע)")
+_BOARD = rx(r"(?:ה)?לוח(?! שנה| מודעות)|חשמל|(?:ה)?שקע|(?:ה)?נתיך|(?:ה)?פקק|(?:ה)?ארון")          # "יש ריח שרוף ליד הלוח": לא כולם אומרים "לוח חשמל"
+_WHAT_NOW = rx(r"מה (?:אני )?(?:לעשות|עושים|עושה)|להוריד|לכבות|להרים|להחזיר|לגעת|לנתק|(?:ה)?מפסק|(?:ה)?ילדים|מסוכן|בטוח|לצאת|לחכות|עדיין|מתחזק")
 # סימנים שבהם לא מחכים לתור גם עם חיה (לפי הרשימה של איגוד הווטרינרים האמריקאי, AVMA)
 _VETS = rx(r"וטרינר")
 _PET_NOW = rx(r"(?:בלע|בלעה) (?:לי |לנו )?משהו|(?:בלע|בלעה|אכל|אכלה|לקק|ליקק|ליקקה|לעס|לעסה) (?:[א-ת]+ ){0,3}?(?:רעל|שוקולד|ענבים|צימוקים|כדור|כדורים|תרופה|תרופות|אקמול|סוללה|עצם|גרב|אקונומיקה|חומר ניקוי|מסטיק)|(?<![א-ת])(?:הורעלה?|הרעלה|נדרסה?|דרסו)(?![א-ת])|"
@@ -86,8 +89,10 @@ class Safety:
         """המשפט האחד שאסור לטעות בו."""
         key = "despair" if _DESPAIR.search(text) else "life" if _life_now(text) else next((k for k, p in (("gas", _GAS), ("fire", _FIRE), ("smoke", _SMOKE)) if _burning(p, text)), "")
         own = self._own_emergency(text)
-        if not key and _burning(_SPARKS, text):
+        if not key and (_burning(_SPARKS, text) or _burning(_SMELL, text) and _BOARD.search(f"{text} {self.b.category} {self.b.name}")):
             return self._sparks()
+        if not key and not own and self.s.turn - self.s.tries.get("sparks", -9) <= 3 and _WHAT_NOW.search(text) and "price_question" not in sig:      # "מה לעשות? יש פה ילדים"
+            return Plan(scripted=self.line("emergency_electric_more"), open=True, again=True)
         if not key and _VETS.search(f"{self.b.name} {self.b.category}") and _burning(_PET_NOW, text) and not (_CONTEXT.search(text) or "price_question" in sig):
             return self._pet_now(text, own)
         if not key and not own:
@@ -109,6 +114,7 @@ class Safety:
     def _sparks(self) -> Plan:
         """ריח שרוף או ניצוצות מהחשמל. קודם שלא ייגע ושיתנתק, ואצל מי שזה המקצוע שלו ממשיכים משם לתיקון."""
         s, said = self.s, self.line("emergency_electric")
+        s.tries["sparks"] = s.turn
         self._alarm(self.said[-1], "ריח שרוף או ניצוצות מהחשמל. דחוף")
         if not (self.fixes and "sales" in self.b.modes) or s.waiting:
             return Plan(scripted=said, open=True, again=True)

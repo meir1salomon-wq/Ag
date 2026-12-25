@@ -121,7 +121,7 @@ def test_other_numbers_are_not_a_sum(text, last):
 
 async def test_a_written_answer_is_said_at_once_and_only_once(bank):
     c = talk("זה מהמודל.", "וגם זה מהמודל.", replies=bank)
-    said = [await say(c, "מה הסיכון שלי פה?") for _ in range(len(bank.find("מה הסיכון שלי פה?")[0].say) + 1)]
+    said = [await say(c, "מה הסיכון שלי פה?") for _ in range(len(bank.find("מה הסיכון שלי פה?")[0].say) + 2)]
     assert len(set(said)) == len(said) and "מודל" in said[-1] and "מודל" not in said[0]
 
 
@@ -269,7 +269,7 @@ async def test_the_model_never_leaves_the_sale_hanging():
     c = talk("אני עונה ומעביר הלאה.")
     await say(c, "יש לי מוסך")
     c.state.tries["back"] = 9                                # השאלות שלו נגמרו, והמודל עונה
-    assert (await say(c, "ואתה מסתדר עם לקוחות מוזרים?")).endswith("בלי מענה ביום, בערך?")
+    assert (await say(c, "הלקוחות שלי אנשים מוזרים")).endswith("?")
 
 
 async def test_the_agents_own_name_is_not_the_customers():

@@ -73,6 +73,8 @@ def detect(text: str) -> str | None:
         return MASC
     words = _WORD.findall(text)
     votes = {MASC: 0, FEM: 0}
+    if re.search(r"(?:^|[ ,.])(?:כן,? |שלום,? )?מדברת [א-ת]{2,}", text) and not re.search(r"(?:את|היא|מי|לא|שאת|אשתי) מדברת", text):      # "שלום חמוד, מדברת רותי"
+        votes[FEM] += 1
     if (m := _JOB.search(text)) and m[1] not in _NOT_A_JOB:
         votes[FEM] += 1
     for i, w in enumerate(words):
