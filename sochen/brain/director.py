@@ -14,10 +14,11 @@ from typing import Any
 
 from ..hebrew import gender as gender_mod
 from ..hebrew.holidays import eve, holiday
-from ..hebrew.names import KNOWN, name_gender
+from ..hebrew.names import ALSO_WORDS, KNOWN, name_gender
 from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import asks_for, find_email, find_name, find_phone, find_when, number_words
 from ..hebrew.patterns import rx
+from ..hebrew.places import PLACE
 from ..hebrew.register import one_opener
 from . import examples, manners, sense, signals, stories
 from .business import Business, Product, _num, fill
@@ -27,6 +28,7 @@ from .guard import unwritten, written
 from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
+from .said import ordinary
 from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, THANKS_ONLY, Details
@@ -150,6 +152,11 @@ _BOOKING = rx(r"פנוי(?:ה|ים|ות)?|תור(?:ים)?|מקום|מועד(?:י
 _AVAILABLE = rx(r"(?:יכולה?|פנויה?|מגיעה?|נוח לי|מסתדר לי|מתאים לי|אפשרי לי) (?:[א-ת]+ )?(?:רק |לי )?(?:ב|אחרי|אחה)|רק (?:ב|אחרי )(?:בקרים|בוקר|ערב|ערבים|צהריים|יום|ימי|סוף|אמצע|ה?עבודה)")
 
 
+_DO_YOU = rx(r"(?<![א-ת])(?:אתם|יש לכם|יש אצלכם)(?![א-ת])")      # "אתם עושים טסט?": גם זה משהו שבאים בשבילו
+# "עורך דין" ו"תביעה" הם איום אצל כל עסק, חוץ ממי שזו העבודה שלו: משרד עורכי דין, סוכנות ביטוח
+_LEGAL = rx(r"(?<![א-ת])(?:עורכי? דין|עורך דין|עורכת דין|עו[\"״]ד|תביעה|תביעות)(?![א-ת])")
+
+
 class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
@@ -158,6 +165,11 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
         self.offered = " ".join([*business.facts(), business.about, business.pitch, business.cancel_policy, *business.arguments.values()])      # מה שהעסק מבטיח, בלי צעדי התקלות
         self.know = Knowledge(business.facts(), [(q, a) for q, a in business.faq], business.policies)
         self.vocabulary = set(tokens(" ".join(business.facts())))
+        words = [(set(tokens(f"{p.name} {' '.join(p.match)}")), set(tokens(f"{p.name} {' '.join(p.match)} {p.fits} {p.details}"))) for p in business.products]
+        self._told_apart = {w for i, (own, _) in enumerate(words) for w in own if not any(w in every for j, (_, every) in enumerate(words) if j != i)}      # המילים שמבדילות בין השירותים
+        self._things = set(tokens(" ".join([*(f"{p.name} {p.fits} {' '.join(p.match)}" for p in business.products), *(" ".join(match) for match, _ in business.needs),
+                                            *(f"{p.name} {' '.join(p.match)}" for p in business.problems), *(q for q, _ in business.faq if _DO_YOU.search(q))])))      # מה שבאים בשבילו
+        self._legal = bool(_LEGAL.search(" ".join((business.category, *business.facts()))))
         self.trade = set(tokens(" ".join([business.category, *business.discovery, *(q for q, _ in business.faq), *(f"{p.name} {p.fits} {p.details} {' '.join(p.match)}" for p in business.products),
                                           *(f"{p.name} {' '.join(p.match)} {' '.join(x.ask or x.action for x in p.steps)}" for p in business.problems)])))      # המילים של התחום
         noun = (re.findall(r"[א-ת]+", str(business.calendar.get("what", ""))) or [""])[0] if business.goal == "book" else ""
@@ -263,7 +275,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
 
     def _lead(self, status: str, notes: str = "") -> None:
         s = self.s
-        interest = s.topic or "; ".join(a for _, a in s.learned)
+        interest = "; ".join(dict.fromkeys(x for x in (s.topic, *(a for _, a in s.learned if a not in (s.topic or ""))) if x))
         self.store.save_lead(self.b.id, self.call_id, self.now(), phone=s.phone, name=s.name, email=s.email,
                              status=status, interest=interest[:300], notes=notes)
 
@@ -302,6 +314,10 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
         s.asked += [q for q in self.b.discovery if q not in s.asked and self.fill(q) in text]      # נשמעה, גם אם רק כי המודל לא שאל בעצמו
         told = set(number_words(text))
         s.priced += [p.id for p in self.b.products if p.id not in s.priced and (p.price in told if p.price else p.free and (p.spoken in text or p.at in text))]
+
+    def _we_asked(self) -> bool:
+        """האם המשפט האחרון שלנו היה שאלת בירור של העסק."""
+        return any(q and self.fill(q) in self.last_reply for q in (self.s.asking, *self.b.discovery))
 
     def _told(self, text: str, share: float = 0.8) -> bool:
         """האם את רוב זה כבר אמרנו בשיחה."""
@@ -344,7 +360,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
             sig.add("question")                              # "אמא שלי בת שבעים זה מתאים לה". אחרי המלצה, "זה מתאים לי" הוא הסכמה
         if self._about_hours(text) != text:
             sig.add("question")                              # "ובערב חג", אחרי ששאל אם פתוח מחר
-        if sig & {"bye", "leaving"} and _MOVE.search(text) and any(self.fill(q) in self.last_reply for q in self.b.discovery):
+        if sig & {"bye", "leaving"} and _MOVE.search(text) and self._we_asked():
             sig -= {"bye", "leaving"}                        # "מה מביא אותך לפילאטיס?" "אני צריך לזוז"
         if "bye" in sig and _JUST_THAT.match(text) and self.last_reply.rstrip().endswith("?") and "עוד משהו" not in self.last_reply[-40:]:
             sig -= {"bye"}                                   # "להפעיל לך את זה?" "כן, זה מה שרציתי לדעת"
@@ -357,7 +373,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
     def _detect(self, text: str) -> set[str]:
         """"להזמין שולחן" במסעדה ו"לתאם סיור" אצל קבלן הם "לקבוע תור": הכללים מכירים תור, והעסק קורא לזה בשם אחר."""
         plain = self._ours.sub(lambda m: re.sub(r"[א-ת]+$", lambda w: re.match(r"[ובלהמש]*?(?=[א-ת]{4})", w[0])[0] + "תור", m[0]), text) if self._ours else text
-        sig = signals.detect(plain)
+        sig = signals.detect(_LEGAL.sub("ייעוץ", plain) if self._legal else plain)
         if self.b.problems and "support" in self.b.modes and not sig & {"price_question", "discount", "buy", "promo", "what_offer", "obj:competitor", "cancel"} and not signals.IF.search(text) \
                 and any(len(m.split()) > 1 and self._means(text, m) for p in self.b.problems for m in p.match):
             sig.add("problem")                               # "האוטו לא מניע": העסק כתב את זה אצל התקלות שלו
@@ -629,11 +645,20 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
             return                                           # "משלוח", כשחיכינו לשם
         alone = alone or ordering and first in KNOWN and len(text.split()) <= 3
         nm = find_name(m[0]) if (m := _IN_NAME_OF.search(text)) and not s.name else find_name(named, asked=bool(s.waiting in ("name", "phone") or ph or alone) and not s.name and not busy)
-        if nm and (nm.split()[0] in KNOWN or stem(nm.split()[0]) not in self.vocabulary):      # "המחיר ומה כלול" הן מילים של העסק, ולא שם
+        if nm and not self._not_a_name(nm):
             if nm != s.name:
                 self._given.add("name")
             s.name = nm
             s.gender = s.gender or (None if s.other else name_gender(nm))      # השם יכול להיות של מי שבשבילו מתקשרים
+
+    def _not_a_name(self, said: str) -> bool:
+        """ביקשנו שם, ואמרו לנו "ברמת גן" או "המחיר ומה כלול". בפעם השנייה מאמינים גם לשם שהוא מילה רגילה."""
+        first, *rest = said.split()
+        if first in ALSO_WORDS:                              # "שני לילות", "בן חודשיים". "שני כהן" הוא שם
+            return bool(rest) and ordinary(rest[0])
+        if first in KNOWN:
+            return False
+        return bool(PLACE.search(said)) or stem(first) in self.vocabulary or self.s.tries.get("name", 0) < 2 and ordinary(first)
 
     def _must(self, text: str, sig: set[str]) -> Plan | None:
         """מצבים שבהם אין מקום לשיקול דעת של מודל."""

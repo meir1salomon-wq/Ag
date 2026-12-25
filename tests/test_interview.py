@@ -4,39 +4,14 @@ import re
 
 import pytest
 from conftest import Call
+from kinds_kit import HOURS, example, new
 
 from sochen.brain.business import BusinessError, load
 from sochen.kinds import kinds
 from sochen.server import editing, interview
 
-HOURS = {d: "09:00-19:00" for d in ("ראשון", "שני", "שלישי", "רביעי", "חמישי")} | {"שישי": "09:00-13:00"}
 CALLER = ["היי", "מה אתם עושים?", "כמה זה עולה?", "איפה אתם נמצאים?", "מתי אתם פתוחים?", "אתם עושים גם מוצרים לחלל?", "זה קצת יקר לי", "אפשר מחר בעשר?", "דנה לוי", "0521234567", "כן", "תודה, ביי"]
 LEFTOVER = re.compile(r"[${}<>]|None|nan|לדוגמה|\bTODO\b| ,| \.|\.\.(?!\.)")
-
-
-def new(root, key):
-    bid = editing.create(root, "", "העסק של דנה", "", key, "חברה לייעוץ ארגוני" if key == "other" else "")
-    return bid, editing.values(root, bid)
-
-
-def example(card, k):
-    """מה שבעל עסק היה עונה: הדוגמה שמופיעה מתחת לשאלה."""
-    match card["id"]:
-        case "agent":
-            return {"agent.name": "דניאל", "agent.voice": "daniel"}
-        case "place":
-            return {"area": k.area, "a": k.address}
-        case "delivery":
-            return {"ships": True, "fee": 30, "a": k.shipping}
-        case "services":
-            return {"products": [{**s, "on": True} for s in k.services]}
-        case "hours":
-            return {"calendar.hours": HOURS, "calendar.capacity": k.capacity.get("eg"), "calendar.cancel_hours": 24}
-        case "problems":
-            return {"ids": [o[0] for o in card["fields"][0]["options"]]}
-        case "person":
-            return {"handoff.phone": "0541234567"}
-    return {card["fields"][0]["key"]: card["eg"]}
 
 
 @pytest.mark.parametrize("key", list(kinds()))

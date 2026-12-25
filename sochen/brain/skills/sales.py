@@ -9,6 +9,7 @@ from ...hebrew.patterns import rx
 from .. import manners, signals, stories
 from ..business import Product, _num
 from ..catalog import mentions
+from ..discovery import COMMON, HOW_MANY, PEOPLE, SURE, joined, kind, led, parts, still_open
 from ..knowledge import tokens
 from ..calendar import when_phrase
 from ..plan import Note, Plan
@@ -16,7 +17,6 @@ from ..playbook import OBJECTIONS, STORIES
 from .details import WILL_RETURN
 from .orders import _ELSEWHERE, _TAKES, quote
 
-_WHY = rx(r"מה גרם|מה (?:ה|מ)?ביא|למה |מה הסיבה|מאיפה הגיע")
 # "הרופא המליץ לי", "אני רוצה לחזק את הרגליים", "יש לי פריצת דיסק": כבר אמר בשביל מה הוא כאן
 _TOLD_WHY = rx(r"(?:רופאה?|אורתופדי?ת?|פיזיותרפיסטי?ת?|מיילדת|פסיכולוגי?ת?)(?: של[יהו]| שלנו)? (?:המליצה?|אמרה?|שלחה?|הציעה?|ביקשה?)|כוא(?:ב|בת|בים|בות) לי|"
                r"יש לי (?:כאבי|כאבים|בעיה|בעיות|פריצת|דלקת|מיגרנות|אירוע|מבחן|חתונה)|סובלת? מ|אחרי (?:לידה|ניתוח|פציעה|תאונה)|בעקבות|"
@@ -24,9 +24,6 @@ _TOLD_WHY = rx(r"(?:רופאה?|אורתופדי?ת?|פיזיותרפיסטי?ת
                r"שמור|הגיע|קחת|עשות|היות|חשוב|שלם|הכיר|תת|ומר|התקדם|החליט|מצוא|ספר)[א-ת]{3,}(?! (?:ל|ש)?(?:מנוי|שיעור|תור|מחיר))")
 _ONLY_WHEN = rx(r"^(?:(?:אוקיי?|טוב|אז|ואם|סבבה|יופי|מעולה|בסדר|נגיד|אולי|אפשר|מה עם|ומה עם|יש|נגיד) ?,? ?)*(?:היום|מחר|מחרתיים|הערב|הבוקר|ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|"
                 r"השבוע|שבוע הבא)(?:,? (?:ב|אחרי ה?|לפני ה?)?(?:בוקר|צהריים|ערב|אחר הצהריים|(?:שעה )?(?:אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר|\d{1,2}(?::\d\d)?)(?: וחצי| ורבע)?))*[\s?.!]*$")
-_CHOICES = re.compile(r"(?:,|בין) (?:[א-ת'\"]+(?: [א-ת'\"]+)?,? )*(?:[א-ת'\"]+ )?או [א-ת'\"]+(?: [א-ת'\"]+)?\?$")      # ", בשיחות עבודה או בנסיעות?"
-_WHAT_DATE = rx(r"לאיזה תאריך|לאיזה יום|(?<![א-ת])ומתי(?![א-ת])|^מתי(?![א-ת])")
-_WHAT_FOR = rx(r"מה (?:צריך|צריכים|רוצים|תרצה|תרצי|בא לך|מחפשים|עושים)(?![א-ת])|(?:איזה|על איזה) (?:טיפול|שירות)|במה מדובר")      # מי שכבר אמר איזה טיפול הוא רוצה ענה על זה
 _INTEREST = rx(r"(?:ראיתי|שמעתי|הבנתי|אמרו לי) ש(?:יש לכם|אתם|יש אצלכם)|לעבור אליכם|להחליף (?:ספק|חברה)|מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
                r"(?:תעזור|תעזרי|תעזרו) לי (?:לבדוק|להבין|למצוא)|רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
 _NEEDS_IT = rx(r"(?<![א-ת])(?:צריכה?|צריכים|רוצה|רוצים|מחפשת?|מחפשים|חשבתי על|חשבנו על|רציתי|רצינו|אשמח ל|בא לי|בא לנו)")
@@ -36,14 +33,11 @@ _HELP = rx(r"עזרה|תמיכה|תקלה|בעיה|לתקן|לבטל|להתנת�
 # "יקר, ויש לי כבר מנוי": קודם מה שמיוחד ללקוח הזה, ואחר כך המחיר, שאותו אומרים כולם
 _ORDER = ("not_interested", "settled", "gone", "pressure", "bad_experience", "time", "send_info", "human", "bad_reviews", "no_money", "consult", "tried_before",
           "not_for_me", "cheaper", "shopping_around", "competitor", "distance", "busy_life", "trust", "commitment", "price", "think", "no_need", "later")
-# "כמה אנשים אתם בבית?" כשהוא כבר אמר "אנחנו שניים". אין דבר שנשמע יותר כמו טופס
-_HOW_MANY = rx(r"כמה (?:אנשים|נפשות|אתם|תהיו|סועדים|אורחים|משתתפים)(?![א-ת])")
 _NOTHING = rx(r"^(?:(?:כן|לא|אה+|אוקיי|אוקי|טוב|בסדר|נו|מממ*|אממ*|הבנתי|סבבה|הלו)[\s,.!?]*)+$")      # מילה שלא עונה על "כמה" או על "מה"
 _OPEN_Q = rx(r"(?:^|, )(?:ו|אז |ורק |רק )?(?:ל|ב|מ)?(?:כמה|מה|איך|איפה|מתי|איזה|איזו|מי)(?![א-ת])")
 _WAS = rx(r"(?<![א-ת])(?:היה|הייתה|היו)(?![א-ת])|\.\.|…")      # "וואו, זה היה מטורף..." הוא סיפור
 _YES_NO = rx(r"^(?:אה+[, ]*)?(?:כן|לא|אין|יש)(?![א-ת])(?! (?:יודעת?|בטוחה?))")
 _N = r"(?:שני|שתי|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|\d+)"
-_PEOPLE = rx(rf"(?:אנחנו|אנו|נהיה|נבוא|היינו) (?:רק |בערך |כבר )?(?:זוג|שנינו|שתינו|{_N})(?![א-ת])|(?<![א-ת])(?:זוג|לבד|משפחה של)(?![א-ת])|(?<![א-ת]){_N} (?:אנשים|נפשות|ילדים|סועדים|אורחים|שותפים|מבוגרים)|רק אני(?![א-ת])")
 _PAYS = rx(r"(?<![א-ת])(?:ו)?(?:משלמת?|משלמים|עולה לי|עולה לנו|יורד לי|יורד לנו|גובים ממני|גובים מאיתנו|לוקחים ממני|לוקחים לי)(?![א-ת])")
 _FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:אני |אנחנו )?(?:משלמת?|משלמים|מקבלת?|מקבלים)(?![א-ת])")
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
@@ -252,14 +246,15 @@ class Sales:
             return None
         first = told and not s.tries.get("follow") and s.asks_in_row < 2
         say, more = self._story(text, sig)
-        if first and (more or not say):
+        opening = not say and not more and not need and not self._moment(sig) and "question" not in sig and self._names_us(manners.matter(text))      # "היי, אני מחפשת מזרן": אין מה להגיב, רק לשאול
+        if first and not opening and (more or not say):
             s.tries["follow"] = 1
-            s.asked.remove(q)                               # השאלה של העסק נשמרת לתור הבא
+            s.asked.pop()                                   # השאלה של העסק נשמרת לתור הבא
         if say or more:
-            nxt = more if first and more else f"{self.line('discovery_lead')} {self.fill(q)}" if len(s.asked) == 1 and not s.learned else self.fill(q)
+            nxt = more if first and more else f"{self.line('discovery_lead')} {self.fill(q)}" if len(s.asked) == 1 and not s.learned and q == s.asked[0] else self.fill(q)
             return Plan(scripted=say, ask=nxt) if say else Plan(scripted=nxt)
-        if not need and not self._moment(sig) and "question" not in sig and self._names_us(manners.matter(text)):      # "היי, אני מחפשת מזרן": אין מה להגיב, רק לשאול
-            return Plan(scripted=self.line("gladly"), ask=f"{self.line('discovery_lead')} {self.fill(q)}")
+        if opening:
+            return Plan(scripted=self.line("gladly"), ask=f"{self.line('discovery_lead')} {self.fill(led(q))}")
         if first:
             n = self._stage_note("follow")
             n.asks = True
@@ -281,14 +276,14 @@ class Sales:
             return "", ""
         if key := self._moment(sig):                         # התגובה עצמה נאמרת ב-_react
             return "", self._story_line(key, "ask")
-        answering = bool(_YES_NO.match(text)) and any(self.fill(q) in self.last_reply for q in self.b.discovery)
+        answering = bool(_YES_NO.match(text)) and self._we_asked()
         if s.other and "other" not in s.themes and "gift" not in s.themes:      # "אני מחפשת משהו לבת שלי"
             s.themes.append("other")
             return self._story_line("other", "say"), self._story_line("other", "ask")
         key = stories.theme(text, strict=answering) or ("fact" if answering and len(text.split()) <= 9 else "")
         if key in s.themes:                                  # הוא ממשיך באותו עניין. "נשמע מתיש" פעמיים כבר נשמע כמו הקלטה
             key = "fact"
-        if not key and (len(text.split()) <= 4 or len(text.split()) <= 9 and _PEOPLE.search(text) and _HOW_MANY.search(self.last_reply)) and any(self.fill(q) in self.last_reply for q in self.b.discovery):
+        if not key and (len(text.split()) <= 4 or len(text.split()) <= 9 and PEOPLE.search(text) and HOW_MANY.search(self.last_reply)) and self._we_asked():
             key = "fact"                                     # תשובה קצרה לשאלה שלנו ("אנחנו שניים"). אין בה סיפור להגיב אליו
         if not key:
             return "", ""
@@ -383,39 +378,46 @@ class Sales:
     # ---- שאלות בירור
 
     def _discovery(self, text: str) -> str:
-        """שאלת הבירור הבאה, או ריק כשיודעים מספיק. שאלה שהלקוח כבר ענה עליה מעצמו לא נשאלת."""
+        """שאלת הבירור הבאה, או ריק כשיודעים מספיק. מה שהלקוח כבר סיפר לא נשאל שוב, גם כשזה רק חצי מהשאלה."""
         s = self.s
         if "gift" in s.themes or s.other:                   # קונה למישהו אחר. "מה מביא אותך?" ו"יצא לך להתאמן?" הן לא שאלות אליו
             return ""
         needed = min(2, len(self.b.discovery))
         if len(s.learned) >= needed or len(s.asked) > needed:
             return ""
-        said = set(tokens(" ".join(self.said)))
-        dated = any(find_when(x, self.now()) for x in self.said)
+        rest = self._left_out()
         for q in self.b.discovery:
             if q in s.asked:
                 continue
             s.asked.append(q)
-            if dated and _WHAT_DATE.search(q):               # "אני צריכה עוגה לשישי": לא שואלים "לאיזה תאריך זה?"
-                rest = [x for x in re.split(r",? ו(?=[א-ת])", q.rstrip("?")) if not _WHAT_DATE.search(x)]
-                if not rest:
-                    s.learned.append((q, text.strip()))
-                    if len(s.learned) >= needed:
-                        return ""
-                    continue
-                return f"{' ו'.join(rest).strip(' ,')}?"
-            # מי שכבר סיפר מה כואב לו לא צריך לשמוע "מה מביא אותך?"
-            told_why = _WHY.search(q) and (self._needs(" . ".join(self.said)) or s.moments or s.service or _TOLD_WHY.search(" . ".join(self.said))) or _WHAT_FOR.search(q) and (s.service or s.about)
-            counted = _HOW_MANY.search(q) and _PEOPLE.search(" . ".join(self.said))
-            if (m := _CHOICES.search(q)) and said & set(tokens(q if q.startswith("זה ל") else m[0])):      # "מה חשוב לך, מצלמה, סוללה או מחיר?", למי שכבר אמר "אני מצלמת הרבה"
-                told_why = True
-            if told_why or counted or len(set(tokens(q)) & said) >= 2 and (len(s.asked) < len(self.b.discovery) or s.learned):
-                s.learned.append((q, text.strip()))
-                if len(s.learned) >= needed:
-                    return ""
-                continue
-            return q
+            if left := self._open(q):
+                s.asking = joined([rest, *parts(left)][:2]) if rest else left
+                return s.asking
+            s.learned.append((q, next((x.strip() for x in self.said if self._open(q, [x]) != q), text.strip())))
+            if len(s.learned) >= needed:
+                break
         return ""
+
+    def _open(self, question: str, said: list[str] | None = None) -> str:
+        """מה מתוך השאלה הלקוח עוד לא סיפר."""
+        s, said = self.s, said or self.said
+        all_said = " . ".join(said)
+        told = set(tokens(all_said)) - set(tokens(f"{question} {self.b.category}")) - COMMON
+        known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else set()
+        if self._needs(all_said) or s.moments or _TOLD_WHY.search(all_said):
+            known.add("why")
+        return still_open(question, said, self.now(), self._things, known)
+
+    def _left_out(self) -> str:
+        """"מאיפה לאן, ומתי?" "מתל אביב לחיפה": החלק שנשאר בלי תשובה מצטרף לשאלה הבאה, "ומתי, וכמה חדרים?"."""
+        s = self.s
+        if not self._we_asked() or not s.asking or s.tries.get("rest"):
+            return ""
+        left = parts(self._open(s.asking))
+        if len(left) != 1 or len(parts(s.asking)) < 2 or kind(left[0]) not in SURE:
+            return ""
+        s.tries["rest"] = s.turn
+        return left[0]
 
     def _next_question(self, text: str, lead: str = "") -> str:
         """השאלה שמקדמת את השיחה אחרי תשובה. ריק כשהצענו להתקדם ממש עכשיו: פעמיים ברצף זה נשמע דוחק."""
@@ -426,9 +428,9 @@ class Sales:
         if s.stage == "discover" and self.b.goal == "book" and (s.about and s.about_at == s.turn or any(p.minutes for p in self._named(text, sure=True))):
             s.stage, s.pitched = "match", s.pitched + 1      # "תספורת גברים, כמה זה עולה?": כבר יודע מה הוא רוצה, ולא חוקרים אותו
         if s.stage == "discover" and not s.hurry and (q := self._discovery(text)):
-            first = len(s.asked) == 1 and not s.learned      # מי שיודע למה שואלים אותו עונה ברצון
+            first = len(s.asked) == 1 and not s.learned and q == s.asked[0]      # מי שיודע למה שואלים אותו עונה ברצון
             lead = lead or ("discovery_lead" if first else "")
-            return f"{self.line(lead)} {self.fill(q)}" if lead else self.fill(q)
+            return f"{self.line(lead)} {self.fill(led(q))}" if lead else self.fill(q)
         if s.stage == "discover":
             s.stage = "match"
         if self.b.goal == "order" and not s.recommended and not s.basket and s.tries.get("compared", -9) < s.turn - 1 and len(two := [p.id for p in self.b.products if p.id in s.priced and not p.addon]) == 2:
@@ -556,7 +558,7 @@ class Sales:
         main = [p for p in self.b.products if not p.addon]
         if not gift and "leave_details" not in sig and not s.focus and not s.pitched and len(main) > 1 and not s.tries.get("which") and (q := self._discovery(text)):
             s.tries["which"], s.stage = 1, "discover"           # רוצה להתחיל, ועוד לא ברור עם מה. שאלה אחת, והמלצה
-            return Plan(scripted=f"{self.line('close_which')} {self.fill(q)}")
+            return Plan(scripted=f"{self.line('close_which')} {self.fill(led(q))}")
         if focus := next((p for p in self.b.products if p.id == s.focus), None):
             s.topic = f"{focus.name}. {s.topic}" if focus.name not in s.topic else s.topic
         s.outcome = s.outcome or "lead"

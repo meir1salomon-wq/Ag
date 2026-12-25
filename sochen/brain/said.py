@@ -13,10 +13,13 @@ import re
 import tempfile
 import threading
 import zlib
+from functools import cache
+from importlib import resources
 from pathlib import Path
 
 import numpy as np
 
+from ..hebrew.names import KNOWN, SURNAMES
 from .knowledge import stem
 from .playbook import _load
 
@@ -45,6 +48,19 @@ def _counts(text: str) -> dict[int, int]:
 
 def _scale(counts: np.ndarray, rare: np.ndarray) -> np.ndarray:
     return np.sign(counts) * np.sqrt(np.abs(counts)) * rare
+
+
+@cache
+def _everyday() -> frozenset[str]:
+    """שורשי כל המילים במאגרים ובסוגי העסקים: מה שלקוחות ועסקים אומרים, ולא שמות של אנשים."""
+    folders = resources.files("sochen.brain").joinpath("playbooks"), resources.files("sochen.kinds")
+    texts = (f.read_text(encoding="utf-8") for d in folders for f in d.iterdir() if f.name.endswith(".yaml"))
+    return frozenset(stem(w) for t in texts for w in set(re.findall(r"[א-ת'\"]{2,}", t)) if w not in KNOWN)
+
+
+def ordinary(word: str) -> bool:
+    """מילה רגילה, ולא שם. מי שענה "קומה רביעית" כשביקשו ממנו שם לא קוראים לו קומה."""
+    return word not in KNOWN and word not in SURNAMES and stem(word) in _everyday()
 
 
 class Said:

@@ -92,7 +92,7 @@ const CONTROLS = {
   hours(f, r) {
     const now = () => ({ ...(r.get() ?? {}) });
     return h("div", { class: "stack tight" }, DAYS.map((d) => {
-      const [from, to] = String(now()[d] ?? "").split("-"), open = !!now()[d];
+      const [from, to] = String(now()[d] ?? f.usual?.[d] ?? "").split("-"), open = !!now()[d];
       const a = h("input", { type: "time", value: (from || "09:00").padStart(5, "0"), "aria-label": `${d}, פתיחה` }), b = h("input", { type: "time", value: (to || "17:00").padStart(5, "0"), "aria-label": `${d}, סגירה` });
       const on = h("input", { type: "checkbox", checked: open });
       const times = h("span", { class: "row", hidden: !open }, a, "עד", b), shut = h("span", { class: "soft", hidden: open }, "סגור");

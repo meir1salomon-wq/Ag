@@ -24,6 +24,7 @@ class Kind:
     address: str = ""
     travel: bool = False                                     # הם מגיעים ללקוח, או עובדים מרחוק. אין לאן לבוא
     shipping: str = ""                                       # שולחים הביתה: דוגמה לתשובה "לאן, ותוך כמה זמן"
+    hours: dict[str, str] = field(default_factory=dict)      # שעות מקובלות, כשהן לא תשע עד חמש. מסעדה פתוחה בערב
     capacity: dict[str, Any] = field(default_factory=dict)
     services: list[dict] = field(default_factory=list)
     asks: list[dict] = field(default_factory=list)           # q: איך לקוחות שואלים, eg: תשובה לדוגמה

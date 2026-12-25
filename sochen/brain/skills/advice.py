@@ -12,10 +12,10 @@ from ...hebrew.parse import number_words
 from ...hebrew.patterns import rx
 from ..business import Product, _num
 from ..catalog import mentions
+from ..discovery import PEOPLE
 from ..knowledge import tokens
 from ..plan import Plan
 from .orders import _SHIPPING_COST, _TOTAL, approval, instead, look_of, quote
-from .sales import _PEOPLE
 
 # "תקציב של", "לא יותר מ": אחרי אלה גם מספר בלי "שקל" הוא כסף. אחרי "עד" ו"יש לי" לא: "עד 4 אנשים", "יש לי 100 מגה"
 _LIMIT = rx(r"[בהל]?תקציב(?: שלי| שלנו| שלי הוא)?(?: הוא| זה| של| עד| בערך| סביב| בסביבות| איזה)*|מקסימום|גג|(?:לא|בלי|אין) (?:[א-ת]+ ){0,2}(?:יותר מ|לעבור את ה?|לחרוג מ)|"
@@ -212,7 +212,7 @@ class Advice:
         s.focus, s.stage, s.pitched = best.id, "match", s.pitched + 1
         gap = f"{_num(self._gap({best.id: 1}))} ₪"
         # ישמח לשמוע מה כן נכנס, חוץ ממי שסיפר כמה אנשים הם: לזוג לא מציעים מזרן יחיד
-        soft = named or best.monthly or not _PEOPLE.search(" . ".join(self.said))
+        soft = named or best.monthly or not PEOPLE.search(" . ".join(self.said))
         other = max((p for p in inside if p.per == best.per and p is not best and instead(best, p)), key=lambda p: p.price, default=None) if soft else None
         above = self.line("budget_above", name=best.name, price=f"{_num(best.price)} ₪ {best.per}".strip(), gap=gap)
         if other:

@@ -914,7 +914,7 @@ class Orders:
 
     def _hears_item(self, text: str, sig: set[str]) -> str:
         """"אני רוצה אייפון 15 פרו" הוא הזמנה (buy). "אני מחפש אייפון 15" או השם לבד הם עניין במוצר (item). ריק: לא על מוצר."""
-        if self.b.goal != "order" or sig & _ELSEWHERE or any(self.fill(q) in self.last_reply for q in self.b.discovery) and not _TAKING.search(text):
+        if self.b.goal != "order" or sig & _ELSEWHERE or self._we_asked() and not _TAKING.search(text):
             return ""                                        # "איזה טלפון יש לך היום?" "גלקסי": זה מה שיש לו, ולא מה שהוא רוצה
         found = [m for m in mentions(self.b.products, text) if m.sure and m.op != "remove"]
         asks = "question" in sig or "?" in text

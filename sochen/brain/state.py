@@ -40,6 +40,7 @@ class State:
     leaving: bool = False             # ביקש לעזוב. בלי זה לא מזכירים לו ביטול
 
     asked: list[str] = field(default_factory=list)                 # שאלות בירור שכבר נשאלו
+    asking: str = ""                  # שאלת הבירור האחרונה, כמו שנאמרה: "ומתי זה התחיל?", בלי מה שהלקוח כבר סיפר
     learned: list[tuple[str, str]] = field(default_factory=list)   # (שאלה, תשובת הלקוח)
     objections: dict[str, int] = field(default_factory=dict)
     refusals: int = 0

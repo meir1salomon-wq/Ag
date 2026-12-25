@@ -5,13 +5,16 @@ from __future__ import annotations
 import re
 
 from ...hebrew.numbers import spell_digits
-from ...hebrew.parse import When, find_phone, find_when, number_words
+from ...hebrew.parse import When, find_phone, find_when, number_words, partial_digits
 from ...hebrew.patterns import rx
+from ...hebrew.places import PLACE
 from ...hebrew.turns import is_hello
 from .. import signals
+from ..discovery import TROUBLE
 from ..calendar import Slot, confirm_phrase, day_phrase, next_open, pair, phrase, when_due, when_phrase
 from ..knowledge import stem, tokens
 from ..plan import Note, Plan
+from ..said import ordinary
 
 _RIGHT_NOW = rx(r"(?<!לא )(?<![א-ת])(?:עכשיו|מיד|מייד|מיידית?|דחוף|דחופה|בדחיפות|כמה שיותר מהר|הכי מהר ש[א-ת]+|בהקדם|ברגע זה)(?![א-ת])")
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
@@ -62,9 +65,6 @@ _THIS_PHONE = rx(r"(?:ה?מספר|ה?טלפון|ה?נייד|זה|למספר|לט
 _GIVING = rx(r"(?<![א-ת])(?:לתת|להשאיר|למסור|אשאיר|אתן|אמסור|נשאיר) (?:לך |לכם )?(?:את )?ה?(?:מספר|טלפון|נייד|פרטים)")
 _CONTINUE = rx(r"להמשיך|תמשיכי?ו?")
 # "יש לי נורה אדומה", "הכלב שלי לא אוכל מאתמול". לא "יש לי שאלה", ולא "יש לי רכב משנת 2015"
-_WHATS_WRONG = rx(r"(?<![א-ת])(?:יש|נהיה|נהייתה|נהיו|הופיע(?:ה|ו)?) (?:לי|לנו) (?!(?:(?:עוד|רק|כבר|גם|כמה|שתי|שני|איזו|איזה|איזושהי) )*(?:שאלה|שאלות|עניין|זמן|תור|מנוי|רכב|אוטו|מכונית|כלבה?|חתולה?|גור|תינוקת?|ילדה?|ילדים|בן|בת|תקציב|אירוע|חתונה|יום|הצעה|בקשה|רעיון)(?![א-ת]))|"
-                  r"(?<![א-ת])ה(?:כלב|כלבה|חתול|חתולה|גור|גורה|אוטו|רכב|מכונית|מנוע|בלמים|הגה|ילד|ילדה|תינוק|תינוקת|עור|שיער|פנים|ציפורניים|ציפורן|גבות)(?: שלי| שלנו| שלו| שלה)? "
-                  r"(?!(?:צריכ[הת]|צריך|צריכים|בן|בת|הוא|היא|חדשה?|ישנה?|משנת|של|שלי|שלנו|שלו|שלה|אצלכם|שלכם)(?![א-ת]))[א-ת]+")
 _WRITE_DOWN = rx(r"^(?:(?:אז|כן|אוקיי|טוב)[, ]+)*(?:אפשר |את יכולה |אתה יכול |תוכל[יו]? )?(?:לרשום|תרשמ[יו]|תרשום|רשמי|רשום|לכתוב)(?: את)?(?![א-ת])")
 _SOMETHING_ELSE = rx(r"^(?:לא[, ]+)?(?:(?:זה|צריכה?|אני צריכה?|רוצה|אני רוצה) )?(?:ל?משהו|דבר) (?:אחר|שונה)[\s.!]*$")
 
@@ -224,6 +224,8 @@ class Details:
             return self._ask("name", self.line("agree_angry"))
         if "phone" in self._given:                          # ביקשנו שם, וקיבלנו מספר. גם זה פרט
             return self._ask("name", self.line("got_phone"))
+        if self._adds_detail(text, sig):
+            return self._ask("name", self.line("got_details"))
         if THANKS_ONLY.match(text) and s.tries.get("name", 0) < 3:      # "תודה". לא "לא תפסתי את השם"
             return self._ask("name", self.line("welcome"))
         if sig & {"yes", "buy", "mood:happy"} and s.tries.get("name", 0) < 3:
@@ -232,6 +234,17 @@ class Details:
             return self._after_details(skip_name=True)
         s.tries["name"] += 1
         return Plan(scripted=self._question("name") if s.did("cancel") else self.line("ask_name_again"), sense=self._unclear(sig))
+
+    def _adds_detail(self, text: str, sig: set[str]) -> bool:
+        """ביקשנו שם או טלפון, והוא אמר "ברמת גן" או "אנחנו זוג": עוד משהו שכדאי לרשום, ולא שם שלא שמענו טוב."""
+        s, words = self.s, re.findall(r"[א-ת'\"]{2,}", text)
+        if s.did("ticket") or self._drafting() or s.tries.get("detail", 0) >= 2 or sig - {"yes", "sounds_ok", "when"} or not 2 <= len(words) <= 9 or partial_digits(text) > 2 \
+                or not (PLACE.search(text) or tokens(text) and sum(ordinary(w) for w in words) * 2 >= len(words)):
+            return False
+        s.tries["detail"] = s.tries.get("detail", 0) + 1
+        s.tries[s.waiting] = max(0, s.tries.get(s.waiting, 1) - 1)      # הוא לא סירב, ולכן זה לא נספר כעוד ניסיון
+        s.learned.append(("עוד פרט", text.strip(" .,!")))
+        return True
 
     def _collect_info(self, text: str, sig: set[str]) -> Plan | None:
         """מה חשוב לו לקבל בהודעה. נרשם בפנייה, ועכשיו צריך רק לדעת לאן לשלוח."""
@@ -284,6 +297,8 @@ class Details:
         if any(k.startswith("obj:") for k in sig):
             s.waiting = None
             return None
+        if self._adds_detail(text, sig):
+            return self._ask("phone", self.line("got_details"))
         s.tries["phone"] = s.tries.get("phone", 0) + 1
         missing = bool(re.search(r"\d", text))
         if not missing and not number_words(text):              # "תתקנו את זה!": הוא בכלל לא אמר מספר, אז אין מה "לא לתפוס"
@@ -591,7 +606,7 @@ class Details:
     def _said_why(self) -> bool:
         """כבר סיפר מה קרה: "יש לי נורה אדומה בלוח המחוונים". לא שואלים אותו איזה טיפול זה, זה בדיוק מה שהוא לא יודע."""
         s = self.s
-        return bool(s.tries.get("risk") or s.about or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or _WHATS_WRONG.search(s.topic)))
+        return bool(s.tries.get("risk") or s.about or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or TROUBLE.search(s.topic)))
 
     def _collect_service(self, text: str, sig: set[str]) -> Plan | None:
         """לאיזה טיפול לקבוע. מה שלא מוכר נרשם במילים של הלקוח, ולא מעכב את הקביעה."""

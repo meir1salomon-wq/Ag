@@ -269,7 +269,7 @@ def _delivery(k: Kind) -> Card | None:
 
 
 def _hours(k: Kind, book: bool) -> Card:
-    fields: list[dict] = [{"key": "calendar.hours", "type": "hours", "label": ""}]
+    fields: list[dict] = [{"key": "calendar.hours", "type": "hours", "label": "", "usual": k.hours}]
     if book:
         what = _get(k.start, "calendar.what") or "פגישה"
         fields += [{"key": "calendar.capacity", "type": "number", "step": 1, "label": k.capacity.get("ask") or "כמה לקוחות אפשר לקבל באותה שעה?", "placeholder": str(k.capacity.get("eg") or 1)},
