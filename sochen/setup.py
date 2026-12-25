@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import struct
 import subprocess
 import time
 from collections.abc import Callable
@@ -25,6 +26,7 @@ import httpx
 
 from .config import Config
 from .machine import Choice, Machine, choose, detect
+from .shrink import shrink
 
 log = logging.getLogger("sochen.setup")
 
@@ -67,10 +69,11 @@ class Speed:
     speak: float = 0.0
     heard: str = ""                # מה הסוכן שמע כשהוא הקשיב לעצמו
     clear: bool = True             # האם מה ששמע דומה למה שנאמר
+    light: bool = False            # המצב הקל: כמעט כל משפט הוקלט מראש, אז מחכים רק להקשבה
 
     @property
     def total(self) -> float:
-        return round(self.hear + self.think + self.speak, 2)
+        return round(self.hear + (0 if self.light else self.think + self.speak), 2)
 
     @property
     def wait(self) -> str:
@@ -82,7 +85,7 @@ class Speed:
         if self.total <= 1.3:
             return "זה מהיר. כדאי לנסות עכשיו שיחה אמיתית, גם מהטלפון."
         if self.total <= 2.5:
-            return "סביר. תהיה השהיה קטנה לפני תשובות שלא הוכנו מראש."
+            return "סביר. תהיה השהיה קטנה לפני כל תשובה." if self.light else "סביר. תהיה השהיה קטנה לפני תשובות שלא הוכנו מראש."
         return "איטי לשיחת טלפון. בצ'אט זה עובד טוב, ולשיחות קוליות כדאי מחשב עם כרטיס מסך של NVIDIA או מק חדש."
 
 
@@ -268,9 +271,7 @@ async def installed(url: str) -> list[str]:
 _TEMPLATE = """# ההגדרות של הסוכן במחשב הזה. נוצר בהתקנה, ואפשר לשנות כל שורה. ההסבר המלא: docs/settings.md
 
 llm:                            # המודל שמנסח תשובות
-  kind: ollama
-  url: http://127.0.0.1:11434
-  model: {model}
+{brain}
 
 stt:                            # התמלול
   device: {device}
@@ -289,16 +290,24 @@ calls:
 """
 
 
+_BRAIN = "  kind: ollama\n  url: http://127.0.0.1:11434\n  model: {}"
+_LIGHT = "  kind: none                    # המצב הקל, בלי מודל שפה. להוספת מודל: sochen setup --model gemma4:e4b"
+
+
 def write_config(cfg: Config, model: str, device: str, precision: str) -> None:
-    """קובץ הגדרות חדש, או עדכון של הקיים בלי לגעת במה שהמשתמש שינה והוסיף."""
+    """קובץ הגדרות חדש, או עדכון של הקיים בלי לגעת במה שהמשתמש שינה והוסיף. ``model`` ריק הוא המצב הקל."""
     if not cfg.file.exists():
-        cfg.file.write_text(_TEMPLATE.format(model=model, device=device, precision=precision), encoding="utf-8")
+        cfg.file.write_text(_TEMPLATE.format(brain=_BRAIN.format(model) if model else _LIGHT, device=device, precision=precision), encoding="utf-8")
         return
     from ruamel.yaml import YAML
     y = YAML()
     y.preserve_quotes, y.width = True, 4096
     data = y.load(cfg.file.read_text(encoding="utf-8")) or {}
-    data.setdefault("llm", {})["model"] = model
+    llm = data.setdefault("llm", {})
+    if model:
+        llm["model"] = model
+    if llm.get("kind", "ollama") != cfg.llm.kind:
+        llm["kind"] = cfg.llm.kind
     stt = data.setdefault("stt", {})
     stt.setdefault("device", device)
     stt.setdefault("precision", precision)
@@ -318,7 +327,7 @@ async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
     from .audio.pcm import RATE, resample
     from .brain.prompt import system_prompt
 
-    out = Speed()
+    out = Speed(light=llm is None)
     if mouth and stt:
         voice = mouth.engine.voices()[0]
         audio = await mouth.say(_TEST, voice)
@@ -382,7 +391,7 @@ class Setup:
     def snapshot(self) -> dict:
         return {"running": self.running, "error": self.error, "steps": [asdict(s) for s in self.steps],
                 "machine": self.machine.line() if self.machine else "", "problem": self.machine.problem if self.machine else "",
-                "why": self.choice.why if self.choice else "", "model": self.models[0] if self.choice else "",
+                "why": self.choice.why if self.choice else "", "model": next(iter(self.models), "") if self.choice else "",
                 "size": round(EARS.size + VOICE.size + self.choice.size, 1) if self.choice else 0, "free": round(self.machine.free, 1) if self.machine else 0,
                 "speed": asdict(self.speed) | {"total": self.speed.total, "wait": self.speed.wait, "verdict": self.speed.verdict} if self.speed else None}
 
@@ -414,8 +423,8 @@ class Setup:
             need = sum(src.size for sid, src in (("ears", EARS), ("voice", VOICE)) if sid in self.missing()) + self.choice.size
             if self.machine.free < need + 2 and self.missing():
                 raise SetupError(f"צריך כ-{need + 2:.0f} ג'יגה פנויים בדיסק, ויש {self.machine.free:.0f}. פנו מקום ונסו שוב.")
-            for sid, src in (("ears", EARS), ("voice", VOICE)):
-                await self._do(sid, lambda s, src=src, sid=sid: download(src, self.folder(sid), s, self._tick, self.hub))
+            await self._do("ears", self._ears)
+            await self._do("voice", lambda s: download(VOICE, self.folder("voice"), s, self._tick, self.hub))
             await self._do("brain", self._brain)
             if check:
                 await self._do("check", lambda s: self._check(s, check))
@@ -428,11 +437,31 @@ class Setup:
             self.running = False
             self.tell()
 
+    async def _ears(self, step: Step) -> None:
+        folder = self.folder("ears")
+        small = folder / "small"                              # סימן שהקובץ כבר כווץ, ולכן שונה ממה שיש ברשת
+        if small.exists() and (folder / EARS.proof).exists():
+            return
+        await download(EARS, folder, step, self._tick, self.hub)
+        if self.choice.stt_device == "cpu":
+            step.note = "מכווץ את המודל, כדי שיתפוס חצי מהזיכרון"
+            self.tell()
+            try:
+                await asyncio.to_thread(shrink, folder / EARS.proof, folder / EARS.proof)
+                small.touch()
+            except (ValueError, OSError, struct.error) as e:       # המודל המקורי נשאר ועובד, רק בזיכרון גדול יותר
+                log.warning("המודל לא כווץ: %s", e)
+
     async def _brain(self, step: Step) -> None:
         llm = self.cfg.llm
+        if self.model:
+            llm.kind = "ollama"
+        elif not self.models and not (self.cfg.file.exists() and llm.kind != "none"):      # מי שכבר בחר מודל, הבחירה שלו נשארת
+            llm.kind = "none"
+            step.note = "במצב הקל אין מה להוריד"
         if llm.kind == "ollama":
             await ollama_ready(self.cfg, self.machine, step, self.tell)
-            for name in self.models:
+            for name in self.models or [llm.model]:
                 step.note = name
                 self.tell()
                 if name in await installed(llm.url) or await pull(llm.url, name, step, self._tick):
@@ -443,7 +472,7 @@ class Setup:
         c = self.cfg.stt
         if not self.cfg.file.exists():
             c.device, c.precision = self.choice.stt_device, self.choice.stt_precision
-        write_config(self.cfg, llm.model, c.device, c.precision)
+        write_config(self.cfg, "" if llm.kind == "none" else llm.model, c.device, c.precision)
 
     async def _check(self, step: Step, check: Callable[[], Any]) -> None:
         step.note = "טוען את המודלים"

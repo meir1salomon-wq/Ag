@@ -173,6 +173,10 @@ _DO_YOU = rx(r"(?<![א-ת])(?:אתם|יש לכם|יש אצלכם)(?![א-ת])")  
 # "עורך דין" ו"תביעה" הם איום אצל כל עסק, חוץ ממי שזו העבודה שלו: משרד עורכי דין, סוכנות ביטוח
 _LEGAL = rx(r"(?<![א-ת])(?:עורכי? דין|עורך דין|עורכת דין|עו[\"״]ד|תביעה|תביעות)(?![א-ת])")
 
+_ASKED_FOR = {"go", "human", "price_question", "discount", "send", "cancel", "trust"}      # מה שאפשר לומר גם כשאלה: "אז מה עושים עכשיו?"
+_REACTS = {"refuse", "think", "human", "trust", "cancel", "busy_now", "price", "consult", "later", "fixed", "not_fixed", "stuck"}      # גם במקום לענות על שאלה
+_NEAR = 4.5             # כמה עובדה צריכה להיות קרובה לשאלה כדי לומר אותה כשאין תשובה מדויקת
+
 
 class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
@@ -218,6 +222,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self._used: dict[str, int] = {}
         self._last: dict[str, str] = {}                     # הניסוח האחרון שנבחר, כדי שלא יחזור מיד
         self._given: set[str] = set()                       # פרטים שהלקוח מסר בתור הזה
+        self.alone = False                                  # אין מודל שפה: מה שלא הובן צריך לברר עם הלקוח
         self.heard = sense.Reading()                        # מה המאגר אומר על התור הזה, כשהכללים לא בטוחים
         self._turn: tuple[str, set[str], tuple] | None = None      # נקודת החזרה, אם המודל הבין אחרת
 
@@ -368,6 +373,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         s.turn += 1
         self.partial = "…" in text
         self.said.append(text)
+        if s.meant and (plan := self._now_clear(text)):
+            return plan
         self.focus(self.last_reply)
         self.focus(text)
         self._answers_us = any(q and self.fill(led(q)) in self.last_reply for q in (s.asking, *self.b.discovery))
@@ -394,7 +401,56 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         sig = sense.apply(self.heard.sure, sig)
         self._turn = text, sig, self.mark()
         self._learn(text, sig)
-        return self._next_move(text, sig)
+        return self._make_sure(text, sig) or self._next_move(text, sig)
+
+    def _make_sure(self, text: str, sig: set[str]) -> Plan | None:
+        """לא ברור מה הוא אמר, ואין מודל שיכריע. במקום להמשיך כאילו כלום, שואלים אותו: זה דורש עוד מחשבה, או שהמחיר קצת גבוה?"""
+        s, ways = self.s, LINES["meant"]
+        if not (self.heard.near or self.heard.lost) or s.waiting or sense.clear(sig) or s.turn - s.tries.get("meant_at", -9) < 3 or s.tries.get("meant", 0) >= 3:
+            return None
+        if "question" in sig and self.know.answer(text):      # יש מה לענות לו
+            return None
+        if s.turn == 1 or self._given or self._does and self._does.search(text):      # הוא אומר מה הוא צריך, או מוסר פרט שביקשנו
+            return None
+        near = [m.key for m in self.heard.near if m.key in ways]
+        if self.heard.near and self.heard.near[0].key not in ways or "question" in sig and not set(near[:1]) & _ASKED_FOR:
+            near = []
+        answers = self._we_asked() or s.mode in ("retention", "service", "support") and self.last_reply.rstrip().endswith("?")
+        if answers and not (near and near[0] in _REACTS and len(text.split()) > 2):      # אולי זו פשוט התשובה שלו לשאלה שלנו
+            return None
+        if not near and ("question" in sig or len(text.split()) < 3 or not self.heard.lost):
+            return None
+        s.meant = (text, *near) if near else ()
+        s.tries["meant"], s.tries["meant_at"] = s.tries.get("meant", 0) + 1, s.turn
+        return Plan(scripted=self.line(("meant_open", "meant_one", "meant_two")[len(near)], **dict(zip(("one", "two"), (self.fill(ways[k]) for k in near), strict=False))))
+
+    def _now_clear(self, text: str) -> Plan | None:
+        """הוא ענה למה התכוון. חוזרים למשפט המקורי שלו, והפעם יודעים מה הוא אומר."""
+        s = self.s
+        before, *keys = s.meant
+        s.meant = ()
+        words = re.findall(r"[א-ת]+", text)
+        sig = signals.detect(text)
+        if len(words) > 8 or sense.clear(sig):               # אמר את זה עכשיו ברור יותר, וזה מה שקובע
+            return None
+        match = [k for k in keys if set(tokens(self.fill(LINES["meant"][k]))) & set(tokens(text))]
+        if len(match) == 1:
+            key = match[0]
+        elif re.search(r"(?<![א-ת])(?:השני|השנייה|האחרון|הדבר השני)(?![א-ת])", text) and len(keys) > 1:
+            key = keys[1]
+        elif "yes" in sig or re.search(r"(?<![א-ת])(?:הראשון|הראשונה|בדיוק|נכון)(?![א-ת])", text):
+            key = keys[0]
+        elif "no" in sig and len(keys) > 1 and len(words) <= 2:
+            key = keys[1]
+        elif "no" in sig and len(words) <= 2:
+            return Plan(scripted=self.line("repair_ask"))
+        else:
+            return None
+        self.heard = sense.Reading(sure=sense.MOVES[key])
+        sig = sense.apply(self.heard.sure, self._detect(before))
+        self._turn = before, sig, self.mark()
+        self._learn(before, sig)
+        return self._next_move(before, sig)
 
     def _detect(self, text: str) -> set[str]:
         """"להזמין שולחן" במסעדה ו"לתאם סיור" אצל קבלן הם "לקבוע תור": הכללים מכירים תור, והעסק קורא לזה בשם אחר."""
@@ -448,9 +504,11 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return sense.Reading()
         if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._is_usual(text)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
-        r = sense.read(text, self.s.mode, sig)
+        r = sense.read(text, self.s.mode, sig, alone=self.alone)
         if r.sure and r.sure.key in ("busy", "busy_now", "far", "later", "tried", "competitor") and "question" not in sig and self._meant(text):
             return sense.Reading()                          # "אני עובד מהבית כל היום בזום": זה מה שהוא צריך, ולא חוסר זמן
+        if r.sure and (r.sure.key == "problem" and self.fixes or r.sure.key in ("no_money", "tried", "problem", "burned") and self._does and self._does.search(text)):
+            return sense.Reading()                          # "יש לי נזילה" אצל אינסטלטור ו"פיטרו אותי" אצל עורך דין: בשביל זה הוא התקשר
         if r.sure and r.sure.key == "when" and "question" in sig and not _BOOKING.search(text):
             return sense.Reading(options=(r.sure, *(sense.MOVES[k] for k in ("question", "story"))))     # "יש ריקוד לילדים אחר הצהריים?" שואלת על ריקוד
         return r
@@ -1436,6 +1494,10 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return Plan(scripted=f"{said} {suffix}".strip(), open=not suffix)
         if unknown:                                          # בלי שאלה בסוף: מי שלא קיבל תשובה לא רוצה לענות על שאלה
             n.do.append("אם התשובה לא כתובה במידע, לומר את זה כבר במשפט הראשון, בפשטות, ושנברר ונחזור עם תשובה. אפשר להוסיף את הדבר הכי קרוב שכן כתוב. לא לנחש.")
+        if self.alone and asks and not price and "mood:angry" not in sig:      # אין מי שינסח מהעובדות. אומרים ביושר שמבררים, ומה שקרוב לזה נאמר כמו שהעסק כתב אותו
+            near = next((f for f in self.know.search(text, k=1, min_score=_NEAR) if not self._told(f)), "")
+            said = self._unknown(text, self.line("fallback_unknown"), self.fill(near.split("? ")[-1]))
+            return Plan(scripted=f"{said} {suffix}".strip(), open=not suffix)
         example = [] if asks and n.facts else examples.pick(text, self.s.mode, sig, self._examples_for(), self._shown)
         self._shown |= {e.customer for e in example}
         shown = examples.show(example, self.b.agent.gender, self.s.address)

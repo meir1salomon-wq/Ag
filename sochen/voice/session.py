@@ -433,6 +433,7 @@ class VoiceSession:
         self._learn_voice(ear.audio())
         ended = self._clock() - ear.quiet
         self._forget_guess()
+        text = self.conv.hear(text, () if self._prefix else heard.others, sure=heard.logprob > -0.1)
         self._prefix, self._hummed = [], False
         ear.close()
         if self._busy or player.paused and player.active or player.remaining > 0.3:

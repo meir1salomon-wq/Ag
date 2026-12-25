@@ -133,10 +133,10 @@ def create(core: App) -> FastAPI:
 
     @web.get("/api/status")
     async def status():
-        ok, detail = await core.llm.health()
+        ok, detail = await core.brain()
         b = core.businesses.values()
         return {"loading": core.loading, "problems": core.problems | ({} if ok else {"llm": detail}), "live": len(core.live), "limit": cfg.calls.limit,
-                "model": cfg.llm.model, "password": bool(cfg.server.password), "voices": core.mouth.engine.voices() if core.mouth and hasattr(core.mouth, "engine") else [],
+                "model": cfg.llm.model if core.llm else "", "password": bool(cfg.server.password), "voices": core.mouth.engine.voices() if core.mouth and hasattr(core.mouth, "engine") else [],
                 "businesses": [{"id": x.id, "name": x.name, "category": x.category, "agent": x.agent.name, "gender": x.agent.gender, "goal": x.goal, "modes": x.modes} for x in b],
                 "broken": core.broken, "setup": bool(core.setup.running or core.setup.missing() or not ok and cfg.llm.kind == "ollama"),
                 "lines": [{"name": x.cfg.name, "connected": x.registered, "problem": x.problem, "business": x.cfg.business, "user": x.cfg.user,
@@ -145,7 +145,7 @@ def create(core: App) -> FastAPI:
     @web.get("/api/setup")
     async def setup_state():
         await asyncio.to_thread(core.setup.look)
-        return core.setup.snapshot() | {"missing": core.setup.missing(), "ready": not core.loading and not core.problems and (await core.llm.health())[0]}
+        return core.setup.snapshot() | {"missing": core.setup.missing(), "ready": not core.loading and not core.problems and (await core.brain())[0]}
 
     @web.post("/api/setup")
     async def install(request: Request):

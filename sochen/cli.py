@@ -97,7 +97,7 @@ def install(cfg: Config, model: str = "", yes: bool = False) -> int:
             _say(view["problem"])
             return 1
         _say(view["why"])
-        _say(f"המודל: {view['model']}. בסך הכול יורדים עד {view['size']} ג'יגה, פעם אחת בלבד. פנויים בדיסק {view['free']} ג'יגה.")
+        _say(f"{'מודל השפה: ' + view['model'] + '. ' if view['model'] else ''}בסך הכול יורדים עד {view['size']} ג'יגה, פעם אחת בלבד. פנויים בדיסק {view['free']} ג'יגה.")
         if not yes and sys.stdin.isatty() and input("להמשיך? [Enter = כן, n = לא] ").strip().lower() in ("n", "no", "לא", "ל"):
             return 1
         shown: dict[str, str] = {}
@@ -114,8 +114,7 @@ def install(cfg: Config, model: str = "", yes: bool = False) -> int:
                         print("\r  מוכן" + " " * 70, flush=True)
         s.tell = tell
         await s.run(core.try_out)
-        await core.llm.close()
-        core.store.close()
+        await core.stop()
         _say()
         if s.error:
             _say(s.error)
@@ -159,8 +158,8 @@ def doctor(cfg: Config) -> int:
         await core._load_models()
         for key, name in (("stt", "התמלול"), ("voice", "הקול")):
             check(key not in core.problems, core.problems.get(key) or f"{name} עובד{f' על {core.stt.device}' if key == 'stt' else ''}")
-        ok, detail = await core.llm.health()
-        check(ok, f"המודל {cfg.llm.model} זמין" if ok else detail)
+        ok, detail = await core.brain()
+        check(ok, "מצב קל, בלי מודל שפה" if core.llm is None else f"המודל {cfg.llm.model} זמין" if ok else detail)
         for line in cfg.phone:
             check(bool(line.user and line.password and line.business in core.businesses), f"קו הטלפון {line.name}: {line.user}@{line.server}",
                   "חסרים שם משתמש, סיסמה, או עסק קיים (business).")
@@ -171,8 +170,7 @@ def doctor(cfg: Config) -> int:
                 _report(await measure(core.llm, core.stt, core.mouth, next(iter(core.businesses.values()))))
             except (SetupError, RuntimeError) as e:
                 check(False, f"השיחה לבדיקה נכשלה: {e}")
-        await core.llm.close()
-        core.store.close()
+        await core.stop()
         _say("הכול תקין." if not bad else f"נמצאו {bad} בעיות." + ("" if ok and not core.problems else " להתקנת מה שחסר: sochen setup"))
         return int(bool(bad))
     return asyncio.run(go())
@@ -207,8 +205,7 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
                 print()
         result = await conv.finish()
         _say(f"\n{result['summary']}")
-        await core.llm.close()
-        core.store.close()
+        await core.stop()
         return 0
     return asyncio.run(go())
 
@@ -234,6 +231,9 @@ def simulate(cfg: Config, business: str = "", only: str = "", brief: bool = Fals
         except Refused as e:
             _say(str(e))
             return 1
+        if core.llm is None:
+            _say("הלקוחות המדומים צריכים מודל שפה, והמחשב הזה במצב הקל. אפשר להוסיף מודל: sochen setup --model gemma4:e4b")
+            return 1
         everyone = for_business(b)
         wanted = [c for c in everyone if not only or c.id in only.split(",")]
         if not wanted:
@@ -254,8 +254,7 @@ def simulate(cfg: Config, business: str = "", only: str = "", brief: bool = Fals
             _say(f"{e}. להתקנת מה שחסר: sochen setup")
             return 1
         finally:
-            await core.llm.close()
-            core.store.close()
+            await core.stop()
         m = measure(talks)
         _say(f"{m['good']} מתוך {m['calls']} שיחות הגיעו למה שהלקוח רצה.")
         _say(f"הסוכן דיבר {m['turns']} פעמים, בדרך כלל {m['words']:g} מילים. {m['questions']:.0%} מהן נגמרו בשאלה.")

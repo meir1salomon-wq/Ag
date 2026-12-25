@@ -53,7 +53,7 @@ def test_reading_is_instant():
 # ---- מתי פועלים לבד, ומתי שואלים את המודל
 
 def test_when_not_sure_there_is_always_a_way_out():
-    r = reads("הכלב שלי אכל את הספה אתמול")
+    r = reads("הכלב שלי אכל את הספה אתמול, אז מה דעתכם")
     assert not r.sure and [m.key for m in r.options][-1] == "story" and 3 <= len(r.options) <= 6
 
 

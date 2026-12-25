@@ -31,7 +31,7 @@ class Machine:
 
 @dataclass
 class Choice:
-    """הבחירה למחשב הזה. ``models`` לפי סדר העדיפות, והראשון שקיים בספרייה הוא זה שיותקן."""
+    """הבחירה למחשב הזה. ``models`` לפי סדר העדיפות, והראשון שקיים בספרייה הוא זה שיותקן. בלי אף אחד זה המצב הקל."""
     models: list[str]
     size: float                    # GB להורדה, בערך
     stt_device: str
@@ -57,7 +57,8 @@ def choose(m: Machine) -> Choice:
         return Choice(_LARGE, 18, "auto", "default", "יש מספיק זיכרון למודל הגדול.", _MID)
     if m.apple and m.ram >= 15:
         return Choice(_MID, 7.6, "auto", "default", "יש מספיק זיכרון למודל טוב.", _SMALL)
-    return Choice(_SMALL, 5, "cpu", "int8", "בלי כרטיס מסך מתאים הסוכן עובד, אבל לוקח לו יותר זמן לענות. בצ'אט זה כמעט לא מורגש, ובטלפון כן.")
+    # מודל שפה בלי כרטיס מסך עונה תוך חמש שניות ויותר, ואף לקוח לא מחכה כל כך. כללי השיחה עונים מיד גם בלעדיו
+    return Choice([], 0, "cpu", "int8", "הוא יעבוד במצב הקל, בלי מודל שפה: עונה מיד ממה שכתבתם על העסק, ומה שלא כתוב הוא מבטיח לברר ורושם לכם.")
 
 
 def _ram() -> float:
@@ -95,6 +96,6 @@ def detect(home: Path) -> Machine:
             m.problem = "מחשבי מק עם מעבד אינטל לא נתמכים. צריך מק עם שבב של אפל, או מחשב עם Windows או Linux."
     else:
         m.gpu, m.vram = _nvidia()
-    if not m.problem and m.ram < 7.5:
-        m.problem = f"יש במחשב זיכרון של {m.ram:.0f} ג'יגה, וצריך לפחות 8."
+    if not m.problem and m.ram < 3.5:
+        m.problem = f"יש במחשב זיכרון של {m.ram:.0f} ג'יגה, וצריך לפחות 4."
     return m

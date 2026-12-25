@@ -168,14 +168,20 @@ class App:
         await self._load_models()
         if self.problems:
             raise RuntimeError(" ".join(self.problems.values()))
-        ok, detail = await self.llm.health()
+        ok, detail = await self.brain()
         if not ok:
             raise RuntimeError(detail)
         business = next(iter(self.businesses.values()), None)
         return await measure(self.llm if business else None, self.stt, self.mouth, business)
 
-    def _make_llm(self) -> LLM:
+    async def brain(self) -> tuple[bool, str]:
+        """האם מודל השפה מוכן, ואם לא, למה. במצב הקל אין מודל, ואין למה לחכות."""
+        return await self.llm.health() if self.llm else (True, "")
+
+    def _make_llm(self) -> LLM | None:
         c = self.cfg.llm
+        if c.kind == "none":
+            return None
         return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key, economy=c.economy)
 
     def _make_stt(self) -> Any:

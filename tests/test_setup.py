@@ -167,11 +167,11 @@ def test_ollama_is_started_when_it_sleeps(tmp_path, fake, monkeypatch):
 @pytest.mark.parametrize("machine,model,device", [
     (Machine("windows", 16, 32, "RTX 4090", 24), "gemma4:26b", "cuda"), (Machine("windows", 8, 32, "RTX 3060", 12), "gemma4:12b", "cuda"),
     (Machine("linux", 8, 16, "RTX 4060", 8), "gemma4:e4b", "cuda"), (Machine("mac", 10, 16, apple=True), "gemma4:12b", "auto"),
-    (Machine("mac", 12, 48, apple=True), "gemma4:26b", "auto"), (Machine("windows", 8, 16), "gemma4:e4b", "cpu"),
-    (Machine("windows", 8, 16, "GTX 1050", 4), "gemma4:e4b", "cpu")])
+    (Machine("mac", 12, 48, apple=True), "gemma4:26b", "auto"), (Machine("windows", 8, 16), "", "cpu"),
+    (Machine("windows", 8, 16, "GTX 1050", 4), "", "cpu")])
 def test_model_fits_the_machine(machine, model, device):
     c = choose(machine)
-    assert c.models[0] == model and c.stt_device == device and c.why
+    assert next(iter(c.models), "") == model and c.stt_device == device and c.why
 
 
 def test_this_machine_is_recognised(tmp_path):
@@ -179,13 +179,13 @@ def test_this_machine_is_recognised(tmp_path):
     assert m.ram > 1 and m.cores and m.free > 0 and m.line()
 
 
-def full(tmp_path, fake, monkeypatch, check=None, free=100, **kw):
+def full(tmp_path, fake, monkeypatch, check=None, free=100, machine=None, **kw):
     monkeypatch.setattr(setup, "EARS", Source("org/ears", "a", ("*.bin",), 0.01, "model.bin"))
     monkeypatch.setattr(setup, "VOICE", Source("org/voice", "a", ("onnx/*",), 0.01, "onnx"))
-    cfg = Config(tmp_path)
+    cfg = load_config(tmp_path)
     cfg.llm.url = fake
     seen = []
-    s = Setup(cfg, lambda: seen.append([x.state for x in s.steps]), Machine("windows", 8, 32, "RTX 3060", 12, free=free), hub=fake, **kw)
+    s = Setup(cfg, lambda: seen.append([x.state for x in s.steps]), machine or Machine("windows", 8, 32, "RTX 3060", 12, free=free), hub=fake, **kw)
     asyncio.run(s.run(check))
     return s, seen
 
@@ -199,6 +199,27 @@ def test_whole_installation(tmp_path, fake, monkeypatch):
     cfg = load_config(tmp_path)
     assert cfg.llm.model == "gemma4:12b" and cfg.stt.device == "cuda" and cfg.stt.precision == "int8_float16"
     assert s.snapshot()["speed"]["total"] == 0.9 and "זה מהיר" in s.snapshot()["speed"]["verdict"]
+
+
+def test_a_weak_machine_needs_no_language_model(tmp_path, fake, monkeypatch):
+    """בלי כרטיס מסך: לא יורד מודל שפה, Ollama לא מותקנת, והתמלול מכווץ פעם אחת."""
+    done = []
+    monkeypatch.setattr(setup, "shrink", lambda a, b: done.append((a.name, b.name)))
+    monkeypatch.setattr(setup, "ollama_ready", None)
+    weak = Machine("windows", 4, 8, free=100)
+
+    async def check():
+        return Speed(0.8, 0, 0.9, "שלום", True, light=True)
+    s, _ = full(tmp_path, fake, monkeypatch, check, machine=weak)
+    assert not s.error and not Fake.models and done == [("model.bin", "model.bin")] and load_config(tmp_path).llm.kind == "none"
+    assert s.snapshot()["model"] == "" and s.speed.total == 0.8 and "זה מהיר" in s.speed.verdict
+    s, _ = full(tmp_path, fake, monkeypatch, check, machine=weak)
+    assert not s.error and len(done) == 1                       # התקנה חוזרת לא מורידה ולא מכווצת שוב
+
+    monkeypatch.undo()
+    s, _ = full(tmp_path, fake, monkeypatch, check, machine=weak, model="gemma4:e4b")
+    c = load_config(tmp_path)
+    assert not s.error and Fake.models == ["gemma4:e4b"] and (c.llm.kind, c.llm.model) == ("ollama", "gemma4:e4b")
 
 
 def test_slow_machine_gets_the_smaller_model(tmp_path, fake, monkeypatch):
@@ -243,11 +264,12 @@ def test_transcription_falls_back_to_the_processor(monkeypatch):
             tried.append((device, compute_type))
             self.device = device
 
-        def transcribe(self, *a, **k):
+        def encode(self, features):
             if self.device != "cpu":
                 raise RuntimeError("Library cublas64_12.dll is not found")
-            return iter(()), None
     monkeypatch.setattr(faster_whisper, "WhisperModel", Model)
+    monkeypatch.setattr(stt.Whisper, "_words", lambda self: None)
+    monkeypatch.setattr(stt.Whisper, "_transcribe", lambda self, audio, hint: self._m.encode(audio))
     monkeypatch.setattr(stt, "_devices", lambda wanted: ["cuda", "cpu"])
     w = stt.Whisper("x", "auto")
     assert w.device == "cpu" and w.beam == 2 and tried == [("cuda", "default"), ("cpu", "int8")]

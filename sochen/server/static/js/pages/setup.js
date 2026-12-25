@@ -25,6 +25,8 @@ export default async function setup(root) {
     (now.running || s.state !== "waiting") && h("span", { class: `tag ${cls}` }, state));
   }
 
+  if (!now.model) WHAT.brain[2] = "עונה מהידע שכתבתם, בלי מודל שפה ובלי המתנה";
+
   function draw() {
     const over = now.speed && !now.running && !now.error, all = (now.ready || over) && !now.running;
     fill(body,
@@ -32,7 +34,7 @@ export default async function setup(root) {
       now.error ? h("div", { class: "note bad", role: "alert" }, icon("circle-alert"), h("span", {}, now.error)) : null,
       over && h("section", { class: "card pad stack tight" }, h("h2", {}, "הסוכן מוכן"),
         h("p", {}, `לפי הבדיקה, תשובה חדשה מוכנה תוך ${now.speed.wait}. ${now.speed.verdict}`),
-        h("p", { class: "small soft" }, `הקשבה ${fmt.num(now.speed.hear)} שנ׳, חשיבה ${fmt.num(now.speed.think)} שנ׳, דיבור ${fmt.num(now.speed.speak)} שנ׳. משפטים קבועים מוקלטים מראש ונשמעים מיד.`),
+        h("p", { class: "small soft" }, `הקשבה ${fmt.num(now.speed.hear)} שנ׳, ${now.speed.light ? "" : `חשיבה ${fmt.num(now.speed.think)} שנ׳, `}דיבור ${fmt.num(now.speed.speak)} שנ׳. משפטים קבועים מוקלטים מראש ונשמעים מיד.`),
         !now.speed.clear && h("div", { class: "note warn" }, icon("triangle-alert"), h("span", {}, `כשהסוכן הקשיב לעצמו הוא שמע "${now.speed.heard}". ייתכן שיש בעיה בקול או בתמלול.`)),
         h("p", {}, h("a", { class: "btn primary", href: "#/talk" }, icon("phone"), "לשיחה ראשונה"))),
       h("section", { class: "card" },
@@ -40,8 +42,8 @@ export default async function setup(root) {
         h("ul", {}, now.steps.map((s) => row(now.ready && !now.running && s.id !== "check" ? { ...s, state: "done" } : s))),
         !now.running && h("div", { class: "pad stack tight", style: { borderTop: "1px solid var(--line)" } },
           h("p", {}, `המחשב הזה: ${now.machine}. ${now.why}`),
-          !all && h("p", { class: "soft" }, `יורדים עד ${fmt.num(now.size)} ג׳יגה, פעם אחת בלבד, ויש ${fmt.num(now.free)} ג׳יגה פנויים. אם צריך, מותקנת גם Ollama, התוכנה החינמית שמריצה את המודל. אחרי ההתקנה הכול רץ במחשב הזה, בלי תשלום לפי שימוש.`),
-          h("details", {}, h("summary", { class: "small" }, "לבחור מודל אחר"), h("p", { class: "small soft", style: { margin: "8px 0" } }, `המומלץ למחשב הזה הוא ${now.model}. אפשר לכתוב כל מודל מהספרייה של Ollama.`), model),
+          !all && h("p", { class: "soft" }, `יורדים עד ${fmt.num(now.size)} ג׳יגה, פעם אחת בלבד, ויש ${fmt.num(now.free)} ג׳יגה פנויים. ${now.model ? "אם צריך, מותקנת גם Ollama, התוכנה החינמית שמריצה את המודל. " : ""}אחרי ההתקנה הכול רץ במחשב הזה, בלי תשלום לפי שימוש.`),
+          h("details", {}, h("summary", { class: "small" }, now.model ? "לבחור מודל אחר" : "להוסיף מודל שפה"), h("p", { class: "small soft", style: { margin: "8px 0" } }, now.model ? `המומלץ למחשב הזה הוא ${now.model}. אפשר לכתוב כל מודל מהספרייה של Ollama.` : "מודל שפה עונה גם על שאלות שלא כתבתם עליהן כלום, אבל בלי כרטיס מסך הוא מתעכב כמה שניות וצריך 16 ג׳יגה זיכרון. אפשר לנסות את gemma4:e4b."), model),
           h("p", {}, button(now.error ? "לנסות שוב" : all ? "לבדוק ולמדוד שוב" : "להתקין", { class: all ? "" : "primary", onclick: start, disabled: Boolean(now.problem) }, all ? "rotate-ccw" : "download")))));
   }
 

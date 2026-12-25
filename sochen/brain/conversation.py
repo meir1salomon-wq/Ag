@@ -25,6 +25,7 @@ from .business import Business
 from .director import Director
 from .guard import Guard
 from .knowledge import stem, tokens
+from .listen import mender
 from .llm import LLM, LLMError
 from .plan import Plan
 from .playbook import OBJECTIONS
@@ -96,6 +97,7 @@ class Conversation:
         self.last_plan: Plan | None = None
         self._pending: list[str] = []
         self._undo: tuple | None = None
+        self._heard = "", ""                 # (מה שהובן, מה שהתמלול שמע), כשזה לא אותו דבר
         self._quiet = 0                      # כמה פעמים כבר שאלנו "שומעים אותי?"
         self._owe_notice = False
         self.noticed = not business.compliance.get("recording", True)      # הלקוח שמע שהשיחה מוקלטת, או שהיא לא
@@ -176,6 +178,7 @@ class Conversation:
 
         בחיסכון עושים את זה רק כשצריך: כשהמודל עוד לא קרא את העסק הזה, או כשנאמר הרבה מאז."""
         await asyncio.to_thread(said)
+        await asyncio.to_thread(mender, self.b)
         if self.llm is None:
             return
         knows = getattr(self.llm, "knows", None)
@@ -184,6 +187,20 @@ class Conversation:
             return
         self.requests["warm"] += 1
         await self.llm.warm(self._ask(""))
+
+    def hear(self, text: str, others: tuple[str, ...] = (), sure: bool = False) -> str:
+        """מה שהלקוח כנראה אמר, אחרי תיקון של מילים שהתמלול שמע לא נכון. שם, טלפון וכתובת לא מתקנים: שם נשמע כמו כל דבר."""
+        if self.state.waiting in ("name", "phone", "phone_ok", "email", "address"):
+            return text
+        try:
+            fixed = mender(self.b).choose(text, others, sure)
+        except Exception:                        # noqa: BLE001 - עדיף לענות על מה שנשמע מאשר לא לענות
+            log.exception("תיקון השמיעה נכשל")
+            return text
+        if fixed != text:
+            log.info("נשמע: %s. הובן: %s", text, fixed)
+            self._heard = fixed, text
+        return fixed
 
     async def reply(self, text: str) -> AsyncIterator[Say]:
         """עונה ללקוח, משפט אחר משפט. אפשר לעצור באמצע (קטיעה) ואז לקרוא ל-interrupted."""
@@ -206,8 +223,11 @@ class Conversation:
         text = _CARD.sub("[מספר כרטיס הוסתר]", " ".join(text.split()))
         masked = "[מספר כרטיס הוסתר]" in text
         self.history.append({"role": "user", "content": text})
-        self.store.add_turn(self.id, self._at(), "customer", text)
+        fixed, raw = self._heard
+        self._heard = "", ""
+        self.store.add_turn(self.id, self._at(), "customer", text, {"heard": raw} if fixed and fixed in text else None)
         self._quiet = 0
+        self.director.alone = self.llm is None
         plan = self.director.plan("מספר הכרטיס שלי הוא" if masked else text)
         self._pending = []
         if self._owe_notice and not plan.end:

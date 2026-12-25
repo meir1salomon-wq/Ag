@@ -21,7 +21,7 @@ _WEEK = {"ראשון": "09:00-20:00", "שני": "09:00-20:00", "שלישי": "09
 
 @dataclass
 class Llm:
-    kind: str = "ollama"                     # ollama, או openai לכל שרת תואם (llama.cpp, LM Studio, vLLM)
+    kind: str = "ollama"                     # ollama, openai לכל שרת תואם (llama.cpp, LM Studio, vLLM), או none: המצב הקל, בלי מודל שפה
     url: str = "http://127.0.0.1:11434"
     model: str = "gemma4:12b"
     temperature: float = 0.6
@@ -136,8 +136,8 @@ def load_config(home: str | Path) -> Config:
             raise ConfigError(f"בקובץ {cfg.file}: לקו טלפון מספר {i + 1} חסרה כתובת שרת (server).")
         cfg.phone.append(_section(LineConfig, {"name": f"קו {i + 1}", **line}, "phone", cfg.file))
         cfg.phone[-1].numbers = {str(k): str(v) for k, v in cfg.phone[-1].numbers.items()}
-    if cfg.llm.kind not in ("ollama", "openai"):
-        raise ConfigError(f"בקובץ {cfg.file}: llm.kind צריך להיות ollama או openai.")
+    if cfg.llm.kind not in ("ollama", "openai", "none"):
+        raise ConfigError(f"בקובץ {cfg.file}: llm.kind צריך להיות ollama, openai או none.")
     if cfg.server.host not in ("127.0.0.1", "localhost", "::1") and not cfg.server.password:
         raise ConfigError(f"בקובץ {cfg.file}: כשהשרת פתוח למחשבים אחרים (server.host) חובה להגדיר server.password. "
                           "יש שם הקלטות ופרטים של לקוחות.")

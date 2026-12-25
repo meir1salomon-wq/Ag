@@ -23,7 +23,7 @@ from ..hebrew.names import KNOWN, SURNAMES
 from .knowledge import stem
 from .playbook import _load
 
-_SIZE = 8192             # כמה תכונות שונות זוכרים. פחות מזה, ומילים שונות מתחילות להתנגש
+_SIZE = 32768            # כמה תכונות שונות זוכרים. פחות מזה, ומילים שונות מתחילות להתנגש
 
 
 def _features(text: str) -> list[str]:

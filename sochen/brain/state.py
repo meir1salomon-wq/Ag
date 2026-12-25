@@ -51,6 +51,7 @@ class State:
     asks_in_row: int = 0              # כמה תורות ברצף נגמרו בשאלה
     waiting: str | None = None        # מה ביקשנו ועדיין לא קיבלנו: name | phone | phone_ok | slot | when | for_whom | callback | keep_number | who | info | visit_* | pick | delivery | address | order_ok
     tries: dict[str, int] = field(default_factory=dict)
+    meant: tuple[str, ...] = ()       # "רק שאבין נכון, זה א או ב?": (המשפט שלא הבנו, א, ב), עד שהוא עונה
     slots: list[Slot] = field(default_factory=list)
     pref: When | None = None          # מה הלקוח ביקש לגבי המועד, מצטבר לאורך השיחה
     declined_slots: set[str] = field(default_factory=set)

@@ -3,3 +3,4 @@
 *.bat text eol=crlf
 *.woff2 binary
 uv.lock linguist-generated=true
+*.gz binary

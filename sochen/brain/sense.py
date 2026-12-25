@@ -90,6 +90,8 @@ _LIKELY = 0.27                                   # מספיק טוב כשהמו�
 _SOMEONE = re.compile(r"אי?שתי|(?<![א-ת])ה?אי?שה|בעל|שות[פף]|הורים|אי?מא|אבא|בוס|מנהל|חבר|הזוג|משפחה|יחד|אית[והם]|(?<![א-ת])ו?(?:הוא|היא|הם|לו|לה|אותו|אותה)(?![א-ת])|בבית|מישה|אחות|"
                       r"(?<![א-ת])אח(?:י|ים)?(?![א-ת])|ילד|(?<![א-ת])ה(?:בן|בת)(?![א-ת])|יעץ|יועץ|רופא|רואה חשבון|עורך דין|מנכ|ישיבה|ועד|הנהל|אישור|לבד|שנינו|שתינו|לא רק|שמחליט|מטפל|סבתא|צוות")
 
+_WRITTEN = re.compile(r"שלו?ח|כתו?ב|כתב|הודע|מייל|ווא?טסאפ|סמס|קישור|חוברת|פרוספקט|קטלוג|אתר|לקרוא|תמונ|לראות|מחירון|תפריט|בעיניים")
+
 _ASKS = re.compile(r"(?<![א-ת])(?:שאלה|שאלות|לשאול|לדעת|לברר|לשמוע)(?![א-ת])")      # "יש לי שאלה על המחיר" היא לא "יקר לי"
 
 _TAG = re.compile(r"^\s*\[\s*([^\]\n]{1,20}?)\s*\]\s*[:,.]?\s*")
@@ -101,6 +103,8 @@ class Reading:
     sure: Move | None = None
     options: tuple[Move, ...] = ()
     hunch: Move | None = None
+    near: tuple[Move, ...] = ()                  # כשאין מודל שיכריע: האפשרות או השתיים שכדאי לשאול עליהן את הלקוח עצמו
+    lost: bool = False                           # לא הבנו, וזה גם לא נשמע כמו סתם סיפור
 
 
 def clear(sig: set[str]) -> bool:
@@ -108,13 +112,26 @@ def clear(sig: set[str]) -> bool:
     return any(s not in _WEAK and not s.startswith("life:") for s in sig)
 
 
-def read(text: str, mode: str, sig: set[str] = frozenset(), n: int = 4) -> Reading:
-    """משווה את המשפט למאגר."""
+# בלי מודל שפה אין מי שיכריע אחר כך, אז פועלים גם על דמיון חלקי: 3 מכל 4 מזוהים נכון. מתחת לזה שואלים את הלקוח,
+# כי ב-7 מכל 10 מקרים מה שהוא התכוון אליו הוא אחת משתי האפשרויות הראשונות
+_ALONE = (0.33, 0.05), (0.27, 0.1)               # (ציון, פער מהאפשרות הבאה)
+_WORTH_ASKING, _WORTH_NAMING = 0.18, 0.25       # לשאול בין שתיים, ולשאול על אחת. מתחת לזה ניחוש רק ירחיק אותו, אז שואלים "למה הכוונה?"
+
+
+def read(text: str, mode: str, sig: set[str] = frozenset(), n: int = 4, alone: bool = False) -> Reading:
+    """משווה את המשפט למאגר. ``alone``: אין מודל שפה שיכריע במקרים הקרובים."""
     ranked = said().rank(text, tuple(f"{_ALWAYS} {_BY_MODE.get(mode, _BY_MODE['service'])}".split()))
-    ranked = [x for x in ranked if (x[0] != "consult" or _SOMEONE.search(text)) and (x[0] != "price" or not _ASKS.search(text))]
+    ranked = [x for x in ranked if (x[0] != "consult" or _SOMEONE.search(text)) and (x[0] != "price" or not _ASKS.search(text))
+              and (x[0] != "send" or _WRITTEN.search(text))]
     key, score = ranked[0]
     if score >= _SURER.get(key, _SURE) and (key not in _SURER or " " in text.strip()):          # "תודה" לבד היא לא פרידה
         return Reading(sure=MOVES[key])
+    if alone:
+        gap = score - ranked[1][1]
+        if key not in _SURER and any(score >= a and gap >= b for a, b in _ALONE):
+            return Reading(sure=MOVES[key])
+        near = [MOVES[k] for k, v in ranked[:2] if v >= max(_WORTH_ASKING, 0.6 * score)]
+        return Reading(near=tuple(near) if len(near) > 1 or score >= _WORTH_NAMING else (), lost=not {"story", "small_talk"} & {k for k, _ in ranked[:2]})
     options = [k for k, v in ranked[:n] if k != "opt_out" or v >= _LIKELY]
     options = [k for k in options if k != "story"] + (["question"] if "question" in sig and "question" not in options else []) \
         + ["story"]                                  # תמיד יש גם בחירה שלא קובעת כלום, והיא האחרונה

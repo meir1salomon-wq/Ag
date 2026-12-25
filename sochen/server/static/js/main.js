@@ -61,7 +61,7 @@ function drawSide() {
       st.loading ? line("", "clock", "המודלים נטענים")
         : st.setup ? h("a", { class: "warn", href: "#/setup" }, icon("download"), h("span", {}, "צריך להשלים את ההתקנה"))
         : problems.length ? problems.map((p) => line("bad", "circle-alert", p))
-          : line("ok", "circle-check", "הסוכן מוכן", st.model),
+          : line("ok", "circle-check", "הסוכן מוכן", st.model || "מצב קל"),
       !lines.length ? line("", "phone", "אין קו טלפון")
         : down.length ? down.map((x) => line("bad", "phone-off", `${x.name}: ${x.problem || "מתחבר"}`))
           : line("ok", "phone", lines.length > 1 ? `${lines.length} קווי טלפון מחוברים` : "קו הטלפון מחובר"),
