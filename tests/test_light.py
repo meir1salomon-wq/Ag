@@ -296,3 +296,29 @@ def test_a_name_is_asked_when_someone_will_call_back(light, monkeypatch):
     assert c.say("אני רוצה לדבר עם בן אדם").endswith("?") and c.s.waiting == "name"
     c.say("יוסי לוי")
     assert c.s.name == "יוסי לוי"
+
+
+# ------------------------------------------------------------ תשובה של מילה אחת
+
+
+def test_a_word_the_model_kept_repeating_was_said_once():
+    """הקול האמיתי חשף את זה: "לא. לא. לא. לא." נחשב מודל שנתקע, ותשובות קצרות פשוט נזרקו."""
+    from sochen.stt import single
+    assert single("לא. לא. לא. לא.", 1.1) == "לא." and single("כן כן כן כ", 1.0) == "כן" and single("דנה דנה", 1.2) == "דנה"
+    assert single("שיעור ניסיון", 1.5) == "שיעור ניסיון" and single("לא לא אני מתכוון", 2.0) == "לא לא אני מתכוון"
+    assert single("חמש חמש", 1.4) == "חמש חמש" and single("חמש חמש חמש חמש חמש חמש", 1.0) == "חמש חמש"
+
+
+def test_a_misheard_answer_of_one_word_is_one_of_the_usual_answers(businesses):
+    m = mender(businesses["studio-liba"])
+    assert [m.choose(x) for x in ("מטעים", "מוקיי.", "מונה")] == ["מתאים", "אוקיי.", "שמונה"]
+    assert [m.choose(x) for x in ("דנה", "איילה", "מזרן", "כן", "עשרים")] == ["דנה", "איילה", "מזרן", "כן", "עשרים"]
+
+
+def test_a_faint_no_on_the_phone_is_still_speech():
+    from sochen.voice.ear import TICK, Ear
+    level = iter([0.1, 0.3, 0.45, 0.38, 0.34, 0.3, *[0.05] * 12])
+    ear, opened = Ear(lambda _: next(level)), 0
+    for _ in range(18):
+        opened += ear.push(np.zeros(512, np.float32))
+    assert opened == 1 and ear.quiet > 8 * TICK

@@ -27,7 +27,8 @@ class Ear:
 
     def push(self, frame: np.ndarray) -> bool:
         """מוסיף 32 מילישניות. מחזיר True ברגע שהלקוח התחיל לדבר."""
-        speech = self.vad(frame) >= (0.35 if self.run else 0.5)
+        # "לא" קצר בקו טלפון נשמע לגלאי רק חצי כמו דיבור, אז לפתיחה מספיק פחות. דפיקות ורחש לא מגיעים גם לזה
+        speech = self.vad(frame) >= ((0.35 if self.run else 0.5) if self.open else 0.3 if self.run else 0.4)
         self.run = self.run + TICK if speech else 0.0
         if not self.open:
             self._before.append(frame)

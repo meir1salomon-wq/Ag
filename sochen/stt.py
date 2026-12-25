@@ -14,7 +14,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +84,20 @@ def looped(text: str) -> bool:
             if run >= size * (need - 1):
                 return True
     return False
+
+
+def single(text: str, seconds: float) -> str:
+    """בתשובה של מילה אחת המודל ממלא את השקט שאחריה: "לא. לא. לא. לא.". כל הטקסט הוא אותו דבר שוב ושוב, אז זה נאמר פעם אחת.
+
+    בספרות חזרה היא מידע ("חמש חמש"), ולכן משאירים כמה שאפשר להספיק לומר בזמן הזה.
+    """
+    words = text.split()
+    bare = [re.sub(r"[^א-תa-zA-Z0-9]", "", w) for w in words]
+    for n in range(1, min(4, len(words) // 2) + 1):
+        if all(b == bare[i % n] for i, b in enumerate(bare[:-1])) and bare[(len(bare) - 1) % n].startswith(bare[-1]):       # המילה האחרונה יכולה להיחתך
+            fits = max(1, int((seconds - 0.4) / 0.25 / n)) if number_words(" ".join(bare[:n])) or bare[0].isdigit() else 1
+            return " ".join(words[:n * min(fits, len(words) // n)])
+    return text
 
 
 def once(text: str) -> str:
@@ -182,6 +196,8 @@ class Whisper:
             if gone and gone.is_set():
                 raise Dropped
             got = self._write(sound, prompt, limit, heat)
+            if got.logprob >= _LOST:                       # ניחוש שחוזר על עצמו הוא רעש, ולא תשובה
+                got = replace(got, text=single(got.text, seconds), others=tuple(single(t, seconds) for t in got.others))
             stuck = looped(got.text)
             if not stuck and got.logprob > best.logprob or not i:
                 best = got

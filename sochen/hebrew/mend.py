@@ -36,6 +36,9 @@ _NEARBY = 1.5           # ומילה אמיתית מתחלפת רק באחת ש�
 _MARGIN = 0.8           # כמה המשפט המתוקן צריך להיות סביר יותר
 _OURS = -3.7            # סבירות ממוצעת למילה. משפט פחות סביר מזה הוא על משהו אחר לגמרי, ושם אין לנו מה לתקן
 _UNSEEN = -8.6          # מילה שלא קיימת בשום מקום
+# מי שעונה במילה אחת אומר כמעט תמיד אחת מאלה. אין משפט מסביב שיעזור להבין, אז משווים אליהן
+_ANSWERS = ("כן לא בטח ברור אוקיי סבבה בסדר מתאים מעולה מצוין נכון בדיוק יאללה תודה אולי עדיף רגע שלום ביי היום מחר מחרתיים בבוקר בצהריים בערב "
+            "ראשון שני שלישי רביעי חמישי שישי הראשון השני הראשונה השנייה שמונה תשע עשר שתיים שלוש ארבע חמש שבע פעמיים פעם מתי כמה איפה למה").split()
 
 
 def _plain(word: str) -> str:
@@ -186,8 +189,18 @@ class Mender:
     def _total(self, text: str) -> float:
         return self.score(text) * (len(_words(text)) + 1)
 
+    def _answer(self, w: str, sure: bool) -> str | None:
+        """"מטעים" לבד, כתשובה, הוא "מתאים". None: זו מילה שהגיוני לומר, או שאין מילה אחת ברורה שנשמעת כמוה."""
+        if w in _ANSWERS or w in KNOWN or w in SURNAMES or self.one.get(w, 0) >= 1 and common(w) > -8:
+            return None
+        far = (1.0 if sure else 1.4) if common(w) > -6.1 else min(_FAR, 0.6 * len(w))
+        near = sorted((distance(w, x), x) for x in _ANSWERS)
+        return near[0][1] if near[0][0] <= far and near[1][0] - near[0][0] >= 0.4 else None
+
     def mend(self, text: str, sure: bool = False) -> str:
         """המשפט אחרי תיקון. סימני הפיסוק והמספרים נשארים."""
+        if len(ws := _words(text)) == 1 and not re.search(r"\d", text) and ws[0] in text and (meant := self._answer(ws[0], sure)):
+            return text.replace(ws[0], meant)
         parts = re.findall(r"[א-ת]+(?:[\"'׳״][א-ת]+)*[\"'׳״]?|[^א-ת\s]+|\s+", text)
         spots = [i for i, p in enumerate(parts) if re.match(r"[א-ת]", p)]
         if not spots or len(spots) > 40:
