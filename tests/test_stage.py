@@ -103,7 +103,7 @@ def test_the_sum_is_his_numbers_only():
     assert "1,200 ₪" in reckon("מאתיים שקל", first, s)
 
 
-@pytest.mark.parametrize(("text", "last"), [("לא יודע", "כמה כאלה נשארים היום בלי מענה?"), ("0541234567", "כמה כאלה נשארים היום בלי מענה?"), ("שמונים שקל", "כמה כאלה נשארים היום בלי מענה?"),
+@pytest.mark.parametrize(("text", "last"), [("לא יודע", "כמה כאלה נשארים היום בלי מענה?"), ("0541234567", "כמה כאלה נשארים היום בלי מענה?"), ("שמונים שקל", "ואתה, מה העסק שלך?"),
                                             ("אני בן שלושים", "מי עונה אצלך היום?"), ("יש לי שלושה ילדים", "ואתה, מה העסק שלך?")])
 def test_other_numbers_are_not_a_sum(text, last):
     assert not reckon(text, last, State())
@@ -168,3 +168,41 @@ async def test_setup_keeps_only_the_hebrew(tmp_path, monkeypatch):
     assert "привет" not in (folder / "tokenizer.json").read_text(encoding="utf-8")
     want = table[4] / np.linalg.norm(table[4])
     assert np.allclose(Meaning(folder)(["שלום"])[0], want)
+
+
+async def test_the_usual_road_from_hello_to_a_lead():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "88 שיחות" in await say(c, "אולי ארבע ביום, מי שלא נענה")
+    assert "8,000 ₪" in await say(c, "אלף שקל")
+    assert "יוסי" in await say(c, "יוסי") and not c.requests["reply"]
+
+
+async def test_money_first_is_also_half_of_the_sum():
+    c = talk()
+    await say(c, "יש לי מוסך")
+    assert "440" in await say(c, "עשרים שיחות ביום")
+    assert "1,000 ₪" in await say(c, "אלף שקל")
+    assert "11,000 ₪" in await say(c, "חמש")
+
+
+@pytest.mark.parametrize("first", ["יוסי", "קוראים לי יוסי"])
+async def test_a_name_at_hello_is_not_a_reason_to_ask_for_a_number(first):
+    c = talk()
+    c.opening()
+    said = await say(c, first)
+    assert "יוסי" in said and "מספר" not in said and c.state.name == "יוסי"
+    assert "מתחת לרכב" in await say(c, "יש לי מוסך")
+
+
+def test_a_number_without_a_unit_is_in_the_unit_that_was_asked():
+    assert "10 בשבוע" in reckon("אולי עשר שיחות", "וכמה כאלה נשארות בלי מענה בשבוע, בערך?", State())
+    assert "10 ביום" in reckon("עשר", "כמה כאלה נשארות אצלך ביום בלי מענה?", State())
+
+
+async def test_a_no_is_heard():
+    assert "לא אלחץ" in (DANIEL / "replies.txt").read_text(encoding="utf-8")
+    c = talk()
+    await say(c, "יש לי מוסך")
+    c._after("לאיזה מספר לחזור אליך?")
+    assert "מה המספר" in await say(c, "כן")

@@ -19,7 +19,8 @@ from pathlib import Path
 
 from ..hebrew import gender as gender_mod
 from ..hebrew.numbers import MASC, spell_digits
-from ..hebrew.parse import find_phone, partial_digits
+from ..hebrew.names import KNOWN
+from ..hebrew.parse import _ALSO_THINGS, find_phone, partial_digits
 from ..hebrew.patterns import rx
 from ..hebrew.register import colloquial
 from ..hebrew.sentences import SentenceStream, split_sentences
@@ -159,6 +160,11 @@ class FreeConversation(Conversation):
     def _summary_request(self) -> list[dict]:
         """הסיכום נכתב כהמשך של השיחה עצמה, שהמודל כבר קרא. כך הוא לא קורא אותה שוב, ולא שוכח את ההנחיות לשיחה הבאה."""
         return [*self._messages(), {"role": "user", "content": f"[השיחה נגמרה. {_SUMMARY}]"}]
+
+    def opening(self) -> Say:
+        say = super().opening()
+        self._after(say.text)                                # "עם מי יש לי את הכבוד?": התשובה היא שם
+        return say
 
     # ---- תור
 
@@ -358,7 +364,7 @@ class FreeConversation(Conversation):
             return Plan(scripted=self.polish(told))
         if _ASKS.search(text) and (not _TO_ME.search(text) or _KNOW.search(text)) and (known := everyday(text)):      # תשובה שכתובה מראש נאמרת כמו שהיא. מודל קטן רק יקלקל אותה
             return Plan(scripted=self.polish(f"{known.rstrip('.')}."))
-        if (plan := self._write_down(text, sig)) or s.waiting or s.trade or "?" in text or _ASKS.search(text):
+        if (plan := self._write_down(text, sig)) or s.waiting in ("phone", "phone_ok") or s.trade or "?" in text or _ASKS.search(text):
             return plan or self._written(text, sig)
         if (trade := self.ideas.trade(text)) and (len(text.split()) <= 2 or _BUSINESS.search(text) or _OWNER.search(text)) and len(text.split()) <= 16 and not _OTHERS.search(text):
             s.trade, s.tries["life"] = trade.name, 1
@@ -381,6 +387,9 @@ class FreeConversation(Conversation):
     def _write_down(self, text: str, sig: set[str]) -> Plan | None:
         """שם וטלפון. את המספר חוזרים ואומרים ספרה ספרה, כי מודל קטן עלול להחליף בו ספרה."""
         s, d = self.state, self.director
+        bare = text.strip(" .,!?").split()
+        if not s.waiting and not s.name and 1 <= len(bare) <= 2 and bare[0] in KNOWN - _ALSO_THINGS:
+            s.waiting = "name"                               # "יוסי", סתם כך באמצע
         waiting, before, named = s.waiting, s.phone, s.name
         if waiting == "phone_ok":
             if yes := signals.yes_no(text):
@@ -397,16 +406,22 @@ class FreeConversation(Conversation):
         if s.phone and s.phone != before:
             s.waiting = "phone_ok"
             return Plan(scripted=d.line("confirm_phone", digits=_aloud(s.phone)))
+        if waiting == "phone" and not s.phone and len(bare) <= 3 and signals.yes_no(text):      # "לאיזה מספר לחזור אליך?" "כן"
+            return Plan(scripted=_WHAT_NUMBER)
         if waiting in ("phone", "name") and 3 <= partial_digits(text) or _DIGITS.search(text):
             s.tries["phone"] = s.tries.get("phone", 0) + 1
             if s.tries["phone"] <= 3:
                 s.waiting = "phone"
                 return Plan(scripted=d.line("ask_phone_missing"))
-        if s.name and (waiting == "name" or waiting == "phone" and not named):
+        if s.name and (waiting == "name" or not named and (waiting == "phone" or len(text.split()) <= 4)):
             s.waiting = None if s.phone else "phone"
             if len(text.split()) > 6:                        # אמר עוד משהו חוץ מהשם, ומגיעה לו תשובה גם על זה
                 return Plan(note=f"קוראים לו {s.name}. " + ("להודות לו בשמו, ולומר שמישהו מהצוות יחזור אליו" if s.phone else "לבקש ממנו את מספר הטלפון"))
-            return Plan(scripted=self._booked() if s.phone else f"נעים מאוד, {s.name.split()[0]}. ולאיזה מספר לחזור אליך?")
+            hello = f"נעים מאוד, {s.name.split()[0]}."
+            if s.turn <= 2 and not s.trade and not s.phone:  # רק הכרנו. מוקדם לבקש מספר
+                s.waiting = None
+                return Plan(scripted=f"{hello} ואיזה עסק יש לך?")
+            return Plan(scripted=self._booked() if s.phone else f"{hello} ולאיזה מספר לחזור אליך?")
         return None
 
     def _booked(self) -> str:
@@ -423,8 +438,9 @@ class FreeConversation(Conversation):
             s.waiting = "name" if name else "phone" if phone else None
 
 
+_WHAT_NUMBER = "מעולה. אז מה המספר?"
 _WANTS_PHONE = re.compile(r"(?:תן |תני |תשאיר|תגיד|צריך |חסר |לקבל |לרשום |אפשר |לבקש )[^.?!]*טלפון|(?<![א-ת])שם ו(?:מספר )?טלפון|מה (?:ה)?טלפון|מספר (?:שלך|לחזרה|נייד)|לאיזה מספר|באיזה מספר|מה המספר")
-_WANTS_NAME = re.compile(r"איך קוראים|מה (?:ה)?שם|מה שמך|(?:את )?השם שלך|על איזה שם|עם מי אני|(?<![א-ת])שם ו(?:מספר|טלפון)")
+_WANTS_NAME = re.compile(r"עם מי יש לי|מי איתי|איך קוראים|מה (?:ה)?שם|מה שמך|(?:את )?השם שלך|על איזה שם|עם מי אני|(?<![א-ת])שם ו(?:מספר|טלפון)")
 
 
 _WANTS = re.compile(f"{_WANTS_PHONE.pattern}|{_WANTS_NAME.pattern}")
