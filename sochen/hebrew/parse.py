@@ -375,13 +375,15 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         w.day = today + timedelta(days=1)
     elif re.search(r"(?<![א-ת])(?:ל|ב)?היום(?![א-ת])|(?<![א-ת])ל?ה(?:ערב|לילה)(?![א-ת])", text):      # "שולחן להערב"
         w.day = today
-    next_week = bool(re.search(r"שבוע הבא|בשבוע הבא", text))
+    next_week = bool(re.search(r"שבוע הבא|סופ\"?ש הבא", text))
     if next_week:
         w.week_offset = 1
     for pat, days in _GROUPS:
         if re.search(pat, text):
             w.days = frozenset(days)
             w.said = "ב" + re.sub(r"סופ\"?ש", "סוף השבוע", re.search(pat, text)[0].replace("סוך", "סוף"))
+            if next_week:                      # "סוף שבוע הבא"
+                w.said = re.sub(r" ה?שבוע$", " השבוע הבא", w.said)
     if m := re.search(rf"{'(?<![א-ת])(?:ב?יום |ב)?' if bare else '(?:יום|ימי|ימים|ב|(?<![א-ת])ל)'}\s?({_DAY}),? (?:ו|או )(?:[בל]?יום |[בל])?({_DAY})(?![א-ת])|(?<![א-ת])[בל]?(שישי)[ -](שבת)(?![א-ת])", text):
         two = [d for d in m.groups() if d]
         w.days, w.said = frozenset(_DAYS[d] for d in two), f"ביום {two[0]} או {two[1]}"

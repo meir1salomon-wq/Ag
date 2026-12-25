@@ -24,7 +24,8 @@ from . import examples, manners, sense, signals, stories
 from .business import Business, Product, _num, fill
 from .catalog import mentions
 from .calendar import Calendar, Slot, hours_answer, is_open, next_open, phrase, when_phrase
-from .discovery import WRONG
+from .discovery import WRONG, led
+from ..kinds import trade
 from .guard import unwritten, written
 from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
@@ -33,7 +34,8 @@ from .said import ordinary
 from .skills.aftersale import AfterSale
 from .skills.advice import Advice
 from .skills.company import Company, how_many
-from .skills.details import AND_SO, THANKS_ONLY, Details
+from .skills.details import ENDS, AND_SO, THANKS_ONLY, Details
+from .skills.facts import Facts
 from .skills.fixing import Fixing, fixes
 from .skills.heart import Heart
 from .skills.hello import Hello
@@ -70,7 +72,8 @@ _CAN_I = rx(r"^(?:(?:אז|ו|אוקיי|טוב|סבבה|רגע)[, ]*)*(?:אפש�
 _QUOTED = rx(r"(?:ה?[א-ת]+ (?:השני|השנייה|האחר|האחרת|אחר|אחרת)|ה?חבר(?:ה)? שלי|ה?שכנ?ה?(?: שלי)?|ה?שכן(?: שלי)?|אחותי|אחי|אח שלי|גיסי|מישהו|אחרים|אצלם|שם)(?: [א-ת]+){0,2}? (?:אמרו?|אמרה|נתנו?|נתנה|הציעו?|הציעה|שילמה?|שילמו|לקחו?|לוקח(?:ת|ים)?|גובים|מבקש(?:ים|ת)?|רוצים|עולה)(?![א-ת])|"
             r"(?:ראיתי|מצאתי|יש)(?: [א-ת\d-]+){0,5}? (?:באינטרנט|ברשת|בזאפ|בפייסבוק|במקום אחר|אצל אחרים)|(?:באינטרנט|ברשת|בזאפ|בפייסבוק) (?:ראיתי|מצאתי|כתוב|זה|יש|אמרו)")
 # "אפשר להמשיך לנסוע?", "זה יכול לחכות?": מה שאסור לענות עליו בניחוש
-_RISK = rx(r"(?:אפשר|מותר|בטוח|כדאי|מסוכן|בסדר) (?:לי )?(?:עדיין |בכלל |ככה )?להמשיך (?:לנסוע|לנהוג|להשתמש|ללכת|לעבוד|לאכול|לשתות|ככה|איתו|איתה|עם זה)|(?:אפשר|מותר|כדאי|מסוכן) לחכות (?:עם זה|עד|ל)|"
+_RISK = rx(r"(?:אפשר|מותר|בטוח|כדאי|מסוכן|בסדר) (?:לי )?(?:עדיין |בכלל |ככה )?(?:להמשיך (?:לנסוע|לנהוג|להשתמש|ללכת|לעבוד|לאכול|לשתות|ככה|איתו|איתה|עם זה)|"
+           r"(?:לנסוע|לנהוג|להשתמש|ללכת|לעבוד) (?:ב[והם]|ברכב|באוטו|איתו|איתה|עם זה|ככה|במצב הזה|בינתיים)(?![א-ת]))|(?:אפשר|מותר|כדאי|מסוכן) לחכות (?:עם זה|עד|ל)|"
            r"(?:זה|הוא|היא) (?:יכולה?|עלולה?) (?:לחכות|להתפוצץ|להידלק|להחמיר|להתקלקל|להישבר)|(?:זה|הוא|היא) מסוכנ?ת?(?![א-ת])")
 # "זה רשום אצלכם 160 ואני צריכה 180"
 _NOT_LISTED = rx(r"(?:רשום|כתוב|מופיע|מצוין)(?: [א-ת]+){0,4} \d+[א-ת ,]{0,12}?(?: ו| אבל |, )(?:אני |אנחנו )?(?:צריכה?|רוצה|צריכים|רוצים|מחפשת?)(?: [א-ת]+){0,2} \d+")
@@ -162,7 +165,7 @@ _DO_YOU = rx(r"(?<![א-ת])(?:אתם|יש לכם|יש אצלכם)(?![א-ת])")  
 _LEGAL = rx(r"(?<![א-ת])(?:עורכי? דין|עורך דין|עורכת דין|עו[\"״]ד|תביעה|תביעות)(?![א-ת])")
 
 
-class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -175,6 +178,7 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
         self._things = set(tokens(" ".join([*(f"{p.name} {p.fits} {' '.join(p.match)}" for p in business.products), *(" ".join(match) for match, _ in business.needs),
                                             *(f"{p.name} {' '.join(p.match)}" for p in business.problems), *(q for q, _ in business.faq if _DO_YOU.search(q))])))      # מה שבאים בשבילו
         self._legal = bool(_LEGAL.search(" ".join((business.category, *business.facts()))))
+        self.field = set(tokens(trade(business.kind)))      # מה שמבקשים אצל עסק מהסוג הזה, גם אם בעל העסק עוד לא כתב את זה
         self.trade = set(tokens(" ".join([business.category, *business.discovery, *(q for q, _ in business.faq), *(f"{p.name} {p.fits} {p.details} {' '.join(p.match)}" for p in business.products),
                                           *(f"{p.name} {' '.join(p.match)} {' '.join(x.ask or x.action for x in p.steps)}" for p in business.problems)])))      # המילים של התחום
         noun = (re.findall(r"[א-ת]+", str(business.calendar.get("what", ""))) or [""])[0] if business.goal == "book" else ""
@@ -640,7 +644,7 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
         if s.waiting == "name" and first not in KNOWN and find_when(text, self.now(), bare=True):
             return                                           # "בשש", אחרי שכבר נקבע: זו שעה, ולא שם
         named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if ph else text
-        alone = first in KNOWN and (s.waiting in ("slot", "people") and len(text.split()) <= 3 or s.mode == "sales" and s.did("send_info") and len(text.split()) == 2)
+        alone = first in KNOWN and first not in ALSO_WORDS and s.mode == "sales" and not s.name and not s.waiting and len(text.split()) == 2 and not sig or first in KNOWN and (s.waiting in ("slot", "people") and len(text.split()) <= 3 or s.mode == "sales" and s.did("send_info") and len(text.split()) == 2)
         if s.waiting == "slot" and not s.name and not alone:     # "הבוקר מתאים לי. רועי שגב."
             parts = [p.strip() for p in re.split(r"[.,!?]", text) if p.strip()]
             full = next((p for p in parts if len(p.split()) == 2 and p.split()[0] in KNOWN and not find_when(p, self.now(), bare=True)), "") if len(parts) > 1 else ""
@@ -808,6 +812,8 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
         s = self.s
         if s.actions and not s.booked and self._given & {"name", "phone"} and not (s.name and s.phone and s.phone_confirmed) and "question" not in sig and len(text.split()) <= 8:
             return self._after_details()                     # הבטחנו לשלוח או לחזור, ועכשיו הוא מוסר לאן
+        if self._given == {"name"} and s.mode == "sales" and s.stage in ("discover", "match", "close") and not s.booked and "question" not in sig and len(text.split()) <= 4:
+            return Plan(lead=self._noted(), scripted=self.fill(led(s.asking)) if self._we_asked() else self._advance())      # שם באמצע הבירור
         if "phone" not in self._given or "sales" not in self.b.modes or s.mode not in ("", "sales", "service") \
                 or sense.clear(sig) or "question" in sig or s.booked or s.actions:
             return None
@@ -1020,6 +1026,8 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
             return self._more(answer)
         if by := "question" in sig and self._deadline(text):
             return self._more(by)
+        if s.stage == "wrap" and (s.booked or s.outcome in ("lead", "ordered", "booked")) and (noted := self._fact(text, sig)):
+            return Plan(scripted=noted, open=True)           # "אה, והיא לברדורית", אחרי שהכול סוכם
         if s.stage == "wrap" and (plan := self._what_next(text, sig)):
             return plan
         if s.did("ticket") and (s.client or s.mode == "retention") and s.stage != "escalate" and "question" not in sig and len(text.split()) >= 3 and s.tries.get("added", 0) < 3 \
@@ -1321,7 +1329,7 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
         """מה שכבר ידוע על המועד: מה הלקוח ביקש, או תוך כמה זמן העסק מתחייב ("מתקינים תוך חמישה ימי עסקים")."""
         if when:
             self.s.learned.append(("מתי נוח", when_phrase(when, self.now())))
-            return self.line("when_noted", when=when_phrase(when, self.now()))
+            return self.line("noted_when" if ENDS.search(text) else "when_noted", when=when_phrase(when, self.now()))
         soon = [p.rstrip(".") + "." for p in self.b.policies if _SOON.search(p)]
         near = next((p for p in soon if roots(p) & roots(text)), "")      # "להתקין" ו"התקנה" הן אותו שורש
         return self.fill(near or (soon[0] if len(soon) == 1 and _IT_COMES.search(text) else ""))
@@ -1449,9 +1457,14 @@ class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range
         """שאלו שוב על מחיר שכבר נאמר, אז מה שחסר ללקוח הוא התמונה: מה זה כולל, או מה בא אחריו."""
         if (extra := next((p for p in self.b.products if p.id == self.s.addon_id), None)) and told[0].price and extra.per == told[0].per:
             return self.line("price_total", main=told[0].spoken, extra=f"{extra.name} ב-{_num(extra.price)}", total=_num(told[0].price + extra.price), per=extra.per)
-        after = [p for p in self.b.products if p.price and not p.addon and p.price > told[-1].price and p.id not in self.s.priced and not told[0].addon]
+        after = [p for p in self.b.products if p.price and not p.addon and p.price > told[-1].price and p.id not in self.s.priced and not told[0].addon and self._next_tier(told[0], p)]
         more = self.line("price_next" if told[0].id == self.b.first_step else "price_up", next=min(after, key=lambda p: p.price).spoken) if after else f"{told[0].details.rstrip('.')}." if told[0].details and not self._told(told[0].details) else ""
         return f"{self.line('price_again', price=told[0].spoken)} {more}".strip()
+
+    def _next_tier(self, a: Product, b: Product) -> bool:
+        """"סיב 600" ו"סיב 1000" הם אותו דבר בגודל אחר. "צבע שורשים" ו"החלקה" לא, ואף אחד לא "ממשיך" מאחד לשני."""
+        alike = bool(set(tokens(a.name)) & set(tokens(b.name)))
+        return alike or b.monthly if a.id == self.b.first_step else alike and a.per == b.per and self.b.goal != "order"
 
     def _suits(self, text: str) -> str:
         """"זה מתאים לה?": מה שהעסק כתב על מצב כזה, ואם לא כתב אז מה שהוא אומר למי שחושש שזה לא בשבילו."""

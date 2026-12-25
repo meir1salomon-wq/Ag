@@ -45,6 +45,8 @@ _SOONER = rx(r"קרוב|מוקדם|לפני|השבוע|בימים")
 _DIARY = rx(r"(?<![א-ת])(?:אבדוק|לבדוק|נבדוק|אסתכל|להסתכל|אראה|לראות)(?: [א-ת]+){0,2}? (?:ביומן|ב?לו\"ז|את ה?יומן|את ה?לו\"ז|את ה?(?:שעות|זמנים|ימים|תאריכים)|מה יש לי|אם אני (?:פנויה?|יכולה?)|אם זה מסתדר(?: לי)?|(?:את ה)?משמרות|(?:את )?סידור ה?עבודה|עם העבודה)(?![א-ת])")
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
 _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
+ENDS = rx(r"(?<![א-ת])(?:נגמרת?|מסתיימת?|פגה?|מתחדשת?|מתחתנים|נכנסים|יוצאים|עוברים|טסים|התחילה?|קרה)(?![א-ת])")      # "נגמר לי בסוף החודש" הוא לא מועד לפגישה
+_SET_IT = rx(r"(?<![א-ת])(?:ת?קבעי?|ת?קבעו|תרשמ[יו]?|תרשום|תשימ[יו]?|תשים|תעביר[יו]?|נקבע|לקבוע)(?![א-ת])")      # "תקבע לי לשבוע הבא", אחרי שכבר נרשם מועד
 _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
 _SECOND = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:שני(?:יה|ה|יי?ה)?|אחרונה?|מאוחרת?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מאוחר")
@@ -120,7 +122,7 @@ class Details:
         if s.waiting in ("name", "phone") and _LATER.search(text) and find_when(text, self.now()) and not s.booked:
             s.waiting = "callback"
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and (when := find_when(text, self.now(), bare=True)) \
-                and (_CHANGE.search(text) or s.waiting == "name" and not s.name and len(text.split()) <= 3):
+                and (_CHANGE.search(text) or _SET_IT.search(text) or s.waiting == "name" and not s.name and len(text.split()) <= 3):
             return self._rebook(when)
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and not self._given and _NOT_THEN.search(text):      # "אה לא, זה לא מסתדר לי": המועד, ולא השם
             return self._rebook(None)
@@ -145,7 +147,7 @@ class Details:
         if not when or not (when.day or when.days or when.week_offset or when.hour is not None or when.part) or sig & {"no", "existing", "billing"} \
                 or any(k.startswith("obj:") for k in sig) or not ("when" in sig or len(text.split()) <= 6):
             return ""
-        said = f"{self._how_soon(text, when)} {self.line('when_by_phone') if self.s.tries.get('by_phone', self.s.turn) == self.s.turn else ''}".strip()
+        said = f"{self._how_soon(text, when)} {self.line('when_by_phone') if self.s.tries.get('by_phone', self.s.turn) == self.s.turn and not ENDS.search(text) else ''}".strip()
         self.s.tries.setdefault("by_phone", self.s.turn)
         return said
 
@@ -192,7 +194,7 @@ class Details:
 
     def _collect_name(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
-        asks = "question" in sig and not signals.is_echo_question(text) and not (s.name and (_KNOWS_ME.search(text) or "name" in self._given and _WRITE_DOWN.match(text)))
+        asks = self._asks(text, sig) and not (s.name and (_KNOWS_ME.search(text) or "name" in self._given and _WRITE_DOWN.match(text)))
         if s.name:
             return self._answer_then(text, sig) if asks else self._after_details()
         if "what_now" in sig:
@@ -290,7 +292,7 @@ class Details:
         if WILL_RETURN.search(text) and not s.booked and not s.did("ticket") and not s.did("send_info") and "question" not in sig:      # "אדבר איתו ואחזור אליכם": הם יתקשרו, ולא אנחנו
             s.waiting, s.callback = None, None
             return Plan(scripted=self._see_you_then(text), end=True)
-        if "question" in sig and not signals.is_echo_question(text):
+        if self._asks(text, sig):
             return self._answer_then(text, sig)
         if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
             return self._visit_lost(sure=True)                  # "אין לי מספר אחר"
@@ -316,7 +318,7 @@ class Details:
             s.phone = None
             return self._ask("phone", self.line("fix_phone"))
         s.phone_confirmed = True
-        if "question" in sig and not signals.is_echo_question(text):
+        if self._asks(text, sig):
             return self._answer_then(text, sig)
         if "yes" in sig or not sig - {"mood:happy"}:
             s.waiting = None
@@ -444,15 +446,21 @@ class Details:
             return self._sales(text, {"what_offer"})
         return None
 
+    def _asks(self, text: str, sig: set[str]) -> bool:
+        """שאלה אמיתית, ולא "דנה, בסדר?". גם "ארוחת בוקר כלולה?" היא שאלה, אף על פי שהיא קצרה."""
+        return "question" in sig and (not signals.is_echo_question(text) or bool(self.know.match(text)[1] or self._is_usual(text)))
+
     def _answer_then(self, text: str, sig: set[str]) -> Plan:
         """הלקוח שאל שאלה באמצע מסירת הפרטים. עונים, ואז ממשיכים לפרט הבא."""
         s = self.s
         self._replied = s.turn
         nxt = "name" if not s.name and s.tries.get("name", 0) < 3 else "phone" if not s.phone else None
         s.waiting = nxt
+        if nxt and s.tries.get("midway") == s.turn - 1 and (answer := self._known_answer(text, sig)):
+            return Plan(scripted=answer, open=True)             # הוא שואל כמה דברים ברצף. עונים, ולא מבקשים את השם אחרי כל תשובה
         if nxt:
-            s.tries[nxt] = s.tries.get(nxt, 0) + 1
-            tail = self._question(nxt)
+            s.tries[nxt] = min(max(2, s.tries.get(nxt, 0)), s.tries.get(nxt, 0) + 1)      # הוא שאל, ולא סירב
+            s.tries["midway"], tail = s.turn, self._question(nxt)
         else:
             tail = self._after_details().scripted
         if by := self._deadline(text):
@@ -537,6 +545,8 @@ class Details:
                 return self.line("done_noted" if kind == "ticket" and s.promised else key)
         self._lead("ליד חדש")
         s.outcome = s.outcome or "lead"
+        if not s.phone and not s.promised:                     # אין לאן לחזור, אז לא מבטיחים שיחזרו
+            return self.line("done_no_phone")
         return self.line("done_noted" if s.promised else "done_lead")
 
     # ---- מועדים
@@ -626,6 +636,7 @@ class Details:
             return Plan(scripted=self.line("which_free"))
         if not self._own() and (when := find_when(text, now)) and not s.tries.get("service_when"):      # "בעשר", כששאלנו מה לקבוע. רושמים את השעה, ושואלים שוב
             s.waiting, s.tries["service_when"] = "service", 1
+            self._prefer(when)                              # "מחר אחרי הצהריים", ובתור הבא רק "בחמש": מחר בחמש
             return Plan(scripted=self.line("which_when", when=when_phrase(when, now)))
         if not self._own() and self._given & {"name", "phone"}:      # מסר שם וטלפון במקום. זו לא "בקשה מיוחדת"
             if s.tries.get("service_given"):
@@ -675,7 +686,7 @@ class Details:
                     s.slots = free[:2]
                     a, b = (day_phrase(x.start.date(), now.date()) for x in s.slots)
                     return Plan(scripted=self.line("slot_which_day", a=a, b=b))
-        elif s.slots:
+        elif s.slots and not sig & {"price_question", "whats_in"}:      # "כמה עולה הראשונה?" שואל על הפגישה, ולא בוחר שעה
             if _FIRST.search(signals.FIRST_TIME.sub(" ", text)):        # "זה השיעור הראשון שלי" לא בחר כלום
                 chosen = s.slots[0]
             elif len(s.slots) > 1 and _SECOND.search(text):
@@ -716,6 +727,8 @@ class Details:
         if s.slots and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):      # "כואבת לי השן כבר שבוע", באמצע בחירת שעה
             s.used_needs.append(need)
             return Plan(scripted=f"{self.fill(need)} {self._options('slot_which')}")
+        if s.slots and (noted := self._fact(text, sig)) is not None:      # "בן חודשיים וחצי", באמצע בחירת שעה
+            return Plan(scripted=f"{noted} {self._options('slot_which')}".strip())
         s.tries["slot"] = s.tries.get("slot", 0) + 1
         if s.tries["slot"] > 4:
             return self._ask("callback", self.line("slot_later"))

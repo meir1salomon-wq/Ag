@@ -227,6 +227,9 @@ class Orders:
             s.waiting = None                                 # "אני צריך לחשוב": מקשיבים לו. מה שנרשם נשאר, ואפשר לחזור לזה
             return None
         done = self._put_in(text, found)
+        if done is None and s.basket and not found and not asks and s.waiting not in ("address", "delivery", "phone_ok") and (noted := self._fact(text, sig, dates=True)) is not None:
+            s.order_notes.append(s.learned[-1][1])           # "לשישי הקרוב", "ל-15 אנשים"
+            return self._order_next(noted)
         if done is None:
             return self._order_next(self.line("ack")) if not s.waiting and s.basket and (approval(text) or same and not asks) else None
         return done if isinstance(done, Plan) else self._order_next(done)
@@ -937,6 +940,12 @@ class Orders:
         """התעניין במוצר אחד בשמו: מה הוא, כמה, ומה טוב בו. לא חוקרים אותו לפני שעונים לו."""
         s = self.s
         found = [m for m in mentions(self.b.products, text) if m.sure and m.op != "remove"]
+        if not found and self.b.goal == "lead" and not (s.pitched or s.priced) and not sig & (_ASKS_INFO | {"question"}) and (p := self._fit(sure=True)):
+            if p.price is None:
+                return self._put_forward(p, text)
+            s.focus, s.stage, s.pitched, s.recommended = p.id, "match", s.pitched + 1, p.id      # "אני צריכה מנקה פעם בשבוע": ברור מה הוא צריך, ועוד לא יודעים איפה
+            q = self._discovery(text)
+            return Plan(scripted=f"{self.line('gladly')} {p.spoken}. {self.fill(p.details)}".strip(), ask=self.fill(q) if q else self.line("how_sounds"))
         if not found or sig & (_ASKS_INFO - {"what_else"}):
             return None
         two = list({m.one.id: m.one for m in found if m.one and not m.one.addon}.values())

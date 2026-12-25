@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from functools import cache
 
 from ...hebrew.names import KNOWN
 from ...hebrew.parse import find_when
@@ -27,6 +28,12 @@ _BY_WHO = rx(r"(?<![א-ת])(?:אצל|עם ד(?:\"|״)ר|לד(?:\"|״)ר|ד(?:\"|
 _ASKS_FOR = rx(r"(?:אפשר|רוצה|רוצים|נשמח|אשמח|מעדיפה?|מעדיפים|עדיף|רק|תור|לקבוע|מבקשת?|יש)(?![א-ת])")
 
 
+@cache
+def _called(name: str) -> re.Pattern:
+    """"תור לפן", "פנוי ללק ג'ל?": במילה קצרה קשה לדעת מה אות שימוש ומה חלק מהמילה, אז מחפשים את השם עצמו."""
+    return rx(rf"{re.escape(name)}(?![א-ת])")
+
+
 class Notes:
     def _own(self) -> Product | None:
         """הטיפול שקובעים לו תור בשמו, כשלעסק יש כמה: "ניקוי אצל שיננית". מה שהלקוח ביקש, או מה שהמלצנו עליו."""
@@ -37,7 +44,8 @@ class Notes:
         own = [p for p in self.b.products if p.minutes]
         words = {p.id: set(tokens(p.name)) for p in own}
         said = set(tokens(text))
-        score = {p.id: sum(1 / sum(t in w for w in words.values()) for t in said & words[p.id]) + 2 * any(self._means(text, m) for m in p.match) for p in own}
+        score = {p.id: sum(1 / sum(t in w for w in words.values()) for t in said & words[p.id]) + 2 * any(self._means(text, m) for m in p.match)
+                 + 2 * bool(_called(p.name).search(text)) for p in own}
         best = max(score.values(), default=0)
         hits = [p for p in own if score[p.id] == best]
         return hits[0] if best >= 1 and len(hits) == 1 else None

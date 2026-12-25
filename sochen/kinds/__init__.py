@@ -44,3 +44,10 @@ def kinds() -> dict[str, Kind]:
 
 def kind(key: str) -> Kind:
     return kinds().get(key) or kinds()["other"]
+
+
+def trade(key: str) -> str:
+    """המילים של הענף: עוגה אצל קונדיטור, ונזילה אצל אינסטלטור. ריק כשהסוג לא ידוע."""
+    if not (k := kinds().get(key)):
+        return ""
+    return " ".join([k.label, *(f"{x['name']} {' '.join(x.get('match', ()))}" for x in k.services), *(" ".join(x["match"]) for x in k.needs)])

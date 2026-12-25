@@ -56,6 +56,10 @@ def topic_of(text: str, goal: str = "") -> tuple[Topic, str] | None:
 
 
 class Usual:
+    def _is_usual(self, text: str) -> bool:
+        """אחת השאלות ששואלים כל עסק: חניה, תשלום, שעות."""
+        return bool(topic_of(text, self.b.goal))
+
     def _usual(self, text: str, sig: set[str]) -> str:
         """תשובה לשאלה ששואלים כל עסק. ריק כשזו שאלה אחרת, או כשזה בדיוק מה שהעסק עושה."""
         b = self.b

@@ -12,6 +12,7 @@ from ...hebrew.names import KNOWN
 from ...hebrew.parse import asks_for, introduces
 from ...hebrew.patterns import rx
 from .. import manners, sense
+from ..knowledge import stem
 from ..plan import Plan
 
 _WORD = re.compile(r"[א-ת]+(?:['\"״׳][א-ת]+)*")
@@ -129,7 +130,7 @@ class Hello:
         if _MESSAGE.search(text):
             s.tries["message"] = s.turn
             return Plan(scripted=self.line("what_message"))
-        if s.turn <= 2 and (m := _ELSEWHERE.search(text)) and not all(self._it_says([w]) for w in re.findall(r"[א-ת]{3,}", m["what"])):
+        if s.turn <= 2 and (m := _ELSEWHERE.search(text)) and not all(self._it_says([w]) or stem(w) in self.field for w in re.findall(r"[א-ת]{3,}", m["what"])):
             s.tries["right_place"] = s.turn                  # "אפשר להזמין שולחן להערב?", אצל ספק אינטרנט
             return Plan(scripted=f"{self.line('here_is', what=self._what_we_are())} {self.line('looking_for_us')}")
         if _WHERE_AM_I.search(text):

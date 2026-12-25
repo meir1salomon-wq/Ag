@@ -9,11 +9,12 @@ from ...hebrew.patterns import rx
 from .. import manners, signals, stories
 from ..business import Product, _num
 from ..catalog import mentions
-from ..discovery import COMMON, HOW_MANY, PEOPLE, SURE, joined, kind, led, parts, still_open
+from ..discovery import COMMON, HOW_MANY, PEOPLE, SURE, WRONG, joined, kind, led, parts, still_open
 from ..knowledge import tokens
 from ..calendar import when_phrase
 from ..plan import Note, Plan
 from ..playbook import OBJECTIONS, STORIES
+from ...kinds import trade
 from .details import WILL_RETURN
 from .orders import _ELSEWHERE, _TAKES, quote
 
@@ -84,12 +85,20 @@ DO_YOU = rx(r"(?<![א-ת])(?:אתם|אתן) [א-ת]+ים(?: [א-ת]+){0,2}\s*\?"
 _SAW_PROMO = rx(r"(?:ראיתי|ראינו|שמעתי|שמענו|קראתי|קיבלתי|כתוב|כתבתם|פרסמתם|שלחתם|אמרו|אמרתם|נאמר|סיפרו|הבטחתם|מפורסם|מופיע|לפי הפרסום)(?![א-ת])")
 
 
+_SUITS_WHEN = rx(r"נוח|להתקשר|שיתקשרו|לחזור|לדבר|לקבוע|פנוי")      # "מתי נוח שיתקשרו?"
+_THEN_OK = rx(r"^(?:אז |ו|אוקיי,? )?(?:אפשר|יש(?: לכם)?(?: מקום| פנוי)?|פנוי|אתם פנויים|זה פנוי|מתאים לכם|יסתדר|מסתדר)(?: גם| אולי)? (?:ל|ב|היום|מחר|השבוע|כבר)")      # "אפשר ב-1 לחודש?"
 _ONLY_ASKING = rx(r"(?:רק|סתם|פשוט|בינתיים) (?:שואלת?|שואלים|שאלתי|שאלנו|בודקת?|בודקים|מתעניינת?|מתעניינים|מבררת?|מבררים|התעניינתי|רציתי (?:לדעת|לשאול|לברר))(?![א-ת])")
+
+
+def _calm(line: str) -> str:
+    """בלי "יופי," בהתחלה, כשכבר נאמר משהו לפני זה."""
+    return re.sub(r"^(?:מעולה|יופי|מצוין|סגור|בכיף|בשמחה)[,.] ", "", line)
 
 
 class Sales:
     def _sales(self, text: str, sig: set[str]) -> Plan:
         s = self.s
+        self._dated = self._asked_when()
         if "firm_no" in sig and (s.refusals or s.objections or s.pitched):
             return self._refused()
         if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
@@ -146,8 +155,7 @@ class Sales:
         if "what_now" in sig and s.stage in ("match", "close"):      # המלצנו, והוא שואל איך ממשיכים
             return self._close(text, sig)
         if sig & {"advice", "what_now"} and (product := self._fit(asked=True)):
-            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
+            return self._put_forward(product, text)
         if s.did("send_info") and not s.phone and not s.tries.get("phone") and "question" not in sig:
             return self._ask("phone", self.line("send_ok"))          # אמר מה חשוב לו לקבל, ועכשיו צריך לדעת לאן לשלוח
         if s.stage == "wrap":
@@ -157,16 +165,13 @@ class Sales:
         if "what_offer" in sig and (known := self._on_topic(text)):
             return self._answered(known, text)
         if "what_offer" in sig and not s.pitched and "price_question" not in sig and any(n not in s.used_needs for n in self._needs(text)) and (product := self._fit(asked=True)):
-            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id      # "מה יש לכם למתחילים?": אמר מה הוא צריך. לא עונים בנאום הכללי
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
+            return self._put_forward(product, text)      # "מה יש לכם למתחילים?": אמר מה הוא צריך. לא עונים בנאום הכללי
         if "what_offer" in sig and s.tries.get("pitch") and not s.pitched and (product := self._fit(asked=True) if _FOR_ME.search(text) else self._fit(sure=True)):
-            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
+            return self._put_forward(product, text)
         if "what_offer" in sig and s.tries.get("pitch") and not sig & {"whats_in", "price_question"} and (more := self._tell_more()):
             return self._answered(more, text)
         if "price_question" in sig and not (s.pitched or s.priced or self._named(text)) and (product := self._fit(sure=True)):
-            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id      # כבר סיפר מי הוא. מי ששואל עכשיו "כמה זה?" רוצה את המחיר שלו, ולא מחירון
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
+            return self._put_forward(product, text)      # כבר סיפר מי הוא. מי ששואל עכשיו "כמה זה?" רוצה את המחיר שלו, ולא מחירון
         if "what_offer" in sig and self.b.pitch and not s.tries.get("pitch") and "price_question" not in sig and not ("whats_in" in sig and (s.priced or self._named(text, sure=True) or any(k.startswith("inside_") for k in s.tries))):
             s.tries["pitch"] = 1
             lead = self.line("outbound_about") if self.direction == "outbound" and s.turn <= 2 else ""
@@ -174,14 +179,16 @@ class Sales:
         if "what_offer" in sig and not self.b.pitch and not s.tries.get("pitch") and not sig & {"price_question", "whats_in"} and (short := self._in_short()):
             s.tries["pitch"] = 1
             return Plan(scripted=short, ask=self._next_question(text))
-        if self.b.goal == "lead" and "question" not in sig and s.waiting is None and (noted := self._time_by_phone(text, sig)):      # "אני צריכה תור למחר", אצל מי שחוזר ללקוח
-            return self._close(text, sig | {"leave_details"}, noted)
+        if self.b.goal == "lead" and ("question" not in sig or _THEN_OK.search(text)) and s.waiting is None and not self._dated and (noted := self._time_by_phone(text, sig)):
+            if s.stage in ("open", "discover") and not s.pitched and not sig & {"buy", "leave_details"} and (q := self._discovery(text)):      # "יש לכם פנוי לסוף שבוע הבא?": רושמים, ועוד לא יודעים לכמה אנשים
+                s.stage = "discover"
+                return Plan(scripted=self.line("noted_when", when=when_phrase(find_when(text, self.now()), self.now())), ask=self.fill(led(q)))
+            return self._close(text, sig | {"leave_details"}, noted)      # "אני צריכה תור למחר", אצל מי שחוזר ללקוח
         if "item" in sig and "buy" not in sig and (plan := self._present(text, sig)):
             return plan
         if self.b.goal == "order" and not (s.pitched or s.recommended or s.basket) and "question" not in sig and len(text.split()) >= 4 and self._meant(text) \
                 and not ("buy" in sig and mentions(self.b.products, text)) and (product := self._fit(sure=True)):
-            s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id      # "אני צריך משהו לטיסות": אמר בדיוק מה הוא צריך, ולא חוקרים אותו
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
+            return self._put_forward(product, text)      # "אני צריך משהו לטיסות": אמר בדיוק מה הוא צריך, ולא חוקרים אותו
         if "buy" in sig and "question" in sig and DO_YOU.search(text) and self._meant(text) and (answer := self._known_answer(text, sig)):
             return self._answered(answer, text)               # "אני רוצה לקנות רכב יד שנייה, אתם בודקים?": קונה רכב, ולא מאיתנו
         if "buy" in sig:
@@ -203,6 +210,8 @@ class Sales:
         if s.pitched and s.stage in ("match", "close") and "question" not in sig and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):
             s.used_needs.append(need)                        # "אני קמה עם כאבי גב", אחרי ההמלצה: העסק כתב בדיוק מה לומר על זה
             return self._answered(self.fill(need), text)
+        if s.stage in ("match", "close") and "question" not in sig and (noted := self._fact(text, sig)) is not None:
+            return self._carry_on(noted, text, sig)
         if s.stage == "close":
             return self._toward(text, sig)
         if s.stage == "discover" and _LIKES.search(text) and "question" not in sig and not self._needs(text) and len(text.split()) <= 10 and (q := self._discovery(text)):
@@ -254,7 +263,7 @@ class Sales:
             return Plan(scripted=say, ask=self.fill(q)) if say else Plan(scripted=self.fill(q))
         first = told and not s.tries.get("follow") and s.asks_in_row < 2
         say, more = self._story(text, sig)
-        opening = not say and not more and not need and not self._moment(sig) and "question" not in sig and self._names_us(manners.matter(text))      # "היי, אני מחפשת מזרן": אין מה להגיב, רק לשאול
+        opening = not say and not more and not need and not self._moment(sig) and "question" not in sig and (self._names_us(manners.matter(text)) or s.turn <= 2 and self._wants_ours(text) and len(text.split()) <= 9)      # "היי, אני מחפשת מזרן": אין מה להגיב, רק לשאול
         if first and not opening and (more or not say):
             s.tries["follow"] = 1
             s.asked.pop()                                   # השאלה של העסק נשמרת לתור הבא
@@ -262,7 +271,10 @@ class Sales:
             nxt = more if first and more else f"{self.line('discovery_lead')} {self.fill(q)}" if len(s.asked) == 1 and not s.learned and q == s.asked[0] else self.fill(q)
             return Plan(scripted=say, ask=nxt) if say else Plan(scripted=nxt)
         if opening:
-            return Plan(scripted=self.line("gladly"), ask=f"{self.line('discovery_lead')} {self.fill(led(q))}")
+            lead = "" if COST.search(text) else self.line("discovery_lead")      # ביקש הצעת מחיר. לא "מציעים לו משהו"
+            return Plan(scripted=self.line("gladly"), ask=f"{lead} {self.fill(led(q))}".strip())
+        if (noted := self._fact(text, sig, plain=True)) is not None:
+            return Plan(scripted=noted, ask=self.fill(q)) if noted else Plan(scripted=self.fill(q))
         if first:
             n = self._stage_note("follow")
             n.asks = True
@@ -391,7 +403,7 @@ class Sales:
         if "gift" in s.themes or s.other:                   # קונה למישהו אחר. "מה מביא אותך?" ו"יצא לך להתאמן?" הן לא שאלות אליו
             return ""
         needed = min(2, len(self.b.discovery))
-        if len(s.learned) >= needed or len(s.asked) > needed:
+        if sum(q != "מתי נוח" for q, _ in s.learned) >= needed or len(s.asked) > needed:
             return ""
         rest = self._left_out()
         for q in self.b.discovery:
@@ -402,7 +414,7 @@ class Sales:
                 s.asking = joined([rest, *parts(left)][:2]) if rest else left
                 return s.asking
             s.learned.append((q, next((x.strip() for x in self.said if self._open(q, [x]) != q), text.strip())))
-            if len(s.learned) >= needed:
+            if sum(q != "מתי נוח" for q, _ in s.learned) >= needed:
                 break
         return ""
 
@@ -415,6 +427,12 @@ class Sales:
         if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(all_said):
             known.add("why")
         return still_open(question, said, self.now(), self._things, known)
+
+    def _asked_when(self) -> bool:
+        """שאלנו עכשיו "ומתי נגמר הביטוח הקודם?". התאריך שהוא אומר הוא התשובה, ולא מועד לפגישה."""
+        asked = re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]
+        ours = parts(self.s.asking) if self._we_asked() else [asked] if asked.endswith("?") and not _SUITS_WHEN.search(asked) else []
+        return any(kind(x) in ("date", "until", "since") for x in ours)
 
     def _left_out(self) -> str:
         """"מאיפה לאן, ומתי?" "מתל אביב לחיפה": החלק שנשאר בלי תשובה מצטרף לשאלה הבאה, "ומתי, וכמה חדרים?"."""
@@ -478,6 +496,35 @@ class Sales:
             return first
         return max(main, key=lambda p: score[p.id]) if main else None
 
+    def _put_forward(self, product: Product, text: str, say: str = "") -> Plan:
+        """הצעה של דבר אחד. על שירות שהמחיר שלו נקבע לפי הפרטים לא "ממליצים": קודם שואלים מה שחסר."""
+        if self._by_quote(product) and not self.s.pitched and (q := self._discovery(text)):
+            self.s.stage, self.s.focus = "discover", product.id
+            return Plan(scripted=say or self.line("gladly"), ask=self.fill(led(q)))
+        direct = self._by_quote(product) and self._came_for_it()
+        said, ask = self._suggestion(product)
+        if direct:                                          # התקשר בשביל הצעת מחיר, ויש לנו את הפרטים. לא שואלים אם לבקש שיחזרו אליו
+            return self._close(text, {"leave_details"}, f"{say} {said}".strip())
+        return Plan(scripted=f"{say} {said}".strip(), ask=ask)
+
+    def _came_for_it(self) -> bool:
+        """ביקש הצעת מחיר, או תיאר מה צריך לתקן. הוא כבר יודע שהוא רוצה את זה."""
+        return any(COST.search(x) or _NEEDS_IT.search(x) or WRONG.search(x) for x in self.said)
+
+    def _by_quote(self, product: Product) -> bool:
+        return self.b.goal == "lead" and product.price is None and not product.free
+
+    def _suggestion(self, product: Product) -> tuple[str, str]:
+        """מה אומרים ומה שואלים: המלצה עם מחיר, או "יש לי את מה שצריך", כשהמחיר נקבע לפי הפרטים."""
+        s = self.s
+        s.stage, s.pitched, s.focus = "match", s.pitched + 1, product.id
+        if not self._by_quote(product):
+            return self._recommendation(product), self.line("how_sounds")
+        s.recommended = product.id
+        known = self._fit(sure=True)                        # לא יודעים מה הוא צריך? אז לא מספרים לו על אחד מהם
+        more = self.fill(product.details) if known and known.id == product.id and not self._told(product.details) else ""
+        return f"{self.line('quote_ready' if any(COST.search(x) for x in self.said) else 'all_clear')} {more}".strip(), self._advance()
+
     def _recommendation(self, product: Product) -> str:
         """דבר אחד, במילים של העסק: מה חשוב ללקוח הזה, ומה ממליצים."""
         self.s.recommended = product.id
@@ -508,26 +555,28 @@ class Sales:
         s = self.s
         if not s.pitched and (how := self._describes(text, sig)):
             return self._look_at_it(text, sig, how)
-        s.stage = "match"
-        s.pitched += 1
         product = self._checkup() or self._fit()
-        if s.pitched > 1 or not product:
+        if not product and self.b.goal == "lead" and "question" not in sig:      # אין מחירון. יודעים מה הוא צריך, והצוות יחזור אליו
+            noted = self._fact(text, sig, plain=True) or ""
+            return self._close(text, {"leave_details"}, f"{noted} {_calm(self.line('close_lead'))}" if noted else self.line("all_clear"))
+        if s.pitched or not product:
+            s.stage, s.pitched = "match", s.pitched + 1
             return self._toward(text, sig)
-        s.focus = product.id
-        if "question" in sig and s.tries.get("which") and _IS_IT_ENOUGH.search(text):      # "שני אנשים, מה מספיק לנו?": ההמלצה היא התשובה
-            return Plan(scripted=self._recommendation(product), ask=self.line("how_sounds"))
-        if "question" in sig and not self.know.search(text):         # אין לנו תשובה. מי ששמע "לא יודעת" לא רוצה לשמוע באותה נשימה המלצה
-            s.pitched -= 1
+        if "question" in sig and _IS_IT_ENOUGH.search(text):  # "שני אנשים, מה מספיק לנו?": ההמלצה היא התשובה
+            return self._put_forward(product, text)
+        if "question" in sig and not self.know.search(text):  # אין לנו תשובה. מי ששמע "לא יודעת" לא רוצה לשמוע באותה נשימה המלצה
+            s.stage, s.focus = "match", product.id
             return self._llm(self._stage_note("answer"), text, sig)
         if "question" in sig:
             n = Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע. ההמלצה תיאמר מיד אחריך."], words=18)
         else:
             say, more = self._story(text, sig)
-            if say or more:
-                return Plan(scripted=f"{say} {self._recommendation(product)}".strip(), ask=self.line("how_sounds"))
+            if say or more or (say := self._fact(text, sig, plain=True)) is not None:
+                return self._put_forward(product, text, say)
             n = self._stage_note("reflect")
             n.words = 12
-        return self._llm(n, text, sig, suffix=self._recommendation(product), ask=self.line("how_sounds"))
+        said, ask = self._suggestion(product)
+        return self._llm(n, text, sig, suffix=said, ask=ask)
 
     # ---- סגירה
 
@@ -552,7 +601,7 @@ class Sales:
         if fresh and plan.scripted and p.spoken not in plan.scripted:      # שישמע מיד כמה זה, ושהבנו אותו נכון
             both = f" {self.line('total_with', extra=extra.name, total=quote(self.b.products, {p.id: 1, extra.id: 1}))}" if extra and extra.price else ""
             plan.lead = plan.lead or f"{self.line('ack')} {p.spoken}.{both}"
-            plan.scripted = re.sub(r"^(?:מעולה|יופי|מצוין|סגור|בכיף|בשמחה)[,.] ", "", plan.scripted)
+            plan.scripted = _calm(plan.scripted)
         return plan
 
     def _go_ahead(self, text: str, sig: set[str], say: str = "") -> Plan:
@@ -778,8 +827,13 @@ class Sales:
 
     def _wants(self, text: str) -> bool:
         """"אני מתעניינת", או "אני צריכה אינטרנט" אצל מי שמוכר אינטרנט."""
-        if _INTEREST.search(text):
-            return True
+        return bool(_INTEREST.search(text)) or self._wants_ours(text)
+
+    def _wants_ours(self, text: str) -> bool:
         m = _NEEDS_IT.search(text)
-        ours = set(tokens(" ".join([self.b.category, *(p.name for p in self.b.products)])))
-        return bool(m and not _HELP.search(text) and ours & set(tokens(text[m.end():])))
+        if not m or _HELP.search(text):
+            return False
+        what = set(tokens(text[m.end():]))
+        if not self.b.products and what:                    # העסק עוד לא כתב מה הוא מוכר. מי שצריך משהו הוא לקוח
+            return True
+        return bool(what & set(tokens(" ".join([self.b.category, trade(self.b.kind), *(p.name for p in self.b.products)]))))

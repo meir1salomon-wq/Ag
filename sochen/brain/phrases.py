@@ -54,6 +54,8 @@ def _needless(b: Business) -> set[str]:
         out |= {"trouble_pet", "pet_now", "pet_now_go", "pet_now_not"}
     if "ביטוח" not in said:
         out |= {"sorry_claim", "support_claim"}
+    if b.goal != "lead" or all(p.price is not None for p in b.products if not p.addon):
+        out |= {"quote_ready", "all_clear"}
     if not fixes(b, clinic=False):
         out |= {"trouble_thing", "recommend_check"}
         if not re.search("מרפא|רופא|קליניקה|פיזיו", said):
