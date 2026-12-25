@@ -108,7 +108,8 @@ def demo(name: str, store: Store):
     if name == "voice":
         conv.director.know = DemoFAQ(business.facts(), business.faq, business.policies)
         studio = load(ROOT / DEMOS["studio"])
-        conv.director.trial_price = next(p.price for p in studio.products if p.id == "trial")
+        conv.director.studio = studio
+        conv.director.studio_faq = Knowledge(studio.facts(), studio.faq, studio.policies)
         shop = conv.director.catalog = load(ROOT / DEMOS["shop"])
         conv.director.shop_faq = Knowledge(shop.facts(), shop.faq, shop.policies)
     return conv
@@ -138,7 +139,9 @@ def create(stt, mouth):
             return await ws.close()
         async with active:
             with closing(Store()) as store:
-                session = VoiceSession(demo(business, store), stt, mouth, WebTransport(ws, rate),
+                conv = demo(business, store)
+                listener = DemoListener(stt, conv) if business == "voice" else stt
+                session = VoiceSession(conv, listener, mouth, WebTransport(ws, rate),
                                        tempo=Tempo(barge_opening=0.35, barge=0.18))
                 task = asyncio.create_task(session.run())
                 try:
@@ -159,19 +162,31 @@ def create(stt, mouth):
     return app
 
 
-class LiteWhisper(Whisper):
+class DemoListener:
+    """Supply a short vocabulary for this turn without reloading or mutating Whisper."""
+
+    def __init__(self, stt: Whisper, conv: Conversation):
+        self.stt, self.conv = stt, conv
+
     async def transcribe(self, audio, hint=""):
-        if "הדגמה קולית" in hint:
+        stage = self.conv.state.stage
+        if stage in ("needs", "office", "travel"):
+            hint = "שקט בנסיעות, תקציב, שקלים, עסק אחר, פילאטיס, מסעדה"
+        elif stage == "studio":
+            hint = "שיעור ניסיון, מנוי, פילאטיס, עסק אחר, מסעדה, אוזניות"
+        elif stage == "restaurant":
+            hint = "ארוחה עסקית, ארוחת טעימות, לזוג, עסק אחר, פילאטיס, אוזניות"
+        else:
             hint += ", הדגמה, כישורים, מה תפקידך, סוכנת קולית, אוזניות, שיחות עבודה, נסיעות"
-        return await super().transcribe(audio, hint)
+        return await self.stt.transcribe(audio, hint)
 
 
 def load_models(folder: Path, fast=False):
     said(folder / "said.bin")
     Vad()
     voice = Noa(folder)
-    stt = LiteWhisper(str(folder / ("ears" if fast else "ivrit-v2")), device="cpu", precision="int8",
-                      beam=2, workers=1, threads=2, short=True)
+    stt = Whisper(str(folder / ("ears" if fast else "ivrit-v2")), device="cpu", precision="int8",
+                  beam=2, workers=1, threads=2, short=True)
     stt.fast = fast
     if fast:
         stt.size = (8.0, 2.0)

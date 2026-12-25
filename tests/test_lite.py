@@ -138,7 +138,7 @@ async def test_first_laptop_transcript_survives_correction_and_repetition():
             "מה תפקידי, חמאטוס?", "מה תפקידך, מה עד עושה",
         ]]
         assert len(set(replies)) == len(replies)
-        assert "אוזניות" in replies[2] and "יקר" in replies[3]
+        assert "אוזניות" in replies[2] and "שקט בנסיעות" in replies[3]
         assert "לקוחות" in replies[4] and "התפקיד" in replies[5]
         assert not any(word in " ".join(replies) for word in ("נחזור", "לקוחה", "הצוות", "אברר"))
         assert not store.tickets()

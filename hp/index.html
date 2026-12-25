@@ -41,7 +41,7 @@ footer{margin-top:16px}
 @media(max-width:700px){.grid{grid-template-columns:1fr}main{margin:15px auto}#log{height:220px}#disc{margin-top:20px;width:75px;height:75px}section{padding:18px}h1{margin:12px 0}}
 </style>
 <main>
-<header><b>סוכן <span lang="en" style="font-weight:400">Lite 2</span></b><small id="profile">פועל על המחשב הזה</small></header>
+<header><b>סוכן <span lang="en" style="font-weight:400">Lite 2.1</span></b><small id="profile">פועל על המחשב הזה</small></header>
 <h1>שיחת ניסיון בעברית</h1>
 <div class="grid">
 <section class="panel">
@@ -75,7 +75,7 @@ function reset() {
   if (!call) {
     const hint=document.createElement("p");
     hint.className="muted";
-    hint.textContent=business.value==="voice" ? "אמרו ״תדגימי לי מכירה״. נסו לענות ״אני בעיקר ברכבת״ ואז ״זה יקר לי״." : business.value==="shop" ? "אפשר להתחיל בשאלה ״כמה עולות אוזניות משרד?״" : "אפשר להתחיל בשאלה ״כמה עולה שיעור ניסיון?״";
+    hint.textContent=business.value==="voice" ? "אפשר להתחיל ב״כן״, לבחור ״שקט״ ולומר מה התקציב. באמצע השיחה נסו ״עסק אחר״ או ״נעבור למסעדה״." : business.value==="shop" ? "אפשר להתחיל בשאלה ״כמה עולות אוזניות משרד?״" : "אפשר להתחיל בשאלה ״כמה עולה שיעור ניסיון?״";
     log.append(hint);
   }
 }
