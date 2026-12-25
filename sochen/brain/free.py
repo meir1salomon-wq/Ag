@@ -64,6 +64,7 @@ _NOTHING = re.compile(r"^(?:(?:אוקיי|הבנתי|(?:אני )?מבין|אני
 _LINK_WORD = re.compile(r"^(?:אבל|אז|ו(?=אני|זה))\s*")
 _ASIDE = re.compile(r"[\[(*][^\])*]*[\])*]?|[\])*_#]")
 _PRICE = re.compile(r"₪|ש\"ח|שקל|אחוז|%|דולר|יורו")
+_SERVICE = rx(r"לקוח(?:ות|ה|ים)?|עסק|שיחות|שיחה|טלפון|תור(?:ים)?|יומן|סניף|סניפים|משלוח|הזמנה|מחשב|מערכת|קו|תשלום|חשבונית|חוזה|הסכם|מחיר(?:ים)?")
 _BYE = {"bye", "leaving"}
 SLOW = 8.0                # חלקי מילה בשנייה. מתחת לזה הדיבור משיג את הכתיבה, ונשמעים חורים באמצע התשובה
 _DIGITS = re.compile(r"\d[\d\- ]{6,}\d")
@@ -122,6 +123,8 @@ class FreeConversation(Conversation):
                 if not _MORE.search(text):
                     self._asked_for = text
                 bits.append(idea)
+            elif not bits and "?" in text and _TO_ME.search(text) and _SERVICE.search(text):
+                bits.append("זו שאלה על השירות. לענות רק ממה שכתוב למעלה עליך, במשפט אחד. אם זה לא כתוב שם, לומר: \"את זה אני לא יודע, ואני לא אמציא. הצוות יגיד לך.\"")
             elif not bits and _CHOOSE.search(text):
                 bits.append("לבחור צד ולומר אותו מיד, ואז סיבה אחת טובה ומוחשית. בלי \"תלוי\" ובלי \"אני לא יודע\"")
             elif not bits and _ASKS.search(text) and not _TO_ME.search(text):
