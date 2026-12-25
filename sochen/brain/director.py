@@ -35,7 +35,7 @@ from .skills.aftersale import AfterSale
 from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import ENDS, AND_SO, THANKS_ONLY, Details
-from .skills.facts import Facts
+from .skills.facts import Facts, fact
 from .skills.fixing import Fixing, fixes
 from .skills.heart import Heart
 from .skills.hello import Hello
@@ -155,6 +155,7 @@ _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!
 _YEARLY = rx(r"(?:ל|ב)(?:כל ה?)?שנה(?: שלמה| שלימה)?(?![א-ת])|(?:כל|לאורך|במשך) (?:כל )?ה?(?:שנה|תקופה|תקופת)(?![א-ת])|12 חודשים")      # "כמה זה יעלה לי לשנה?"
 _EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
 _SIZE = rx(r"(?<![א-ת])(?:[הבל]|של ה)?(חבילה|מסלול|מנוי|תוכנית|תכנית|אופציה|אפשרות)(?: של[א-ת]+)? (?:הכי |היותר )?(?:ה?((?:בסיסי|רגיל|קטנ|קטן|פשוט|זול)(?:ה|ת|ית)?)|ה?(?:גדול|מתקדמ|מתקדם|יקר|מהיר|חזק|מלא|פרימיום)(?:ה|ת)?)(?![א-ת])")
+_DAY_PART = re.compile(r"(?:לפנות בוקר|לפנות ערב|אחרי? ה?צהריי?ם|אחה\"צ|ב?ה?(?:בוקר|צהריי?ם|ערב|לילה))")
 _WHAT_ABOUT = rx(r"(?<![א-ת])מה (?:לגבי|עם|בנוגע ל)")
 _MOVE = rx(r"צריכה? (?:קצת |כבר )?(?:לזוז|לרוץ|ללכת)[\s.!]*$")
 _WHICH_PLAN = rx(r"איז(?:ה|ו) (?:תוכנית|מסלול|חבילה|מנוי|מוצר|שירות)(?: [א-ת]+){0,3} (?:מדברים|מדובר|מדברת?|הכוונה|התכוונת)(?![א-ת])")
@@ -190,10 +191,12 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self.field = set(tokens(trade(business.kind)))      # מה שמבקשים אצל עסק מהסוג הזה, גם אם בעל העסק עוד לא כתב את זה
         self.trade = set(tokens(" ".join([business.category, *business.discovery, *(q for q, _ in business.faq), *(f"{p.name} {p.fits} {p.details} {' '.join(p.match)}" for p in business.products),
                                           *(f"{p.name} {' '.join(p.match)} {' '.join(x.ask or x.action for x in p.steps)}" for p in business.problems)])))      # המילים של התחום
-        noun = (re.findall(r"[א-ת]+", str(business.calendar.get("what", ""))) or [""])[0] if business.goal == "book" else ""
+        noun = (re.findall(r"[א-ת]+", str(business.calendar.get("what", ""))) or [""])[0] if business.goal in ("book", "lead") else ""
         self._ours = rx(rf"{noun[:-1]}(?:{noun[-1]}|{noun[-1].translate(_FINALS)}(?:ות|ים))|הזמנה") if noun and not signals.BOOKED.search(f"יש לי {noun}") else None
         self.clinic = bool(_CLINIC.search(f"{business.name} {business.category}"))      # מי שכואב לו מתקשר לשם בשביל תור, ולא בשביל שיחה
         self.fixes = fixes(business, self.clinic)
+        self.books = business.goal == "book" or business.goal == "lead" and bool(business.calendar.get("what"))      # קובעים אצלם מועד, גם כשעוד לא כתבו שעות
+        self._answers_us = False                             # המשפט האחרון שלנו היה שאלת בירור
         self.rng = random.Random(seed if seed is not None else call_id)
         self.s = State(mode="" if mode == "auto" else mode)
         if direction == "outbound" and not self.s.mode:
@@ -336,7 +339,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
 
     def _we_asked(self) -> bool:
         """האם המשפט האחרון שלנו היה שאלת בירור של העסק."""
-        return any(q and self.fill(q) in self.last_reply for q in (self.s.asking, *self.b.discovery))
+        return self._answers_us
 
     def _told(self, text: str, share: float = 0.8) -> bool:
         """האם את רוב זה כבר אמרנו בשיחה."""
@@ -364,6 +367,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self.said.append(text)
         self.focus(self.last_reply)
         self.focus(text)
+        self._answers_us = any(q and self.fill(led(q)) in self.last_reply for q in (s.asking, *self.b.discovery))
         text = signals.without_denied(text)
         sig = self._detect(text)
         # חירום קודם לאיסוף פרטים, למודל, למילות גישור ולתגובות כמו "מזל טוב".
@@ -393,6 +397,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         """"להזמין שולחן" במסעדה ו"לתאם סיור" אצל קבלן הם "לקבוע תור": הכללים מכירים תור, והעסק קורא לזה בשם אחר."""
         plain = self._ours.sub(lambda m: re.sub(r"[א-ת]+$", lambda w: re.match(r"[ובלהמש]*?(?=[א-ת]{4})", w[0])[0] + "תור", m[0]), text) if self._ours else text
         sig = signals.detect(_LEGAL.sub("ייעוץ", plain) if self._legal else plain)
+        if "my_thing" in sig:                                # "המזגן שלי מטפטף": אצל טכנאי הוא לא לקוח קיים, אלא מי שמחפש תיקון
+            sig = sig - {"my_thing", *(["existing"] if self.fixes else [])}
         if self.b.problems and "support" in self.b.modes and not sig & {"price_question", "discount", "buy", "promo", "what_offer", "obj:competitor", "cancel"} and not signals.IF.search(text) \
                 and (any(len(m.split()) > 1 and self._means(text, m) for p in self.b.problems for m in p.match)
                      or "question" not in sig and not self.s.waiting and not self._needs(text) and not find_when(text, self.now()) and self._find_problem(text) and (WRONG.search(text) or _GAVE_UP.search(text))):
@@ -403,9 +409,9 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             sig = sig - {"return_item"}                      # "צריך להחליף שקע": זה תיקון, ולא החלפה של מה שקנה
         if _HOW_IT_WORKS.search(text):
             sig = sig - {"obj:not_interested", "obj:no_need", "no", "firm_no"} | {"question"}
-        if self.b.goal == "book" and _CAN_I.match(re.split(r"[,.] ", plain)[-1]) and "visit_have" not in sig and find_when(text, self.now()) and self.s.tries.get("hours") != self.s.turn - 1:      # "אפשר מחר?"
+        if self.books and _CAN_I.match(re.split(r"[,.] ", plain)[-1]) and "visit_have" not in sig and find_when(text, self.now()) and self.s.tries.get("hours") != self.s.turn - 1:      # "אפשר מחר?"
             sig |= {"buy", "when"}
-        if self.b.goal == "book" and self._only_the_booking(text, plain, sig):
+        if self.books and self._only_the_booking(text, plain, sig):
             sig = sig | {"buy", "when"}
         if self.b.goal == "order" and self.s.mode in ("", "sales", "service") and (heard := self._hears_item(text, sig)):
             sig.add(heard)                                   # "תביא לי שני גלקסי" הוא הזמנה, ו"אני מחפש אייפון" הוא עניין במוצר
@@ -652,7 +658,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if not ph and about_line(text):                      # "הקו מקוטע", כשחיכינו לשם
             return
         first = (re.findall(r"[א-ת']+", text) or [""])[0]
-        if s.waiting == "name" and first not in KNOWN and find_when(text, self.now(), bare=True):
+        if (s.waiting == "name" or s.waiting == "phone" and not ph) and first not in KNOWN and find_when(text, self.now(), bare=True):
             return                                           # "בשש", אחרי שכבר נקבע: זו שעה, ולא שם
         named = re.split(r"\d|(?<![א-ת])אפס(?![א-ת])", text)[0] if ph else text
         alone = first in KNOWN and first not in ALSO_WORDS and s.mode == "sales" and not s.name and not s.waiting and len(text.split()) == 2 and not sig or first in KNOWN and (s.waiting in ("slot", "people") and len(text.split()) <= 3 or s.mode == "sales" and s.did("send_info") and len(text.split()) == 2)
@@ -669,19 +675,21 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return                                           # "משלוח", כשחיכינו לשם
         alone = alone or ordering and first in KNOWN and len(text.split()) <= 3
         nm = find_name(m[0]) if (m := _IN_NAME_OF.search(text)) and not s.name else find_name(named, asked=bool(s.waiting in ("name", "phone") or ph or alone) and not s.name and not busy)
-        if nm and not self._not_a_name(nm):
+        if nm and not self._not_a_name(nm, text):
             if nm != s.name:
                 self._given.add("name")
             s.name = nm
             s.gender = s.gender or (None if s.other else name_gender(nm))      # השם יכול להיות של מי שבשבילו מתקשרים
 
-    def _not_a_name(self, said: str) -> bool:
+    def _not_a_name(self, said: str, text: str) -> bool:
         """ביקשנו שם, ואמרו לנו "ברמת גן" או "המחיר ומה כלול". בפעם השנייה מאמינים גם לשם שהוא מילה רגילה."""
         first, *rest = said.split()
         if first in ALSO_WORDS:                              # "שני לילות", "בן חודשיים". "שני כהן" הוא שם
             return bool(rest) and ordinary(rest[0])
         if first in KNOWN:
             return False
+        if (told := fact(text)) and told.sure and (not told.echo or first[1:] in told.echo or first in told.echo):      # "מאתמול", "בראשון לציון". גם בפעם השלישית זה לא שם
+            return True
         return bool(PLACE.search(said)) or stem(first) in self.vocabulary or self.s.tries.get("name", 0) < 2 and ordinary(first)
 
     def _must(self, text: str, sig: set[str]) -> Plan | None:
@@ -824,7 +832,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if s.actions and not s.booked and self._given & {"name", "phone"} and not (s.name and s.phone and s.phone_confirmed) and "question" not in sig and len(text.split()) <= 8:
             return self._after_details()                     # הבטחנו לשלוח או לחזור, ועכשיו הוא מוסר לאן
         if self._given == {"name"} and s.mode == "sales" and s.stage in ("discover", "match", "close") and not s.booked and "question" not in sig and len(text.split()) <= 4:
-            return Plan(lead=self._noted(), scripted=self.fill(led(s.asking)) if self._we_asked() else self._advance())      # שם באמצע הבירור
+            return Plan(lead=self._noted(), scripted=self.fill(led(s.asking)) if self._we_asked() else self._advance(), again=True)      # שם באמצע הבירור. עדיין צריך את התשובה
         if "phone" not in self._given or "sales" not in self.b.modes or s.mode not in ("", "sales", "service") \
                 or sense.clear(sig) or "question" in sig or s.booked or s.actions:
             return None
@@ -847,7 +855,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         s, m = self.s, self.b.modes
         broken = bool(self._describes(text, sig)) and not ("support" in m and self._find_problem(text))      # מה שמתקנים אצלנו, ואין לו צעדים בטלפון
         interested = broken or bool(sig & {"buy", "item", "price_question", "what_offer", "discount", "best_value", "advice"} or any(k.startswith("obj:") for k in sig)
-                          or "when" in sig and self.b.goal == "book"
+                          or "when" in sig and self.books
                           or self._wants(text) or self._needs(text) or self.b.goal != "book" and self._meant(text) or not s.client and self._pays_now(text))
         s.client = s.client or bool(sig & {"existing", "billing"}) and "obj:competitor" not in sig
         trouble = "support" in m and not broken and "obj:competitor" not in sig and (sig & {"problem", "billing"} and (self.b.problems or sig & {"billing", "existing"}))
@@ -1338,21 +1346,34 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
 
     def _arrival(self, text: str) -> str:
         """"אפשר שיבואו אחר הצהריים?" אצל עסק שסוגר את המועד בטלפון: רושמים מה נוח ללקוח, ואומרים איך זה נקבע."""
-        if self.b.goal == "book" or not (_ARRIVAL.search(text) or _IT_COMES.search(text)):
+        if self.b.goal == "book" or self.books and not self.s.waiting or not (_ARRIVAL.search(text) or _IT_COMES.search(text)):
             return ""
         when = find_when(text, self.now())
         if not when and not _WHICH_HOURS.search(text):
             return ""
         return f"{self._how_soon(text, when)} {self.line('when_by_phone')}".strip()
 
-    def _how_soon(self, text: str, when: Any = None) -> str:
+    def _how_soon(self, text: str, when: Any = None, asked: bool = False) -> str:
         """מה שכבר ידוע על המועד: מה הלקוח ביקש, או תוך כמה זמן העסק מתחייב ("מתקינים תוך חמישה ימי עסקים")."""
         if when:
-            self.s.learned.append(("מתי נוח", when_phrase(when, self.now())))
-            return self.line("noted_when" if ENDS.search(text) else "when_noted", when=when_phrase(when, self.now()))
+            told = self._time_said(text, when)
+            self.s.learned.append(("מתי נוח", told))
+            return self.line("noted_when" if asked or ENDS.search(text) else "when_noted", when=told)
         soon = [p.rstrip(".") + "." for p in self.b.policies if _SOON.search(p)]
         near = next((p for p in soon if roots(p) & roots(text)), "")      # "להתקין" ו"התקנה" הן אותו שורש
         return self.fill(near or (soon[0] if len(soon) == 1 and _IT_COMES.search(text) else ""))
+
+    def _time_said(self, text: str, when: Any) -> str:
+        """המועד כמו שנחזור עליו. "ב-8" אחרי "להערב" הוא שמונה בערב, ובלי זה פשוט "בשמונה": לא מנחשים בשבילו בוקר."""
+        s = self.s
+        if when.part:
+            s.tries["part_said"] = int(when.part[0])
+        if when.hour is None or when.said or _DAY_PART.search(text) or when.hour > 12:
+            return when_phrase(when, self.now())
+        if s.tries.get("part_said", 0) >= 12:
+            when.hour += 12 if when.hour < 12 else 0
+            return when_phrase(when, self.now())
+        return re.sub(rf" {_DAY_PART.pattern}$", "", when_phrase(when, self.now()))
 
     def _how_long(self, text: str) -> str:
         """"לכמה זמן המחיר הזה?", "וזה קבוע?": מה שהעסק כתב על זה. ריק כשהוא לא כתב, או כשנשאל מה קורה אחר כך."""
@@ -1549,9 +1570,9 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         """"זה קבוע לשנה, נכון?": האם כל מה שהלקוח אמר כתוב במשפט אחד, ובאותו כיוון. שנה היא לא שנתיים, ו"יש" הוא לא "אין"."""
         claim = _RIGHT.sub(" ", text)
         words = [w for w in re.findall(r"[א-ת]{2,}|\d+", claim) if not {w, w.lstrip("וש")} & _PADDING and not _NEGATED.fullmatch(w)]
-        for fact in re.split(r"(?<=[.!?])\s+", known):
-            have = {f for w in re.findall(r"[א-ת]{2,}|\d+", fact) for f in _forms(w)}
-            if words and not fact.endswith("?") and all(_forms(w) & have for w in words) and bool(_NEGATED.search(claim)) == bool(_NEGATED.search(fact)):
+        for line in re.split(r"(?<=[.!?])\s+", known):
+            have = {f for w in re.findall(r"[א-ת]{2,}|\d+", line) for f in _forms(w)}
+            if words and not line.endswith("?") and all(_forms(w) & have for w in words) and bool(_NEGATED.search(claim)) == bool(_NEGATED.search(line)):
                 return True
         return False
 

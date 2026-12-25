@@ -27,7 +27,7 @@ class Kind:
     hours: dict[str, str] = field(default_factory=dict)      # שעות מקובלות, כשהן לא תשע עד חמש. מסעדה פתוחה בערב
     capacity: dict[str, Any] = field(default_factory=dict)
     services: list[dict] = field(default_factory=list)
-    asks: list[dict] = field(default_factory=list)           # q, eg, about, says, written, tells: כמו ב-playbooks/topics.yaml, ורק לענף הזה
+    asks: list[dict] = field(default_factory=list)           # q, eg, about, says, written, tells, more: כמו ב-playbooks/topics.yaml, ורק לענף הזה
     needs: list[dict] = field(default_factory=list)
     arguments: dict[str, str] = field(default_factory=dict)
     leaving: dict[str, str] = field(default_factory=dict)    # הטבות לדוגמה למי שרוצה לעזוב

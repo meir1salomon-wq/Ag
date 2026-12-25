@@ -60,6 +60,11 @@ def _count(word: str) -> int:
     return int(word) if word.isdigit() else _NUM.get(word) or next((int(n) for n in number_words(word)), 0)
 
 
+def for_people(n: int) -> str:
+    """"לשניים", "לארבעה", "ל-14"."""
+    return f"ל{'שניים' if n == 2 else _PLACES.get(n, f'-{n}')}"
+
+
 def seats(n: int) -> str:
     return f"{_PLACES.get(n, n)} מקומות" if n > 1 else "מקום אחד"
 
@@ -79,11 +84,15 @@ class Company:
             what = f"{what} ל{about}"
         if n < 2:
             return what
-        return f"{what} ל{'שניים' if n == 2 else _PLACES.get(n, f'-{n}')}" if self._one_for_all() else f"{seats(n)} ל{what}"
+        return f"{what} {for_people(n)}" if self._one_for_all() else f"{seats(n)} ל{what}"
 
     def _company(self, text: str, sig: set[str]) -> Plan | None:
         """הלקוח אמר עם מי הוא בא. מי ששואל אם אפשר ביחד מקבל "בטח" ושעות עם מקום לכולם."""
         s = self.s
+        if self.books and self.b.goal == "lead" and self._one_for_all() and s.mode in ("", "sales", "service") and not (s.waiting or s.leaving or s.client) and (n := how_many(text)) \
+                and not sig & {"price_question", "whats_in", "fees", "compare", "discount", "what_offer"} and not any(k.startswith("obj:") for k in sig):
+            s.people, s.mode = n, "sales"                        # "אפשר שולחן לשניים?", ועוד לא כתבו שעות. שואלים מתי, והצוות מאשר
+            return self._close(text, sig | {"buy"})
         if self.b.goal != "book" or "sales" not in self.b.modes or s.mode not in ("", "sales", "service") or s.leaving or s.visit or s.waiting == "people":
             return None
         n = how_many(text) or (2 if s.other and _WITH_THEM.search(text) else 0)

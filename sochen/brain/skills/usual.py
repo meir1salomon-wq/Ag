@@ -32,6 +32,7 @@ class Topic:
     goals: tuple[str, ...]
     asked: tuple[str, ...]        # כך השאלה כתובה אצל עסקים
     trade: bool = False           # שאלה של ענף אחד
+    more: bool = False            # כדי לברר צריך עוד פרטים: "יש מקום בסוף השבוע?" "...וכמה תהיו?"
     tells: bool = False           # עונים עליה גם כשהיא לא שאלה: "אני מתעניין בדירה שפרסמתם", "תספורת לילד"
 
 
@@ -41,7 +42,7 @@ _NEXT_WORD = re.compile(r" (?=\((?:\?:|\?P<what>)(?!\[| ))|(?<=\}) (?=[א-ת])")
 
 def _topic(key: str, t: dict, trade: bool = False) -> Topic:
     says = _NEXT_WORD.sub(f" {_LETTERS}", t["says"]) if trade else t["says"]      # "עובדים (?:לילה|שבת)" הוא גם "עובדים בלילה"
-    return Topic(key, t.get("about", ""), rx(says), t.get("written") or t["says"], tuple(t.get("goals") or ()), tuple(f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()), trade, bool(t.get("tells")))
+    return Topic(key, t.get("about", ""), rx(says), t.get("written") or t["says"], tuple(t.get("goals") or ()), tuple(f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()), trade, bool(t.get("more")), bool(t.get("tells")))
 
 
 TOPICS_BY_KEY = {k: _topic(k, t) for k, t in TOPICS.items()}
@@ -127,6 +128,9 @@ class Usual:
             ours = asked & set(tokens(f"{b.category} {b.name} {' '.join(p.name for p in b.products)}"))
         if not topic.about or ours:
             return ""
+        if topic.more:                                       # מה שפנוי משתנה כל יום. אומרים מי בודק, ושואלים מה שהוא יצטרך לדעת
+            self.s.tries["need_more"], when = self.s.turn, find_when(text, self.now())
+            return self._unknown(text, f"{self._how_soon(text, when, asked=True) if when else ''} {self.line('free_unknown')}".strip())
         self.s.tries["usual"] = self.s.tries.get("usual", 0) + 1
         named, _, general = topic.about.partition(" | ")     # "תשלום במזומן", ומי ששאל "איך משלמים?" שומע "אמצעי התשלום"
         about = (named if what or not general else general).replace("$what", what)

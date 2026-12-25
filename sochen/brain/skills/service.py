@@ -187,6 +187,9 @@ class Service:
         if kind == "gift":
             s.themes.append("gift")
         choices = self._choices()
+        if not choices and kind == "gift" and self.b.goal == "lead" and "question" not in sig:      # עוד אין מחירון. שואלים למי המתנה, והצוות סוגר
+            s.mode, s.picking = "sales", ""
+            return self._close(text, sig | {"buy"})
         if not choices:
             return self._escalate(None, "request")
         s.waiting = "choice"

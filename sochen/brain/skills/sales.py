@@ -16,7 +16,8 @@ from ..calendar import when_phrase
 from ..plan import Note, Plan
 from ..playbook import OBJECTIONS, STORIES
 from ...kinds import trade
-from .details import WILL_RETURN
+from .details import WILL_RETURN, _calm
+from .facts import fact
 from .orders import _ELSEWHERE, _TAKES, quote
 
 # "הרופא המליץ לי", "אני רוצה לחזק את הרגליים", "יש לי פריצת דיסק": כבר אמר בשביל מה הוא כאן
@@ -94,11 +95,6 @@ _SUITS_WHEN = rx(r"נוח|להתקשר|שיתקשרו|לחזור|לדבר|לקב
 _HOW_AHEAD = rx(r"עד (?:מתי|איזה יום|איזו שעה)|כמה (?:זמן|ימים) (?:מראש|לפני)|(?:יום|יומיים|שבוע|שבועיים|ימים) (?:מראש|לפני)|(?<![א-ת])מראש(?![א-ת])")
 _THEN_OK = rx(r"^(?:אז |ו|אוקיי,? )?(?:אפשר|יש(?: לכם)?(?: מקום| פנוי)?|פנוי|אתם פנויים|זה פנוי|מתאים לכם|יסתדר|מסתדר)(?: גם| אולי)? (?:ל|ב|היום|מחר|השבוע|כבר)")      # "אפשר ב-1 לחודש?"
 _ONLY_ASKING = rx(r"(?:רק|סתם|פשוט|בינתיים) (?:שואלת?|שואלים|שאלתי|שאלנו|בודקת?|בודקים|מתעניינת?|מתעניינים|מבררת?|מבררים|התעניינתי|רציתי (?:לדעת|לשאול|לברר))(?![א-ת])")
-
-
-def _calm(line: str) -> str:
-    """בלי "יופי," בהתחלה, כשכבר נאמר משהו לפני זה."""
-    return re.sub(r"^(?:מעולה|יופי|מצוין|סגור|בכיף|בשמחה)[,.] ", "", line)
 
 
 class Sales:
@@ -366,8 +362,9 @@ class Sales:
 
     def _answered(self, answer: str, text: str) -> Plan:
         """תשובה, ואחריה השאלה שמקדמת. אם אין מה לשאול כרגע, פשוט משאירים ללקוח מקום."""
-        if self.s.tries.get("unknown") == self.s.turn:       # מי שלא קיבל תשובה לא רוצה לענות על שאלה
-            return Plan(scripted=answer, open=True)
+        if self.s.tries.get("unknown") == self.s.turn:       # מי שלא קיבל תשובה לא רוצה לענות על שאלה, אלא אם בלעדיה אי אפשר לברר
+            more = self._discovery(text) if self.s.tries.get("need_more") == self.s.turn else ""
+            return Plan(scripted=answer, ask=self.fill(more), open=not more)
         if self.b.goal == "lead" and _WE_CALL.search(answer) and not (self.s.name and self.s.phone):      # "הסוכן בודק וחוזר אליך עם תשובה": אז צריך לדעת לאן
             self.s.outcome, self.s.topic = self.s.outcome or "lead", self.s.topic or text.strip(" .!?")
             return self._ask("phone" if self.s.name else "name", answer)
@@ -476,10 +473,10 @@ class Sales:
     def _left_out(self) -> str:
         """"מאיפה לאן, ומתי?" "מתל אביב לחיפה": החלק שנשאר בלי תשובה מצטרף לשאלה הבאה, "ומתי, וכמה חדרים?"."""
         s = self.s
-        if not self._we_asked() or not s.asking or s.tries.get("rest"):
+        if not self._we_asked() or not s.asking or s.tries.get("rest", s.turn) != s.turn:
             return ""
         left = parts(self._open(s.asking))
-        if len(left) != 1 or len(parts(s.asking)) < 2 or kind(left[0]) not in SURE:
+        if len(left) != 1 or len(parts(s.asking)) < 2 and not fact(self.said[-1]) or kind(left[0]) not in SURE:      # "ולכמה לילות?" "אנחנו זוג": ענה על משהו אחר
             return ""
         s.tries["rest"] = s.turn
         return left[0]
@@ -599,7 +596,7 @@ class Sales:
         product = self._checkup() or self._fit()
         if not product and self.b.goal == "lead" and "question" not in sig:      # אין מחירון. יודעים מה הוא צריך, והצוות יחזור אליו
             noted = self._fact(text, sig, plain=True) or ""
-            return self._close(text, {"leave_details"}, f"{noted} {_calm(self.line('close_lead'))}" if noted else self.line("all_clear"))
+            return self._close(text, {"leave_details"}, f"{noted or self.line('all_clear')} {_calm(self.line('close_lead'))}")
         if s.pitched or not product:
             s.stage, s.pitched = "match", s.pitched + 1
             return self._toward(text, sig)
@@ -671,6 +668,15 @@ class Sales:
             return Plan(scripted=f"{self.line('close_which')} {self.fill(led(q))}")
         if focus := next((p for p in self.b.products if p.id == s.focus), None):
             s.topic = f"{focus.name}. {s.topic}" if focus.name not in s.topic else s.topic
+        if "leave_details" not in sig and not self._given and self.b.goal == "lead" and s.waiting is None:
+            if gift and not s.other and not s.tries.get("for_whom"):
+                s.tries["for_whom"], s.waiting = 1, "for_whom"
+                return Plan(scripted=f"{say} {self.line('gift_for')}".strip())
+            if not gift and not s.tries.get("wish") and not _RIGHT_NOW.search(text):
+                if plan := self._ask_when():
+                    plan.scripted = f"{say} {_calm(plan.scripted)}" if say else plan.scripted
+                    return plan
+                say = say or self._wished(text)
         s.outcome = s.outcome or "lead"
         if s.phone and s.name and s.phone_confirmed and self.b.goal != "order" and "buy" in sig:      # הפרטים כבר אצלנו, ועכשיו הוא גם החליט
             self._lead("רוצה לסגור")

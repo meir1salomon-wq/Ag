@@ -5,12 +5,16 @@
 
 from __future__ import annotations
 
+import re
+
 from ...hebrew.patterns import rx
 from ..business import Business, Product
 from ..catalog import mentions
 from ..discovery import COMMON, WRONG, kinds
 from ..knowledge import tokens
 from ..plan import Plan
+from .details import _calm
+from .facts import fact
 
 # מה שממליצים עליו למי שלא יודע מה התקלה: קודם רואים
 _CHECK = rx(r"(?<![א-ת])(?:אבחון|בדיקה|בדיקת|ביקור|ייעוץ|פגישה ראשונה|פגישת)(?! (?:לפני|אחרי|תקופתי))")
@@ -43,8 +47,8 @@ class Fixing:
         """המילה הראשונה אחרי שסיפר. ריק כשהתגובה כבר תיאמר לבד (_react)."""
         if self._moment(sig):
             return ""
-        if how == "told":
-            return self.line("heard")
+        if how == "told":                                    # "מאזדה 3, 2018", "בראשון לציון"
+            return self.line("noted_echo", it=told.echo) if (told := fact(text)) and told.echo else self.line("heard")
         if self.s.tries.get("poor"):                         # "אוי" פעם אחת. אחר כך פשוט מקשיבים
             return self.line("heard")
         self.s.tries["poor"] = 1
@@ -77,5 +81,7 @@ class Fixing:
             s.focus = product.id
             return Plan(scripted=f"{poor} {self._recommendation(product)}".strip(), ask=self._advance())
         plan = self._close(text, sig | {"buy"})
-        plan.scripted = f"{poor} {self.line('see_it')} {plan.scripted}".strip()
+        talk = self._legal or re.search("פגיש|ייעוץ", str(self.b.calendar.get("what", "")))      # לעורך דין לא "מראים" פיטורים
+        see = self.line("talk_it" if talk and not self.clinic else "see_it") if any(WRONG.search(x) for x in self.said) else ""      # "צריך טיפול לאוטו": אין פה מה "לראות קודם"
+        plan.scripted = " ".join(f"{poor} {see} {_calm(plan.scripted) if see or poor else plan.scripted}".split())
         return plan

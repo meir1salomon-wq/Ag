@@ -15,6 +15,8 @@ from ..calendar import Slot, confirm_phrase, day_phrase, next_open, pair, phrase
 from ..knowledge import stem, tokens
 from ..plan import Note, Plan
 from ..said import ordinary
+from .company import for_people, how_many
+from .facts import _FOR_KIN, fact
 
 _RIGHT_NOW = rx(r"(?<!לא )(?<![א-ת])(?:עכשיו|מיד|מייד|מיידית?|דחוף|דחופה|בדחיפות|כמה שיותר מהר|הכי מהר ש[א-ת]+|בהקדם|ברגע זה)(?![א-ת])")
 _LATER = rx(r"תתקשר|תחזר|תחזור|נדבר|להתקשר|לחזור אליי|דברו איתי")
@@ -46,6 +48,8 @@ _DIARY = rx(r"(?<![א-ת])(?:אבדוק|לבדוק|נבדוק|אסתכל|להס�
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
 _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 ENDS = rx(r"(?<![א-ת])(?:נגמרת?|מסתיימת?|פגה?|מתחדשת?|מתחתנים|נכנסים|יוצאים|עוברים|טסים|התחילה?|קרה)(?![א-ת])")      # "נגמר לי בסוף החודש" הוא לא מועד לפגישה
+_SOONEST = rx(r"(?:הכי|כמה שיותר) (?:מוקדם|מהר|קרוב)(?: ש(?:יש|אפשר|תוכלו|יש לכם))?|בהקדם(?: האפשרי)?|דחוף|מתי ש(?:רק )?(?:אפשר|תוכלו|יש(?: לכם)?(?: מקום| פנוי)?)(?![א-ת])")
+_ANY_TIME = rx(r"(?:לא משנה|לא אכפת)(?: לי| לנו)?(?: מתי)?|(?:אני |אנחנו )?(?:ממש |די |מאוד )?גמיש(?:ה|ים)?|מתי ש(?:נוח|בא|מתאים) לכם|כל (?:יום|שעה|זמן) (?:טוב|נוח|מתאים)|בכל שעה")
 _IS_THERE = rx(r"יש (?:(?:לכם|אצלכם|לך|עוד|אולי|במקרה|בכלל) )*(?:מקום|מקומות|משהו|שולחן|שולחנות|תור|תורים|פנוי)|פנוי")
 _SET_IT = rx(r"(?<![א-ת])(?:ת?קבעי?|ת?קבעו|תרשמ[יו]?|תרשום|תשימ[יו]?|תשים|תעביר[יו]?|נקבע|לקבוע)(?![א-ת])")      # "תקבע לי לשבוע הבא", אחרי שכבר נרשם מועד
 _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
@@ -73,6 +77,11 @@ _SOMETHING_ELSE = rx(r"^(?:לא[, ]+)?(?:(?:זה|צריכה?|אני צריכה?|
 
 _NOT_BOOKED = rx(r"לא (?:קבעתי|קבענו|הזמנתי|השארתי|נקבע לי)(?![א-ת])|אין לי (?:עוד |עדיין |בכלל |שום |אצלכם )*(?:תור|מועד|שיעור|פגישה|הזמנה|שולחן)(?![א-ת])|"
                  r"(?:רק|סתם) (?:רציתי |רוצה |באתי )?(?:לשאול|לברר|להתעניין)(?![א-ת])")
+
+
+def _calm(line: str) -> str:
+    """בלי "יופי," בהתחלה, כשכבר נאמר משהו לפני זה."""
+    return re.sub(r"^(?:מעולה|יופי|מצוין|סגור|בכיף|בשמחה)[,.] ", "", line)
 
 
 class Details:
@@ -152,6 +161,86 @@ class Details:
         self.s.tries.setdefault("by_phone", self.s.turn)
         return said
 
+    def _ask_when(self) -> Plan | None:
+        """קובעים אצלם, ועוד לא כתבו מתי הם פתוחים. לפני השם שואלים מתי נוח (ובמסעדה גם כמה יהיו), כדי שלצוות יהיה מה לאשר."""
+        s = self.s
+        if self.b.goal != "lead" or not self.b.calendar.get("what") or s.tries.get("wish", 0) >= 2:
+            return None
+        for told in self.said:
+            if (n := how_many(told)) > 1:
+                s.people = n
+            if not self._knows_when() and (when := find_when(told, self.now())):
+                self._how_soon(told, when)
+            elif not self._knows_when():
+                self._any_time(told)
+        many, timed = bool(self.b.calendar.get("people")) and s.people == 1, self._knows_when()
+        if timed and not many:
+            return None
+        again = s.tries.get("wish", 0)
+        s.tries["wish"], s.waiting = again + 1, "when"
+        if again:
+            return Plan(scripted=self.line("and_people" if timed else "wish_time"))
+        return Plan(scripted=self.line("ask_people_first" if timed else "wish_both" if many else "wish_when"))
+
+    def _knows_when(self) -> str:
+        return next((a for q, a in self.s.learned if q == "מתי נוח"), "")
+
+    def _any_time(self, text: str) -> str:
+        """"הכי מוקדם שיש", "לא משנה לי מתי": גם זו תשובה."""
+        for key, pattern in (("wish_soon", _SOONEST), ("wish_any", _ANY_TIME)):
+            if m := pattern.search(text):
+                self.s.learned.append(("מתי נוח", m[0]))
+                return self.line(key)
+        return ""
+
+    def _wished(self, text: str) -> str:
+        """"שולחן לארבעה, מחר בשמונה בערב, רשמתי.", ואיך זה נסגר."""
+        what = self._what() if self.s.people > 1 and self._one_for_all() else ""
+        told = ", ".join(x for x in (what, self._knows_when()) if x)
+        return f"{self.line('noted_echo', it=told)} {self.line('free_unknown' if _IS_THERE.search(text) else 'when_by_phone')}" if told else ""
+
+    def _collect_when(self, text: str, sig: set[str]) -> Plan | None:
+        """"מתי נוח לך?" "מחר אחרי הצהריים"."""
+        s, now = self.s, self.now()
+        s.waiting = None
+        if self._given:                                      # מסר שם או טלפון. גם זה צעד קדימה
+            return self._go_ahead(text, sig | {"buy"})
+        if any(k.startswith("obj:") for k in sig) or sig & {"cancel", "no", "firm_no"}:
+            return None
+        found, when, n = fact(text), find_when(text, now, bare=True), how_many(text)
+        timed = bool(when) and not (found and found.sure and found.echo and not n)      # "מאזדה 3" היא לא שלוש
+        if not n and self.b.calendar.get("people") and s.people == 1 and not (timed and when.hour is not None):
+            n = next((int(x) for x in number_words(text) if 1 <= x <= 300), 0)
+        if not (timed or n) and (soon := self._any_time(text)):
+            return self._go_ahead(text, sig | {"buy"}, f"{soon} {self.line('when_by_phone')}")
+        if not (timed or n):
+            if "question" in sig and self._asks(text, sig) and not find_when(text, now) and "vacancy" not in sig and (answer := self._known_answer(text, sig)):
+                again = self._ask_when()
+                return Plan(scripted=f"{answer} {again.scripted if again else ''}".strip())
+            told = None if "question" in sig else self._fact(text, sig - {"another"})
+            if told is not None and (again := self._ask_when()):      # "כואב לי הצוואר", כשחיכינו לשעה
+                again.scripted = f"{told} {again.scripted}".strip()
+                return again
+            return self._go_ahead(text, sig | {"buy"}, self.line("when_by_phone") if "question" in sig else "")
+        s.people = n if n > 1 else s.people
+        noted = [self._how_soon(text, when, asked=True)] if timed else []
+        if n > 1:
+            noted.insert(0, self.line("noted_echo", it=for_people(n)))
+        if again := self._ask_when():
+            again.scripted = f"{noted[-1]} {again.scripted}"
+            return again
+        return self._go_ahead(text, sig | {"buy"}, self._wished("") if s.people > 1 and self._one_for_all() else f"{noted[-1]} {self.line('when_by_phone')}")
+
+    def _collect_for_whom(self, text: str, sig: set[str]) -> Plan | None:
+        """"למי המתנה?" "לאמא שלי"."""
+        s = self.s
+        s.waiting = None
+        if self._given or any(k.startswith("obj:") for k in sig) or sig & {"cancel", "no"} or self._asks(text, sig):
+            return self._go_ahead(text, sig | {"buy"}) if self._given else None
+        s.learned.append(("למי המתנה", text.strip(" .,!")))
+        m = _FOR_KIN.search(text.strip())
+        return self._go_ahead(text, sig | {"buy"}, f"{self.line('noted_echo', it=m[0]) if m else self.line('noted_fact')} {_calm(self.line('close_gift'))}")
+
     def _nobody_now(self) -> str:
         """מתי יש עם מי לדבר בצוות. ריק כשהעסק לא כתב שעות."""
         hours = self.b.handoff.get("hours")
@@ -214,6 +303,8 @@ class Details:
             return plan
         if s.did("ticket") and not self._given and _SEND_ONE.search(text) and s.tries.get("name", 0) < 3:      # "תשלחו מישהו", כשהקריאה כבר פתוחה
             return self._ask("name", self.line("already_open"))
+        if (told := self._also_told(text, sig)) is not None:
+            return self._ask("name", told)
         when = s.did("ticket") and not self._given and ("obj:later" in sig or find_when(text, self.now()))
         adds = _ADDS.search(text) or any(stem(w) in self.vocabulary for w in re.findall(r"[א-ת]{3,}", text))      # "על המנוי של נובמבר"
         still = s.did("ticket") and (when or adds or len(text.split()) >= 5) and not sig & {"yes", "no"}      # עוד מספר מה קרה
@@ -295,6 +386,8 @@ class Details:
             return Plan(scripted=self._see_you_then(text), end=True)
         if self._asks(text, sig):
             return self._answer_then(text, sig)
+        if not s.visit and (told := self._also_told(text, sig)) is not None:
+            return self._ask("phone", told)
         if s.visit and (signals.yes_no(text) is False or re.search(r"(?<![א-ת])אין(?![א-ת])", text) or s.tries.get("phone", 0) >= 3):
             return self._visit_lost(sure=True)                  # "אין לי מספר אחר"
         if "no" in sig or s.tries.get("phone", 0) >= 3:

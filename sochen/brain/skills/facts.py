@@ -14,6 +14,7 @@ from ...hebrew.places import place_in
 from ..calendar import when_phrase
 from ..discovery import CARS, NUMBER, SAID, TROUBLE, WRONG
 from ..plan import Plan
+from .company import for_people, how_many
 from .pricelist import often
 
 _HALF = r"(?: וחצי| ורבע)?"
@@ -50,6 +51,9 @@ def fact(text: str) -> Fact | None:
     return Fact("", False) if TROUBLE.search(text) else None
 
 
+_FOR_KIN = rx(r"(?<![א-ת])ל[א-ת]+(?= של(?:י|נו)\W*$|\W*$)")      # "לאמא שלי" ← "לאמא"
+
+
 class Facts:
     _dated = False             # שאלנו עכשיו "לאיזה תאריך זה?", ולכן "מחר" הוא תשובה ולא בקשה לתור
 
@@ -83,6 +87,31 @@ class Facts:
         if self.fixes and WRONG.search(text) and not s.tries.get("poor"):
             return self._poor_you("wrong", text, sig)
         return self.line("noted_echo", it=echo) if echo else self.line("noted_fact")
+
+    def _also_told(self, text: str, sig: set[str]) -> str | None:
+        """ביקשנו שם או טלפון, והוא הוסיף עוד משהו: "בראשון לציון", "מאתמול", "לאמא שלי", "לארבעה". אומרים שרשמנו, ולא "פספסתי את השם"."""
+        s = self.s
+        if "?" in text or self._given or self._drafting() or s.tries.get("detail", 0) >= 3:
+            return None
+        if s.did("ticket") and not ((found := fact(text)) and found.sure and (found.echo or len(text.split()) <= 3)):      # פנייה פתוחה: סיפור שלם מטופל שם
+            return None
+        rest = {x for x in sig if not x.startswith("life:")}
+        if rest == {"another"} and len(text.split()) <= 4 and (m := _FOR_KIN.search(text.strip())):
+            noted = self.line("noted_echo", it=m[0])
+        elif (n := how_many(text)) > 1 and not rest - {"when"} and self.b.goal != "order" and len(text.split()) <= 4:
+            noted = self.line("noted_echo", it=for_people(n))
+        else:
+            noted = self._fact(text, sig - {"another"})
+        if noted is None:
+            return None
+        s.tries["detail"] = s.tries.get("detail", 0) + 1
+        s.tries[s.waiting] = max(0, s.tries.get(s.waiting, 1) - 1)      # הוא לא סירב, ולכן זה לא נספר כעוד ניסיון
+        told = text.strip(" .,!")
+        if s.did("ticket"):
+            self._add(told)
+        elif all(told != a for _, a in s.learned):
+            s.learned.append(("עוד פרט", told))
+        return noted
 
     def _carry_on(self, noted: str, text: str, sig: set[str]) -> Plan:
         """אחרי ההמלצה הוא לא אמר לא, אלא הוסיף פרט. מי שמספר לאן להגיע כבר בפנים, וממשיכים איתו לצעד הבא."""
