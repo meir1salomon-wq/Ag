@@ -25,7 +25,7 @@ from .business import Business, Product, _num, fill
 from .catalog import mentions
 from .calendar import Calendar, Slot, hours_answer, is_open, next_open, phrase, when_phrase
 from .discovery import COMMON, WRONG, led
-from ..kinds import trade
+from ..kinds import kinds, trade
 from .guard import unwritten, written
 from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
@@ -149,6 +149,7 @@ _ROBOT = rx(r"(?<![א-ת])(?:רובוט|בוט|מכונה|מחשב|הקלטה|מ
 _PERSON = rx(r"(?<![א-ת])(?:בן אדם|בת אדם|בנאדם|אדם|אנושית?|אמיתית?|מישהו|מישהי|נציגה?)(?![א-ת])")
 _TILL = rx(r"^(?:ו|אז |אוקיי,? )*(?:עד מתי|עד איזו שעה|עד איזה שעה|ממתי|מאיזו שעה|מאיזה שעה|מתי (?:פותחים|סוגרים|נפתח|נסגר))[\s?.!]*$")
 _WHICH_DAY = rx(r"(?<![א-ת])(?:ו?[בל]|ו)?(?:יום )?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת|מחר|מחרתיים|היום|חג|חגים|מוצאי שבת|בוקר|ערב|צהריים|לילה)(?![א-ת])")
+_BEFORE_NUMBER = re.compile(r"\d|(?<![א-ת])אפס(?![א-ת])")
 _WILL_WAIT = rx(r"(?<![א-ת])(?:מחכה|אחכה|ממתינה?|אמתין)(?![א-ת])|(?<![א-ת])(?:תברר[יו]?|תבדוק|תבדק[יו]|תעדכנ[יו]|תעדכן|תחזור|תחזר[יו])(?![א-ת])|(?:תגיד[יו]?|תודיע[יו]?) לי (?:כש|מתי|ברגע|אחרי)|"
                r"מתי (?:תחזרו|תחזור|תחזרי|תדע[וי]?|אדע|נדע|אקבל|זה יהיה|תהיה)")
 _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!]*$")
@@ -195,6 +196,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self._ours = rx(rf"{noun[:-1]}(?:{noun[-1]}|{noun[-1].translate(_FINALS)}(?:ות|ים))|הזמנה") if noun and not signals.BOOKED.search(f"יש לי {noun}") else None
         self.clinic = bool(_CLINIC.search(f"{business.name} {business.category}"))      # מי שכואב לו מתקשר לשם בשביל תור, ולא בשביל שיחה
         self.fixes = fixes(business, self.clinic)
+        own = kinds().get(business.kind)
+        self._does = rx(own.does) if own and own.does else None
         self.books = business.goal == "book" or business.goal == "lead" and bool(business.calendar.get("what"))      # קובעים אצלם מועד, גם כשעוד לא כתבו שעות
         self._answers_us = False                             # המשפט האחרון שלנו היה שאלת בירור
         self.rng = random.Random(seed if seed is not None else call_id)
@@ -405,6 +408,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             sig.add("problem")                               # "האוטו לא מניע": העסק כתב את זה אצל התקלות שלו
         if _QUOTED.search(text) and any(n >= 20 for n in number_words(text)) and not sig & {"existing", "billing", "cancel"} and not find_phone(text):
             sig = sig - {"price_question", "existing", "obj:price", "obj:competitor"} | {"obj:cheaper"}      # "אתם יקרים, המוסך השני אמר לי 400": זה דבר אחד, ולא שתי התנגדויות
+        if (self.clinic or self.s.tries.get("poor")) and "nervous" not in sig and signals.anxious(text):
+            sig = sig - {"obj:time", "obj:later"} | {"nervous"}      # "אני בלחץ, זה בקדמת הפה"
         if self.fixes and "return_item" in sig and not _FROM_US.search(text):
             sig = sig - {"return_item"}                      # "צריך להחליף שקע": זה תיקון, ולא החלפה של מה שקנה
         if _HOW_IT_WORKS.search(text):
@@ -553,8 +558,11 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
     def _owing(self, text: str, sig: set[str]) -> Plan | None:
         """הבטחנו לברר, והלקוח מסכים לחכות: "אוקיי, תבדוק". עכשיו צריך לדעת לאן לחזור אליו."""
         s = self.s
-        if not s.owed or s.phone or s.waiting or s.mode == "retention" or s.tries.get("phone") or len(text.split()) > 8 or sig & {"no", "buy", "cancel", "problem"}:
+        if not s.owed or s.phone or s.waiting or s.mode == "retention" or s.tries.get("phone") or len(text.split()) > 8 or sig & {"no", "buy", "cancel", "problem", "when"}:
             return None
+        if "obj:think" in sig and not s.priced and not s.pitched:       # שמע רק "אברר". עוד אין לו על מה לחשוב
+            s.waiting, s.tries["phone"] = "phone", 1
+            return Plan(scripted=self.line("think_owed"))
         fresh = len(self.said) > 1 and self.said[-2] == s.owed             # הבטחנו ממש עכשיו
         if not (_WILL_WAIT.search(text) or fresh and "question" not in sig and sig & {"yes", "mood:happy"}):
             return None
@@ -637,6 +645,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if s.stage == "discover" and asked.endswith("?") and len(text.split()) >= 2 and "question" not in sig \
                 and not any(k.startswith("obj:") for k in sig) and not about_line(text) and len(s.learned) < 4:
             s.learned.append((asked, text.strip()))
+        if not s.topic and self._does and self._does.search(text) and "question" not in sig:
+            s.topic = manners.matter(text)[:160]
         if not s.topic and not (sig & {"greeting_only", "who_is_this", "where_number", "ask_bot", "recorded"}) and len((about := manners.matter(text)).split()) >= 4:
             s.topic = about[:160]
         if self.b.goal == "book" and _AVAILABLE.search(text) and (when := find_when(text, self.now())):
@@ -684,6 +694,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
     def _not_a_name(self, said: str, text: str) -> bool:
         """ביקשנו שם, ואמרו לנו "ברמת גן" או "המחיר ומה כלול". בפעם השנייה מאמינים גם לשם שהוא מילה רגילה."""
         first, *rest = said.split()
+        if find_phone(text) and len(_BEFORE_NUMBER.split(text)[0].split()) <= 2 and not PLACE.search(said) and not find_when(said, self.now()):      # "אור 0541112233"
+            return False
         if first in ALSO_WORDS:                              # "שני לילות", "בן חודשיים". "שני כהן" הוא שם
             return bool(rest) and ordinary(rest[0])
         if first in KNOWN:

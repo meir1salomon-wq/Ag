@@ -29,6 +29,7 @@ class Kind:
     services: list[dict] = field(default_factory=list)
     asks: list[dict] = field(default_factory=list)           # q, eg, about, says, written, tells, more: כמו ב-playbooks/topics.yaml, ורק לענף הזה
     needs: list[dict] = field(default_factory=list)
+    does: str = ""                                           # איך לקוחות קוראים למה שבאים בשבילו לענף הזה: "להסתפר", "צוואה". מי שאמר אחת מאלה כבר סיפר מה הוא צריך
     arguments: dict[str, str] = field(default_factory=dict)
     leaving: dict[str, str] = field(default_factory=dict)    # הטבות לדוגמה למי שרוצה לעזוב
     problems: list[dict] = field(default_factory=list)       # תקלות שאפשר לפתור בטלפון, עם הצעדים

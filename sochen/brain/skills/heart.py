@@ -15,6 +15,7 @@ _HURRY = rx(r"(?<!לא )(?:ממהרת?|ממהרים|ממהרות)(?![א-ת])|(?<
             r"יש לי (?:רק |בדיוק |בקושי |אולי |איזה )*(?:חצי דקה|דקה|שתי דקות|שלוש דקות|חמש דקות|כמה דקות|רגע|שנייה)(?: אחת)?(?=\s*(?:[.,!?]|$))|"
             rf"(?:אפשר|תעש[הי]|תעשו|תגיד[יו]?(?: לי)?|בבקשה|רק|נעשה|בוא[יו]?)(?: את זה| אבל| רק| לי| נעשה)* {_SHORT}(?![א-ת])|^{_SHORT}(?: בבקשה| רק)*\s*[.!]*$")
 
+_STRESSED = rx(r"בלחץ|לחוצה?|מבוהלת?")
 _BREATHE = rx(r"(?:צריכה?|תנ[יו] לי|תן לי|רוצה|רק|פשוט) (?:רק |קצת |עוד |פשוט |איזה )*(?:רגע|שנייה|דקה)(?: אחת| אחד| רק)* (?:לנשום|להירגע|להתאפס|לאסוף את עצמי|להתאושש)(?![א-ת])|"
               r"(?:צריכה?|רוצה) (?:רק |קצת |פשוט )*(?:לנשום|להירגע)(?: רגע| שנייה| קצת)?(?![א-ת])")
 
@@ -47,7 +48,7 @@ class Heart:
         calm = next((x for x in self._needs(text) if x not in s.used_needs), "")
         s.used_needs += [calm] if calm else []
         calm = self.fill(calm or self.b.arguments.get("not_for_me", ""))
-        said = f"{self.line('nervous_first' if signals.FIRST_TIME.search(text) else 'fear_heard')} {'' if self._told(calm) else calm}".strip()
+        said = f"{self.line('nervous_first' if signals.FIRST_TIME.search(text) else 'stress_heard' if _STRESSED.search(text) else 'fear_heard')} {'' if self._told(calm) else calm}".strip()
         if s.waiting == "slot" and s.slots:
             return Plan(scripted=f"{said} {self._options('slot_which')}")
         if s.waiting in ("name", "phone"):

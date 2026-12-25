@@ -50,6 +50,7 @@ _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-�
 ENDS = rx(r"(?<![א-ת])(?:נגמרת?|מסתיימת?|פגה?|מתחדשת?|מתחתנים|נכנסים|יוצאים|עוברים|טסים|התחילה?|קרה)(?![א-ת])")      # "נגמר לי בסוף החודש" הוא לא מועד לפגישה
 _SOONEST = rx(r"(?:הכי|כמה שיותר) (?:מוקדם|מהר|קרוב)(?: ש(?:יש|אפשר|תוכלו|יש לכם))?|בהקדם(?: האפשרי)?|דחוף|מתי ש(?:רק )?(?:אפשר|תוכלו|יש(?: לכם)?(?: מקום| פנוי)?)(?![א-ת])")
 _ANY_TIME = rx(r"(?:לא משנה|לא אכפת)(?: לי| לנו)?(?: מתי)?|(?:אני |אנחנו )?(?:ממש |די |מאוד )?גמיש(?:ה|ים)?|מתי ש(?:נוח|בא|מתאים) לכם|כל (?:יום|שעה|זמן) (?:טוב|נוח|מתאים)|בכל שעה")
+_WHEN_CAN_I = rx(r"מתי|מה (?:יש|פנוי|נשאר|האפשרויות)|(?:אילו|איזה|איזו) (?:שעות|ימים|יום|שעה|זמנים)|באיזה (?:יום|שעה)|באיזו שעה")
 _IS_THERE = rx(r"יש (?:(?:לכם|אצלכם|לך|עוד|אולי|במקרה|בכלל) )*(?:מקום|מקומות|משהו|שולחן|שולחנות|תור|תורים|פנוי)|פנוי")
 _SET_IT = rx(r"(?<![א-ת])(?:ת?קבעי?|ת?קבעו|תרשמ[יו]?|תרשום|תשימ[יו]?|תשים|תעביר[יו]?|נקבע|לקבוע)(?![א-ת])")      # "תקבע לי לשבוע הבא", אחרי שכבר נרשם מועד
 _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
@@ -218,9 +219,16 @@ class Details:
                 again = self._ask_when()
                 return Plan(scripted=f"{answer} {again.scripted if again else ''}".strip())
             told = None if "question" in sig else self._fact(text, sig - {"another"})
+            if told is None and "question" not in sig and not sig & {"yes", "unsure", "buy"} and len(text.split()) > 1:
+                told = self.line("noted_fact")
+                s.learned.append(("עוד פרט", text.strip(" .,!")))
             if told is not None and (again := self._ask_when()):      # "כואב לי הצוואר", כשחיכינו לשעה
                 again.scripted = f"{told} {again.scripted}".strip()
                 return again
+            if told is not None:
+                return self._go_ahead(text, sig | {"buy"}, f"{told} {_calm(self.line('close_lead'))}")
+            if "question" in sig and not _WHEN_CAN_I.search(text):      # שאל משהו אחר, ואין עליו תשובה. לא מתעלמים
+                return self._answer_then(text, sig)
             return self._go_ahead(text, sig | {"buy"}, self.line("when_by_phone") if "question" in sig else "")
         s.people = n if n > 1 else s.people
         noted = [self._how_soon(text, when, asked=True)] if timed else []

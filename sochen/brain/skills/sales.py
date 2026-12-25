@@ -94,7 +94,7 @@ _SAW_PROMO = rx(r"(?:ראיתי|ראינו|שמעתי|שמענו|קראתי|קי
 _SUITS_WHEN = rx(r"נוח|להתקשר|שיתקשרו|לחזור|לדבר|לקבוע|פנוי")      # "מתי נוח שיתקשרו?"
 _HOW_AHEAD = rx(r"עד (?:מתי|איזה יום|איזו שעה)|כמה (?:זמן|ימים) (?:מראש|לפני)|(?:יום|יומיים|שבוע|שבועיים|ימים) (?:מראש|לפני)|(?<![א-ת])מראש(?![א-ת])")
 _THEN_OK = rx(r"^(?:אז |ו|אוקיי,? )?(?:אפשר|יש(?: לכם)?(?: מקום| פנוי)?|פנוי|אתם פנויים|זה פנוי|מתאים לכם|יסתדר|מסתדר)(?: גם| אולי)? (?:ל|ב|היום|מחר|השבוע|כבר)")      # "אפשר ב-1 לחודש?"
-_ONLY_ASKING = rx(r"(?:רק|סתם|פשוט|בינתיים) (?:שואלת?|שואלים|שאלתי|שאלנו|בודקת?|בודקים|מתעניינת?|מתעניינים|מבררת?|מבררים|התעניינתי|רציתי (?:לדעת|לשאול|לברר))(?![א-ת])")
+_ONLY_ASKING = rx(r"(?:רק|סתם|פשוט|בינתיים) (?:שואלת?|שואלים|שאלתי|שאלנו|בודקת?|בודקים|בדקתי|בדקנו|ביררתי|ביררנו|מסתכלת?|מתעניינת?|מתעניינים|מבררת?|מבררים|התעניינתי|רציתי (?:לדעת|לשאול|לברר))(?![א-ת])")
 
 
 class Sales:
@@ -460,6 +460,8 @@ class Sales:
         told = set(tokens(all_said)) - set(tokens(f"{question} {self.b.category}")) - COMMON
         known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else {"named"} if told & self._named_by else set()
         stated = " . ".join(c for x in said for c in re.split(r"(?<=[.,!?])\s+", x) if not signals.is_question(c))      # "צריך להביא משהו?" לא סיפר למה הוא פונה
+        if self._does and self._does.search(all_said):
+            known |= {"which", "why"}
         if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(stated):
             known.add("why")
         return still_open(question, said, self.now(), self._things, known)
@@ -684,7 +686,10 @@ class Sales:
             return Plan(scripted=f"{self.line('close_done')} {self.line('anything_else')}")
         if s.phone and s.name:
             return self._after_details()
-        say = say or self.line("close_gift" if gift else "close_now" if _RIGHT_NOW.search(text) else "close_lead")
+        if not say:
+            say = self.line("close_gift" if gift else "close_now" if _RIGHT_NOW.search(text) else "close_lead")
+            if s.tries.get("poor") or set(s.moments) & {"hard", "split", "loss", "reserve"}:
+                say = _calm(say)                                # קיבל מכתב מעורך דין. לא "יופי"
         return self._ask("phone" if s.name else "name", say)
 
     def _said(self, kind: str, nth: int) -> str:
