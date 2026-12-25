@@ -212,7 +212,9 @@ class Orders:
             return self._order_next(self.line("ack"))        # "דיברתי עם אשתי, היא מסכימה"
         if sig & {"bye", "leaving"} and "question" not in sig and not approval(text):
             return self._goodbye(sig)
-        if asks and (sig & _ASKS_INFO or not _PUT.search(text) and not picking) and not (found and _TAKES.search(text[:found[0].start])):
+        # "יש אחריות?" בין שתי אפשרויות אינה בחירת דגם או בקשה להשוואה.
+        known_question = picking and asks and not found and self.know.answer(text)
+        if asks and (sig & _ASKS_INFO or known_question or not _PUT.search(text) and not picking) and not (found and _TAKES.search(text[:found[0].start])):
             return self._asked_midway(text, sig, found)
         if s.basket and not found and (plan := self._aside(text, sig)):
             return plan
