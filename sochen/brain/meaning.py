@@ -25,15 +25,15 @@ _KEEP = re.compile(r"[▁א-תa-zA-Z0-9 .,!?'\"\-:;()/%&+״׳₪–…]*")
 _PARTS = re.compile(r"(?<=[.?!])\s+|,\s+(?=ו?(?:למה|מה|איך|כמה|אבל|אז|תגיד|מי|ולמה)(?![א-ת]))")
 
 
-def trim(source: Path, folder: Path) -> None:
+def trim(source: Path, words_file: Path, folder: Path) -> None:
     """המודל יודע מאה שפות, ומחצית ממנו היא מילון. משאירים את העברית ומעט אנגלית, והוא תופס חצי ועונה אותו דבר."""
     import onnx
     from onnx import numpy_helper
 
-    book = json.loads((source / "tokenizer.json").read_text(encoding="utf-8"))
+    book = json.loads(words_file.read_text(encoding="utf-8"))
     words = book["model"]["vocab"]
     keep = [i for i, (w, _) in enumerate(words) if i < 4 or _KEEP.fullmatch(w) and (len(re.findall("[a-zA-Z]", w)) <= 3)]
-    model = onnx.load(str(source / "model.onnx"))
+    model = onnx.load(str(source))
     table = next(t for t in model.graph.initializer if list(t.dims)[:1] == [len(words)])
     table.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(table)[keep], table.name))
     book["model"]["vocab"] = [words[i] for i in keep]

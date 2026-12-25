@@ -1,5 +1,6 @@
 """ההדגמה, החשבון, והתשובות לפי משמעות."""
 
+import json
 import re
 
 import numpy as np
@@ -8,12 +9,14 @@ from test_free import DANIEL, say, talk
 
 from sochen.brain.business import load
 from sochen.brain.ideas import Ideas
-from sochen.brain.meaning import Replies, read, replies
+from sochen.brain.meaning import Meaning, Replies, read, replies
 from sochen.brain.phrases import ready_lines
 from sochen.brain.stage import CURTAIN, KINDS, stand_in
 from sochen.brain.sums import reckon
 from sochen.brain.state import State
+from sochen.config import Config
 from sochen.kinds import kinds
+from sochen.setup import MEANING, MEANING_FOLDER, Setup, Step
 
 
 class Words:
@@ -136,3 +139,32 @@ def test_the_bank_is_counted_once(tmp_path):
     (tmp_path / "replies.npz").write_bytes(b"broken")
     assert replies(tmp_path, w) and w.calls == 2
     assert replies(tmp_path / "no", w) is None
+
+
+async def test_setup_keeps_only_the_hebrew(tmp_path, monkeypatch):
+    """ההתקנה מקבלת את הקבצים כמו שהם ברשת, ומשאירה מודל קטן שבאמת נטען ועונה."""
+    from onnx import TensorProto, helper, numpy_helper, save
+    words = ["<s>", "<pad>", "</s>", "<unk>", "▁שלום", "▁привет", "▁לך", "<mask>"]
+    table = np.arange(16, dtype=np.float32).reshape(8, 2) + 1
+
+    async def download(src, folder, *_):
+        assert src is MEANING
+        (folder / "onnx").mkdir(parents=True)
+        book = {"version": "1.0", "added_tokens": [{"id": i, "content": w, "single_word": False, "lstrip": False, "rstrip": False, "normalized": False, "special": True}
+                                                    for i, w in enumerate(words) if w[0] == "<"],
+                "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always", "split": True}, "model": {"type": "Unigram", "unk_id": 3, "vocab": [[w, -1.0] for w in words]}}
+        (folder / "tokenizer.json").write_text(json.dumps(book), encoding="utf-8")
+        ints = [helper.make_tensor_value_info(n, TensorProto.INT64, ["b", "n"]) for n in ("input_ids", "attention_mask")]
+        nodes = [helper.make_node("Gather", ["table", "input_ids"], ["found"]), helper.make_node("Cast", ["attention_mask"], ["mask"], to=TensorProto.FLOAT),
+                 helper.make_node("Unsqueeze", ["mask", "last"], ["wide"]), helper.make_node("Mul", ["found", "wide"], ["out"])]
+        graph = helper.make_graph(nodes, "g", ints, [helper.make_tensor_value_info("out", TensorProto.FLOAT, ["b", "n", 2])],
+                                  [numpy_helper.from_array(table, "table"), numpy_helper.from_array(np.array([2], np.int64), "last")])
+        save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=9), str(folder / MEANING.proof))
+    monkeypatch.setattr("sochen.setup.download", download)
+    cfg = Config(home=tmp_path)
+    await Setup(cfg, lambda: None)._meaning(Step("brain", ""))
+    folder = cfg.path(MEANING_FOLDER)
+    assert (folder / "model.onnx").exists() and not (folder / "raw").exists()
+    assert "привет" not in (folder / "tokenizer.json").read_text(encoding="utf-8")
+    want = table[4] / np.linalg.norm(table[4])
+    assert np.allclose(Meaning(folder)(["שלום"])[0], want)

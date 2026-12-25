@@ -572,7 +572,7 @@ class Setup:
             await download(MEANING, folder / "raw", step, self._tick, self.hub)
             step.note = "מכין את ההבנה לפי משמעות"
             self.tell()
-            await asyncio.to_thread(meaning.trim, folder / "raw", folder)
+            await asyncio.to_thread(meaning.trim, folder / "raw" / MEANING.proof, folder / "raw" / "tokenizer.json", folder)
             shutil.rmtree(folder / "raw", ignore_errors=True)
         except (SetupError, OSError, ValueError, KeyError, ImportError, StopIteration) as e:
             log.warning("ההבנה לפי משמעות לא הותקנה, וממשיכים בלעדיה: %s", e)
