@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from . import cores
-from .brain import wiki
+from .brain import meaning, wiki
 from .config import Config
 from .engine import tune
 from .machine import Choice, Machine, choose, detect
@@ -69,6 +69,9 @@ BRAIN_FOLDER = "models/brain"
 BOOK = Source("wikimedia/wikipedia", "b04c8d1ceb2f5cd4588862100d08de323dccfbaa", ("20231101.he/train-00000-of-00004.parquet",), 0.35,
               "20231101.he/train-00000-of-00004.parquet", "datasets")
 KNOWLEDGE = "models/knowledge/wiki.db"
+# משווה משפטים לפי המשמעות שלהם. BGE-M3 (רישיון MIT), בגרסה מכווצת. אחרי ההורדה נשארת ממנו רק העברית
+MEANING = Source("Xenova/bge-m3", "4de13258303883538bd53b696b452bf8099f0858", ("onnx/model_quantized.onnx", "tokenizer.json"), 0.6, "onnx/model_quantized.onnx")
+MEANING_FOLDER = "models/meaning"
 FAST = 13.0                        # כמה חלקי מילה בשנייה המודל הקטן צריך לכתוב כדי שהגדול, שכותב בחצי מהקצב, עוד יספיק לדבר ברצף
 
 
@@ -533,6 +536,7 @@ class Setup:
                 raise SetupError(f"המודל {', '.join(self.models)} לא נמצא בספרייה של Ollama. אפשר לבחור מודל אחר: sochen setup --model שם")
         if llm.kind == "builtin":
             await self._knowledge(step)
+            await self._meaning(step)
         c = self.cfg.stt
         if not self.cfg.file.exists():
             c.device, c.precision = self.choice.stt_device, self.choice.stt_precision
@@ -556,6 +560,22 @@ class Setup:
             shutil.rmtree(page.parent, ignore_errors=True)
         except (SetupError, OSError, ValueError, ImportError, sqlite3.Error) as e:
             log.warning("ספר הידע לא הותקן, וממשיכים בלעדיו: %s", e)
+
+    async def _meaning(self, step: Step) -> None:
+        """ההבנה לפי משמעות. גם בלעדיה הסוכן מדבר, ורק מחכה יותר למודל השפה."""
+        folder = self.cfg.path(MEANING_FOLDER)
+        if (folder / "model.onnx").exists():
+            return
+        step.note = "הבנה לפי משמעות"
+        self.tell()
+        try:
+            await download(MEANING, folder / "raw", step, self._tick, self.hub)
+            step.note = "מכין את ההבנה לפי משמעות"
+            self.tell()
+            await asyncio.to_thread(meaning.trim, folder / "raw", folder)
+            shutil.rmtree(folder / "raw", ignore_errors=True)
+        except (SetupError, OSError, ValueError, KeyError, ImportError, StopIteration) as e:
+            log.warning("ההבנה לפי משמעות לא הותקנה, וממשיכים בלעדיה: %s", e)
 
     async def _inside(self, key: str, step: Step) -> None:
         """מוריד מודל למנוע הפנימי ובוחר בו."""

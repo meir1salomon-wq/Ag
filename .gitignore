@@ -18,3 +18,4 @@ build/
 # ההגדרות של המחשב, כולל סיסמת קו הטלפון
 /sochen.yaml
 businesses/*/voice/
+businesses/*/replies.npz

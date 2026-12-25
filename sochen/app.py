@@ -21,14 +21,17 @@ from .brain.phrases import ready_lines
 from .brain.rehearse import rehearsed
 from .brain.prompt import system_prompt
 from .brain.said import said
+from .brain.meaning import Meaning, Replies, replies
 from .brain.wiki import Wiki
 from . import cores
 from .config import Config
+from .kinds import kinds
+from .machine import memory
 from .engine import Engine, LocalLLM
 from .phone.line import Call, CallFailed, Line
 from .phone.sip import SipError, israeli
 from .phone.transport import PhoneTransport
-from .setup import KNOWLEDGE, Setup, Speed, measure, ollama_start
+from .setup import KNOWLEDGE, MEANING_FOLDER, Setup, Speed, measure, ollama_start
 from .store import Store
 from .voice.session import VoiceSession
 
@@ -69,6 +72,7 @@ class App:
         self.problems: dict[str, str] = {}           # רכיבים שלא עלו: stt | voice | llm
         self.loading = True
         self._book: Wiki | None = None
+        self._replies: dict[str, Replies | None] = {}          # לכל עסק, תשובות שנמצאות לפי המשמעות
         self.live: dict[str, VoiceSession] = {}
         self.lines: list[Line] = []
         self._watchers: set[asyncio.Queue] = set()
@@ -123,6 +127,7 @@ class App:
         self.spawn(self._wake())
         self.spawn(asyncio.to_thread(said, self.cfg.data / "cache" / "said.bin"))
         await self._load_models()
+        self.spawn(asyncio.to_thread(self.understand))
         self._soon = self.spawn(self._prepare())
 
     async def _wake(self) -> None:
@@ -280,8 +285,20 @@ class App:
     def conversation(self, bid: str, **kw: Any) -> Conversation:
         b = self.business(bid)
         if b.free and self.llm:
-            return FreeConversation(b, self.llm, self.store, knowledge=self.knowledge, **kw)
+            return FreeConversation(b, self.llm, self.store, knowledge=self.knowledge, replies=self._replies.get(bid), **kw)
         return Conversation(b, self.llm, self.store, **kw)
+
+    def understand(self) -> None:
+        """טוען את ההבנה לפי משמעות, ואת מאגר התשובות של כל עסק שמדבר חופשי."""
+        folder = self.cfg.path(MEANING_FOLDER)
+        if not self.llm or not (folder / "model.onnx").exists() or not (free := [b for b in self.businesses.values() if b.free]):
+            return
+        kinds()                                              # וגם העסקים לדוגמה, בשביל ההדגמה
+        try:
+            meaning = next((r.meaning for r in self._replies.values() if r), None) or Meaning(folder, cores.voice(), light=memory() < 12)
+            self._replies = {b.id: replies(Path(b.path), meaning) for b in free}
+        except Exception as e:                               # רכיב נוסף, ותקלה בו לא מונעת שיחה
+            log.warning("ההבנה לפי משמעות לא נטענה: %s", e)
 
     @property
     def knowledge(self) -> Wiki | None:

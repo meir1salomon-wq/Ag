@@ -65,7 +65,7 @@ def choose(m: Machine) -> Choice:
     return Choice([], 0, "cpu", "int8", "אין מספיק זיכרון למודל שפה, אז הוא יעבוד במצב הקל: עונה מיד ממה שכתבתם על העסק, ומה שלא כתוב הוא מבטיח לברר ורושם לכם.")
 
 
-def _ram() -> float:
+def memory() -> float:
     if platform.system() == "Windows":
         import ctypes
 
@@ -93,7 +93,7 @@ def _nvidia() -> tuple[str, float]:
 def detect(home: Path) -> Machine:
     system = {"Windows": "windows", "Darwin": "mac"}.get(platform.system(), "linux")
     where = next((p for p in (home, *home.parents) if p.exists()), Path.cwd())
-    m = Machine(system, os.cpu_count() or 4, _ram(), free=shutil.disk_usage(where).free / GB)
+    m = Machine(system, os.cpu_count() or 4, memory(), free=shutil.disk_usage(where).free / GB)
     if system == "mac":
         m.apple = platform.machine() == "arm64"
         if not m.apple:

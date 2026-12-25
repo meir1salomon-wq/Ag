@@ -1,0 +1,157 @@
+"""תשובה לפי המשמעות של מה שנאמר, ולא לפי המילים.
+
+אנשים אומרים את אותו דבר במאה דרכים, ושום רשימת מילים לא תתפוס את כולן. מודל קטן הופך כל משפט לנקודה במרחב, ומשפטים
+שאומרים אותו דבר נופלים קרוב. כך "הקליינטים שלי מצפים לבן אדם" מגיע לתשובה שנכתבה על "הלקוחות שלי לא ידברו עם מכונה".
+זה לוקח כמה עשרות אלפיות שנייה, ואז נאמרת תשובה טובה במקום שמודל השפה הקטן יתאמץ ויתחמק.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+log = logging.getLogger("sochen.meaning")
+
+SURE = 0.54              # מכאן התשובה הכתובה נאמרת כמו שהיא
+_KEEP = re.compile(r"[▁א-תa-zA-Z0-9 .,!?'\"\-:;()/%&+״׳₪–…]*")
+_PARTS = re.compile(r"(?<=[.?!])\s+|,\s+(?=ו?(?:למה|מה|איך|כמה|אבל|אז|תגיד|מי|ולמה)(?![א-ת]))")
+
+
+def trim(source: Path, folder: Path) -> None:
+    """המודל יודע מאה שפות, ומחצית ממנו היא מילון. משאירים את העברית ומעט אנגלית, והוא תופס חצי ועונה אותו דבר."""
+    import onnx
+    from onnx import numpy_helper
+
+    book = json.loads((source / "tokenizer.json").read_text(encoding="utf-8"))
+    words = book["model"]["vocab"]
+    keep = [i for i, (w, _) in enumerate(words) if i < 4 or _KEEP.fullmatch(w) and (len(re.findall("[a-zA-Z]", w)) <= 3)]
+    model = onnx.load(str(source / "model.onnx"))
+    table = next(t for t in model.graph.initializer if list(t.dims)[:1] == [len(words)])
+    table.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(table)[keep], table.name))
+    book["model"]["vocab"] = [words[i] for i in keep]
+    book["added_tokens"] = [t for t in book["added_tokens"] if t["id"] < 4]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tokenizer.json").write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
+    part = folder / "model.part"
+    (folder / "model.data").unlink(missing_ok=True)
+    onnx.save(model, str(part), save_as_external_data=True, location="model.data", size_threshold=1024)
+    part.replace(folder / "model.onnx")                      # בסוף: קיומו אומר שהכול מוכן
+
+
+class Meaning:
+    def __init__(self, folder: Path, threads: int = 2, light: bool = False):
+        """``light``: המשקולות נשארות בקובץ והמערכת טוענת אותן כשצריך. 40 מגה בזיכרון במקום 330, ובמקום 30 אלפיות שנייה, 70."""
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        o = ort.SessionOptions()
+        o.intra_op_num_threads, o.inter_op_num_threads, o.log_severity_level = threads, 1, 3
+        o.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        o.enable_cpu_mem_arena = False
+        o.add_session_config_entry("session.disable_prepacking", str(int(light)))
+        self._session = ort.InferenceSession(str(folder / "model.onnx"), o, providers=["CPUExecutionProvider"])
+        self._book = Tokenizer.from_file(str(folder / "tokenizer.json"))
+        self._book.enable_truncation(96)
+
+    def __call__(self, texts: Sequence[str]) -> np.ndarray:
+        out = []
+        for t in texts:
+            ids = np.array([self._book.encode(_bare(t)).ids], np.int64)
+            v = self._session.run(None, {"input_ids": ids, "attention_mask": np.ones_like(ids)})[0][0][0]
+            out.append(v / np.linalg.norm(v))
+        return np.array(out, np.float32)
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"[?!.,]+\s*$", "", " ".join(text.split()))
+
+
+@dataclass
+class Reply:
+    asks: list[str]
+    say: list[str]
+    after: re.Pattern | None = None        # רק אם זה מה שדניאל שאל עכשיו
+    about: re.Pattern | None = None        # תשובה על דבר מסוים: "תל אביב" ו"ברצלונה" קרובות במשמעות, והתשובה לא
+    used: str = field(default="")
+
+
+def read(file: Path) -> list[Reply]:
+    out = []
+    for block in re.split(r"\n\s*\n", file.read_text(encoding="utf-8")) if file.exists() else ():
+        r = Reply([], [])
+        for line in filter(None, map(str.strip, block.split("\n"))):
+            if line[0] == ">":
+                r.asks += [x.strip() for x in line[1:].split("/") if x.strip()]
+            elif line[0] == "@":
+                r.after = re.compile(line[1:].strip())
+            elif line[0] == "!":
+                r.about = re.compile(line[1:].strip())
+            elif line[0] != "#":
+                r.say.append(line)
+        if r.asks and r.say:
+            r.used = f"reply:{r.asks[0][:40]}"
+            out.append(r)
+    return out
+
+
+def _saved(texts: list[str], meaning: Meaning, file: Path | None) -> np.ndarray:
+    key = hashlib.sha256("\n".join(texts).encode()).hexdigest()
+    try:
+        if file and file.exists():
+            with np.load(file, allow_pickle=False) as had:
+                if str(had["key"]) == key:
+                    return had["points"].astype(np.float32)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        log.info("הקובץ %s לא נקרא, ומחשבים מחדש", file)
+    points = meaning(texts)
+    if file:
+        try:
+            np.savez(file, key=np.array(key), points=points.astype(np.float16))
+        except OSError as e:
+            log.info("הנקודות לא נשמרו: %s", e)
+    return points
+
+
+class Replies:
+    """מאגר התשובות של עסק אחד."""
+
+    def __init__(self, replies: list[Reply], meaning: Meaning, saved: Path | None = None):
+        """``saved``: הנקודות של המשפטים במאגר. מחשבים אותן פעם אחת, כי במחשב חלש זה לוקח דקה."""
+        self.replies, self.meaning = replies, meaning
+        self._which = np.repeat(np.arange(len(replies)), [len(r.asks) for r in replies])
+        points = _saved([a for r in replies for a in r.asks], meaning, saved)
+        self._middle = points.mean(0)                        # מה שמשותף לכל המשפטים לא אומר כלום, אז מורידים אותו
+        self._points = self._center(points)
+
+    def _center(self, v: np.ndarray) -> np.ndarray:
+        v = v - self._middle
+        return v / np.maximum(1e-6, np.linalg.norm(v, axis=1, keepdims=True))
+
+    def find(self, text: str, last: str = "") -> tuple[Reply, float] | None:
+        """התשובה הקרובה ביותר, וכמה היא קרובה. באמירה ארוכה בודקים גם כל חלק ממנה, כי השאלה היא בדרך כלל בסוף."""
+        parts = [p for p in _PARTS.split(text) if len(p.split()) >= 3]
+        asked = [text, *(parts if len(parts) > 1 else ())]
+        near = self._center(self.meaning(asked)) @ self._points.T
+        near[1:] -= 0.04                                     # חלק של משפט פחות בטוח מהמשפט כולו
+        near = near.max(0)
+        for i, r in enumerate(self.replies):
+            if r.about and not r.about.search(text):
+                near[self._which == i] = -9
+            if r.after:                                      # תשובה לשאלה שלנו: אם לא שאלנו היא לא קיימת, ואם שאלנו היא סבירה יותר
+                fits = bool(last and r.after.search(last)) and len(text.split()) <= 9
+                near[self._which == i] += 0.1 if fits else -9
+        best = int(near.argmax())
+        return self.replies[self._which[best]], float(near[best])
+
+
+def replies(folder: Path, meaning: Meaning) -> Replies | None:
+    """מאגר התשובות של עסק, אם יש לו כזה."""
+    found = read(folder / "replies.txt")
+    return Replies(found, meaning, folder / "replies.npz") if found else None

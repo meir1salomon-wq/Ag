@@ -15,9 +15,11 @@ from ..hebrew.speech import to_speech
 from ..tts import TAKES, Phrase
 from .business import Business, _num, fill
 from .ideas import Ideas
+from .meaning import read
 from .discovery import joined, parts
 from .playbook import LINES, OBJECTIONS
 from .skills.fixing import fixes
+from .stage import STAGE_LINES
 
 _WHEN = re.compile(r"\d{1,2}[:.]\d\d|\d{1,2}[./]\d{1,2}|(?<![א-ת])ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|(?<![א-ת])בשעה ")
 
@@ -105,6 +107,8 @@ def ready_lines(b: Business) -> list[Phrase]:
                 yield x, 2 if k.startswith(("filler", "nod")) else 1
                 if "$notice" in x:                           # משפט קצר מתחבר לשכנו בהקראה, אז מקליטים אותם גם יחד
                     yield from ((x.replace("$notice", n), 1) for n in LINES[k.replace("greeting", "notice")])
+        yield from ((x, 1) for x in STAGE_LINES)
+        yield from ((x, 1) for r in read(Path(b.path or ".") / "replies.txt") for x in r.say)
         yield from ((x, 1) for x in Ideas.load(Path(b.path or ".") / "hints.yaml").lines())
     return _phrases(b, lines(), said_to=lambda t, who: gender.adapt(colloquial(t), who or MASC))
 

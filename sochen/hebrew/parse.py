@@ -187,6 +187,8 @@ def find_name(text: str, asked: bool = False) -> str | None:
         return " ".join(keep) or None
     if (known := introduces(text)) and known[0].split()[0] in KNOWN:
         return known[0]
+    if re.match(r"\s*(?:וואו|ואו|איזה)(?![א-ת])|\s*(?:ממש יפה|יפה (?:מאוד|מאד))[ !.]*$", text):      # "וואו יפה" הוא מחמאה
+        return None
     name = r"([א-ת'\"]{2,}(?:[ -][א-ת'\"]{2,})?)"
     # "זה יוסי" הוא שם רק אם זה שם מוכר, כי באותה תבנית אומרים גם "זה יקר"
     m = re.search(rf"^\s*(?:היי|שלום|הלו|כן)?[,\s]*(?:זה|זאת)\s+{name}\s*[,.]?\s*$", text)

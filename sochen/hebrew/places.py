@@ -58,7 +58,7 @@ def find_address(text: str, asked: bool = False) -> str:
     if not m and not (asked or re.search(r"(?<![א-ת])[בל]?רחוב ", text)):
         return ""
     rest = text[m.end():] if m else text[re.search(r"(?<![א-ת])[בל]?רחוב |^", text).start():]
-    rest = _REST.sub("", re.sub(r"^(?:[\s,.]*(?:אז|אה+|כן|טוב|אוקיי|זה|לכתובת|לרחוב|ברחוב|רחוב|רח'|אני (?:גרה? )?(?:ב(?=[א-ת]))?|אנחנו (?:גרים )?(?:ב(?=[א-ת]))?)[\s,.]+)+", "", rest)).strip(" .,!?")
+    rest = _REST.sub("", re.sub(r"^(?:[\s,.]*(?:אז|אה+|כן|טוב|אוקיי|אוקי|סבבה|יופי|מעולה|מצוין|בסדר|אחלה|משלוח|זה|לכתובת|לרחוב|ברחוב|רחוב|רח'|אני (?:גרה? )?(?:ב(?=[א-ת]))?|אנחנו (?:גרים )?(?:ב(?=[א-ת]))?)[\s,.]+)+", "", rest)).strip(" .,!?")
     own = re.match(rf"(?:{_ALL}|{_ALSO}|{_STREETS})(?![א-ת])", rest)
     if m and not own and m["v"] and not re.match(r"[לב][א-ת]{2,}", rest) and not (PLACE.search(rest) and re.search(r"\d", rest)):      # "תביא לי שני מטענים" אינו כתובת
         return ""

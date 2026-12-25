@@ -197,7 +197,8 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
         if hasattr(core.llm, "start") and not await core.llm.start():
             _say(core.llm.engine.problem)
             return 1
-        extra = {"knowledge": core.knowledge} if b.free and core.llm else {}
+        core.understand()
+        extra = {"knowledge": core.knowledge, "replies": core._replies.get(b.id)} if b.free and core.llm else {}
         conv = (FreeConversation if extra else Conversation)(b, core.llm, Store(), **extra, direction="outbound" if outbound else "inbound", channel="chat")
         _say(f"{b.agent.name}: {conv.opening().text}")
         while not conv.ended:
