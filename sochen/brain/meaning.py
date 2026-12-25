@@ -20,7 +20,7 @@ import numpy as np
 
 log = logging.getLogger("sochen.meaning")
 
-SURE = 0.54              # מכאן התשובה הכתובה נאמרת כמו שהיא
+SURE = 0.52              # מכאן התשובה הכתובה נאמרת כמו שהיא
 _KEEP = re.compile(r"[▁א-תa-zA-Z0-9 .,!?'\"\-:;()/%&+״׳₪–…]*")
 _PARTS = re.compile(r"(?<=[.?!])\s+|,\s+(?=ו?(?:למה|מה|איך|כמה|אבל|אז|תגיד|מי|ולמה)(?![א-ת]))")
 

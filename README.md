@@ -117,6 +117,6 @@ uv run pytest
 
 ## רישיונות של חלקים חיצוניים
 
-Gemma 4 (Apache 2.0) · BlueTTS (MIT), הקולות CC BY 4.0, וחלק אחד ממנו ברישיון OpenRAIL-M · Silero VAD (MIT) · faster-whisper ו-CTranslate2 (MIT) · הגופן IBM Plex (OFL) · הסמלים Lucide (ISC) · שכיחות המילים בעברית מתוך wordfreq של Robyn Speer (CC BY-SA 4.0) · ויקיפדיה בעברית, שממנה נבנה ספר הידע בזמן ההתקנה (CC BY-SA 3.0 ו-GFDL, הכותבים מופיעים בדף של כל ערך) · מודל התמלול של ivrit.ai, לפי הרישיון שבדף המודל. לפני שימוש מסחרי כדאי לעבור על הרישיונות בעצמך.
+Gemma 4 (Apache 2.0) · BlueTTS (MIT), הקולות CC BY 4.0, וחלק אחד ממנו ברישיון OpenRAIL-M · Silero VAD (MIT) · faster-whisper ו-CTranslate2 (MIT) · הגופן IBM Plex (OFL) · הסמלים Lucide (ISC) · שכיחות המילים בעברית מתוך wordfreq של Robyn Speer (CC BY-SA 4.0) · ויקיפדיה בעברית, שממנה נבנה ספר הידע בזמן ההתקנה (CC BY-SA 3.0 ו-GFDL, הכותבים מופיעים בדף של כל ערך) · BGE-M3 של BAAI, שמשווה משפטים לפי משמעות (MIT) · מודל התמלול של ivrit.ai, לפי הרישיון שבדף המודל. לפני שימוש מסחרי כדאי לעבור על הרישיונות בעצמך.
 
 </div>
