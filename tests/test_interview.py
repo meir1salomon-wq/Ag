@@ -125,7 +125,7 @@ def test_a_shop_without_products_takes_details(tmp_path, key):
     c.talk("אני צריכה משהו למחר", "דנה לוי", "0521234567", "כן")
     assert not c.llm.calls
     c.finish()
-    assert c.store.tickets(b.id)[0]["phone"].endswith("521234567")
+    assert c.store.leads(b.id)[0]["phone"].endswith("521234567")
 
 
 def test_details_given_instead_of_the_service_are_not_a_request(tmp_path):
