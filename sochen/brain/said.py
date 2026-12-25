@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..hebrew.mend import common
 from ..hebrew.names import KNOWN, SURNAMES
 from .knowledge import stem
 from .playbook import _load
@@ -60,7 +61,7 @@ def _everyday() -> frozenset[str]:
 
 def ordinary(word: str) -> bool:
     """מילה רגילה, ולא שם. מי שענה "קומה רביעית" כשביקשו ממנו שם לא קוראים לו קומה."""
-    return word not in KNOWN and word not in SURNAMES and stem(word) in _everyday()
+    return word not in KNOWN and word not in SURNAMES and (stem(word) in _everyday() or common(word) > -4.9)
 
 
 class Said:

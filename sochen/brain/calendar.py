@@ -120,9 +120,13 @@ def _span(r: tuple[time, time]) -> str:
     return f"מ{clock(r[0].hour, r[0].minute)} עד {clock(r[1].hour, r[1].minute)}"
 
 
+# "בשישי אתם עובדים?", כשהיום נאמר קודם
+_DAY_FIRST = re.compile(r"(?<![א-ת])(?:היום|מחר|ב?(?:יום |ימי )?(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|בחג(?:ים)?) (?:אתם |אתן )(?:גם |כן )?(?:פתוחים|פתוחות|סגורים|סגורות|עובדים|עובדות)(?! (?:על|עם))")
+
+
 def hours_answer(config: dict, question: str, now: datetime) -> str:
     """"אתם פתוחים בשישי?" — תשובה מתוך שעות הפעילות שהעסק הגדיר."""
-    if not config.get("hours") or not (_HOURS_Q.search(question) or _PART_Q.search(question)):
+    if not config.get("hours") or not (_HOURS_Q.search(question) or _DAY_FIRST.search(question) or _PART_Q.search(question)):
         return ""
     hours = {str(k): _parse_range(v) for k, v in config["hours"].items() if v}
     if feast := re.search(r"(?<![א-ת])[בה]{0,2}(ערבי? )?ה?חג(?:ים)?(?![א-ת])", question):

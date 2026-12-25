@@ -15,6 +15,7 @@ from typing import Any
 
 from ..hebrew import gender as gender_mod
 from ..hebrew.holidays import eve, holiday
+from ..hebrew.mend import common
 from ..hebrew.names import ALSO_WORDS, KNOWN, name_gender
 from ..hebrew.numbers import FEM, MASC
 from ..hebrew.parse import asks_for, find_email, find_name, find_phone, find_when, number_words
@@ -174,7 +175,10 @@ _DO_YOU = rx(r"(?<![א-ת])(?:אתם|יש לכם|יש אצלכם)(?![א-ת])")  
 # "עורך דין" ו"תביעה" הם איום אצל כל עסק, חוץ ממי שזו העבודה שלו: משרד עורכי דין, סוכנות ביטוח
 _LEGAL = rx(r"(?<![א-ת])(?:עורכי? דין|עורך דין|עורכת דין|עו[\"״]ד|תביעה|תביעות)(?![א-ת])")
 
-_ASKED_FOR = {"go", "human", "price_question", "discount", "send", "cancel", "trust"}      # מה שאפשר לומר גם כשאלה: "אז מה עושים עכשיו?"
+_IN_BETWEEN = rx(r"(?P<who>אתם|אתן|אצלכם|אפשר) (?:בכלל|בעצם|אולי|במקרה)(?= [א-ת])")
+_HOW_MUCH = rx(r"^(?:[א-ת]+, )?כמה (?!זמן|אנשים|ימים|שעות|פעמים|מקומות|שיעורים|יש|אתם|אפשר)")
+_JUST_CHECKING = rx(r"(?:רק|סתם) (?:בדקתי|שאלתי|ביררתי|רציתי לדעת|התעניינתי)")
+_AS_QUESTION = {"go", "human", "price_question", "discount", "send", "cancel", "trust"}      # מה שאפשר לומר גם כשאלה: "אז מה עושים עכשיו?"
 _REACTS = {"refuse", "think", "human", "trust", "cancel", "busy_now", "price", "consult", "later", "fixed", "not_fixed", "stuck"}      # גם במקום לענות על שאלה
 _NEAR = 4.5             # כמה עובדה צריכה להיות קרובה לשאלה כדי לומר אותה כשאין תשובה מדויקת
 
@@ -378,6 +382,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         s.turn += 1
         self.partial = "…" in text
         self.said.append(text)
+        text = _IN_BETWEEN.sub(r"\g<who>", text)                     # "בשישי אתם בכלל עובדים?"
         if s.meant and (plan := self._now_clear(text)):
             return plan
         self.focus(self.last_reply)
@@ -418,12 +423,12 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if s.turn == 1 or self._given or self._does and self._does.search(text):      # הוא אומר מה הוא צריך, או מוסר פרט שביקשנו
             return None
         near = [m.key for m in self.heard.near if m.key in ways]
-        if self.heard.near and self.heard.near[0].key not in ways or "question" in sig and not set(near[:1]) & _ASKED_FOR:
+        if self.heard.near and self.heard.near[0].key not in ways or "question" in sig and not set(near[:1]) & _AS_QUESTION:
             near = []
         answers = self._we_asked() or s.mode in ("retention", "service", "support") and self.last_reply.rstrip().endswith("?")
         if answers and not (near and near[0] in _REACTS and len(text.split()) > 2):      # אולי זו פשוט התשובה שלו לשאלה שלנו
             return None
-        if not near and ("question" in sig or len(text.split()) < 3 or not self.heard.lost):
+        if not near and ("question" in sig or len(text.split()) < 3 or not self.heard.lost or s.tries.get("poor")):      # "הוא מקיא קצת": ממשיך לתאר, וזה ברור
             return None
         s.meant = (text, *near) if near else ()
         s.tries["meant"], s.tries["meant_at"] = s.tries.get("meant", 0) + 1, s.turn
@@ -464,6 +469,10 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         # בתמלול מהיר "כמה עולה שיעור" נשמע לפעמים "כמה על השיעור".
         if re.search(r"(?:^|\s)כמה על ", text) and self._named(text, sure=True):
             sig = sig | {"question", "price_question"}
+        if _HOW_MUCH.match(text) and "price_question" not in sig and self._named(text):      # "כמה תספורת?"
+            sig = sig | {"question", "price_question"}
+        if self.s.owed and not self.s.pitched and _JUST_CHECKING.search(text):      # "לא תודה, רק בדקתי", כשהבטחנו לו תשובה
+            sig = sig - {"obj:not_interested", "no"} | {"leaving"}
         if "my_thing" in sig:                                # "המזגן שלי מטפטף": אצל טכנאי הוא לא לקוח קיים, אלא מי שמחפש תיקון
             sig = sig - {"my_thing", *(["existing"] if self.fixes else [])}
         if self.b.problems and "support" in self.b.modes and not sig & {"price_question", "discount", "buy", "promo", "what_offer", "obj:competitor", "cancel"} and not signals.IF.search(text) \
@@ -584,7 +593,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         plan = self._as_written(text, sig) or self._hello(text, sig) or self._must(text, sig) or self._hurry(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._table_total(text, sig) or self._other_price(text, sig) or self._coming(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
-        plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig) or self._nervous(text, sig)
+        plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig) or self._other_subject(text, sig) or self._nervous(text, sig)
         booked = self.s.booked
         if not plan and (waited := self.s.waiting) and (plan := self._collect(text, sig)) and waited in ("slot", "people", "service", "name", "phone", "phone_ok", "callback"):
             self._and_also(plan, _HALVES.split(text), self.s.booked if self.s.booked is not booked else None)
@@ -764,11 +773,11 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return False
         if first in ALSO_WORDS:                              # "שני לילות", "בן חודשיים". "שני כהן" הוא שם
             return bool(rest) and ordinary(rest[0])
-        if first in KNOWN:
+        if first in KNOWN or first == "אבו" and rest:        # "אבו חמד"
             return False
         if (told := fact(text)) and told.sure and (not told.echo or first[1:] in told.echo or first in told.echo):      # "מאתמול", "בראשון לציון". גם בפעם השלישית זה לא שם
             return True
-        return bool(PLACE.search(said)) or stem(first) in self.vocabulary or self.s.tries.get("name", 0) < 2 and ordinary(first)
+        return bool(PLACE.search(said)) or stem(first) in self.vocabulary or ordinary(first) and (self.s.tries.get("name", 0) < 2 or common(first) > -4.2)      # "וואו זה המון"
 
     def _must(self, text: str, sig: set[str]) -> Plan | None:
         """מצבים שבהם אין מקום לשיקול דעת של מודל."""
@@ -853,6 +862,15 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if s.turn <= 3 and self.direction != "outbound" and manners.other_place(text, self.b.name, self.b.category):
             return Plan(scripted=f"{self.line('not_that_place', what=self._what_we_are())} {self.line('how_help')}")
         return None
+
+    def carry_on(self, text: str) -> str:
+        """משפט שאין לנו מה לומר עליו, ואין מודל שיגיב אליו: "יומיים", "הוא מקיא קצת". מאשרים ששמענו, וממשיכים בשאלה שמקדמת."""
+        s = self.s
+        if s.mode == "sales" and s.stage in ("discover", "match", "close") and not s.waiting and not s.booked and s.tries.get("carried", 0) < 3:
+            s.tries["carried"] = s.tries.get("carried", 0) + 1
+            if ask := self._next_question(text) or self._advance():
+                return f"{self.line('heard')} {ask}"
+        return self.line("fallback_statement")
 
     def _resume(self) -> str:
         """השאלה שעמדה באוויר, אחרי שהלקוח שאל משהו אחר. את שאלת הפתיחה אומרים הפעם במילים אחרות."""
@@ -1143,6 +1161,9 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             if s.tries.get("which_side") == s.turn - 1 and "sales" in self.b.modes:      # "לקוח שלנו, או מתעניין?"
                 if signals.is_new(text) is False:
                     return Plan(scripted=f"{self.line('ack')} {self.line('how_help')}")
+                s.mode, s.stage = "sales", "discover"
+                return self._sales(text, sig)
+            if s.tries.get("how_help") and "sales" in self.b.modes and self.b.discovery and "support" not in self.b.modes:      # אין כאן לקוחות עם תקלות, אז אין מה לשאול
                 s.mode, s.stage = "sales", "discover"
                 return self._sales(text, sig)
             if s.tries.get("how_help") and "sales" in self.b.modes and self.b.discovery and not s.tries.get("which_side"):      # כבר שאלנו במה לעזור. לא שואלים שוב אותו דבר

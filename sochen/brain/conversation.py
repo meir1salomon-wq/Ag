@@ -256,7 +256,9 @@ class Conversation:
                 # Local demo: keep the director's price, next question and action.
                 if not (plan.price or plan.suffix or plan.ask or self._pending):
                     question = _signals(text) & {"question", "price_question"}
-                    plan.suffix = self.director.line("fallback_unknown" if question else "fallback_statement")
+                    plan.suffix = self.director.line("fallback_unknown") if question else self.director.carry_on(text)
+                elif self._pending and not (plan.price or plan.suffix or plan.ask or plan.later) and len(self.director.said) == 1:
+                    plan.suffix = self.director.line("how_help")      # "אמא שלי נפלה" "אוי, לא פשוט בכלל." ועכשיו תורנו להציע עזרה
                 break
             try:
                 async with contextlib.aclosing(self._generate(plan, text)) as sentences:

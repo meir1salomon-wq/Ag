@@ -29,6 +29,8 @@ _ONLY_WHEN = rx(r"^(?:(?:אוקיי?|טוב|אז|ואם|סבבה|יופי|מעו
                 r"השבוע|שבוע הבא)(?:,? (?:ב|אחרי ה?|לפני ה?)?(?:בוקר|צהריים|ערב|אחר הצהריים|(?:שעה )?(?:אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר|\d{1,2}(?::\d\d)?)(?: וחצי| ורבע)?))*[\s?.!]*$")
 _INTEREST = rx(r"(?:ראיתי|שמעתי|הבנתי|אמרו לי) ש(?:יש לכם|אתם|יש אצלכם)|לעבור אליכם|להחליף (?:ספק|חברה)|מתעניינת?|מתעניינים|מעוניינת?(?! לבטל)|מעוניינים(?! לבטל)|מחפש|ראיתי (?:פרסום|מודעה|אתכם|שאתם)|שמעתי עליכם|לפרטים|"
                r"(?:תעזור|תעזרי|תעזרו) לי (?:לבדוק|להבין|למצוא)|רוצה (?:פרטים|לשמוע|לדעת|לנסות)|לשמוע (?:עוד |קצת )?(?:על|פרטים)")
+_I_COLLECT = rx(r"איסוף עצמי|אאסוף|נאסוף|(?:אבוא|נבוא|אגיע|נגיע|בא|באה|אקפוץ|נקפוץ) (?:כבר |פשוט )?(?:לקחת|לאסוף)|טייק ?אוו?יי?")
+_NO_IDEA = rx(r"(?:לא|לא כל כך|ממש לא) (?:יודעת?|יודעים|בטוחה?|סגורה?)(?: [א-ת]+){0,2} (?:מה|איזה|איזו)(?: [א-ת]+){0,2} (?:מחפשת?|מחפשים|צריכה?|צריכים|רוצה|רוצים|מתאים|מתאימה|טוב|עדיף)")
 _NEEDS_IT = rx(r"(?<![א-ת])(?:צריכה?|צריכים|רוצה|רוצים|מחפשת?|מחפשים|חשבתי על|חשבנו על|רציתי|רצינו|אשמח ל|בא לי|בא לנו)")
 _FOR_ME = rx(r"(?:להציע|למכור|לתת) (?:לי|לנו)")          # "מה את רוצה להציע לי?", אחרי ששמע מי אנחנו
 _HELP = rx(r"עזרה|תמיכה|תקלה|בעיה|לתקן|לבטל|להתנתק|לעזוב|להחליף סיסמ")
@@ -247,6 +249,8 @@ class Sales:
             return None
         if "question" not in sig and (known := self._told_topic(text, sig)) and not self._told(known):      # "אני מתעניין בדירה שפרסמתם ברחוב הרצל"
             return self._answered(known, text)
+        if _NO_IDEA.search(text) and not s.asked and (q := self._discovery(text)):      # "אני לא יודעת בדיוק מה אני מחפשת"
+            return Plan(scripted=f"{self.line('help_choose')} {self.fill(led(q))}")
         need = self._needs(text)
         if need and self.b.goal == "book" and "life:pain" in sig and "question" not in sig and self.clinic and need[0] not in s.used_needs:      # שן כואבת אצל רופא שיניים: לא חוקרים, מקדימים תור
             s.used_needs.append(need[0])
@@ -315,6 +319,8 @@ class Sales:
         answering = bool(_YES_NO.match(text)) and self._we_asked()
         if s.other and "other" not in s.themes and "gift" not in s.themes:      # "אני מחפשת משהו לבת שלי"
             s.themes.append("other")
+            if s.tries.get("poor") or set(s.moments) & {"hard", "pain", "loss"}:      # "היא נפלה", ואז "היא בת 80": עכשיו לא מחמיאים לו
+                return self.line("heard"), ""
             if self.b.goal == "order":                       # "אני מחפשת אוזניות לבן שלי", בחנות. זה לא מעשה חסד
                 return self.line("gladly"), ""
             return self._story_line("other", "say"), self._story_line("other", "ask")
@@ -655,6 +661,9 @@ class Sales:
 
     def _go_ahead(self, text: str, sig: set[str], say: str = "") -> Plan:
         s = self.s
+        if self.b.goal != "order" and not s.booked and _I_COLLECT.search(text):      # "אז אני אבוא לקחת", במסעדה שמזמינים בה שולחן
+            s.topic, s.outcome = "רוצה להזמין ולבוא לקחת", s.outcome or "lead"
+            return self._ask("phone" if s.name else "name", self.line("close_lead"))
         s.stage = "close"
         s.closes += 1
         if s.booked:

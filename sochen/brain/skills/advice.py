@@ -61,6 +61,7 @@ def budget(text: str) -> float | None:
                 return values[0]
     return None
 
+_TWO_PLANS = rx(r"(?:החבילות|המסלולים|המנויים|התוכניות|האפשרויות)")
 
 class Advice:
     def _read_budget(self, text: str) -> bool:
@@ -293,6 +294,9 @@ class Advice:
         about = next((p for p in main if p.id == s.focus), None)
         if len(named) == 1 and about and about is not named[0]:
             return [about, named[0]]
+        if len(known) != 2 and len(main) > 2 and _TWO_PLANS.search(text):      # "מה ההבדל בין שתי החבילות?": שני המנויים, ולא הניסיון
+            plans = [p for p in main if p.per and p.id != self.b.first_step]
+            known = next((same[:2] for x in plans if len(same := [p for p in plans if p.per == x.per]) > 1), plans[:2])
         return known if len(known) == 2 else main if len(main) == 2 else []
 
     def _comparison(self, a: Product, b: Product) -> Plan | None:

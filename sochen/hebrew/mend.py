@@ -57,6 +57,11 @@ def _general() -> dict[str, float]:
     return {w: -int(level) / 100 for level, *words in (r.split(" ") for r in raw.splitlines()) for w in words}
 
 
+def common(word: str) -> float:
+    """כמה המילה נפוצה בעברית, בלוג עשרוני. מינוס 9 למילה שלא מוכרת."""
+    return _general().get(word, -9.0)
+
+
 @lru_cache(20000)
 def distance(heard: str, word: str) -> float:
     """כמה שתי מילים נשמעות שונה. 0 = אותו דבר."""

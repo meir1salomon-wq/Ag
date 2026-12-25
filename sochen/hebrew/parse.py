@@ -430,11 +430,16 @@ def _not_when(text: str) -> str:
     return _MEAL.sub(" ", re.sub(_SINCE, " ", text) if len(text.split()) > 2 else text)
 
 
+# "אני עובד בערבים": אז הוא לא פנוי, וזה לא מה שהוא מבקש
+_BUSY_THEN = rx(r"(?:אני|אנחנו|בעלי|אשתי) (?:תמיד |רק |בדרך כלל |גם )?(?:עובדת?|עובדים|לומדת?|לומדים|עסוקה?|עסוקים) (?:רק |גם |כל יום )?ב(?:ערבים|ערב|בקרים|בוקר|לילות|לילה|צהריים|צהרי היום)(?![א-ת])")
+
+
 def find_when(text: str, now: datetime, bare: bool = False) -> When:
     """``bare`` כשהסוכן זה עתה שאל על מועד, ואז גם "ראשון" לבד הוא יום. "הראשון" הוא האפשרות הראשונה, לא יום."""
     # "ובשבת?", "ומחר?": ההמשך של שאלה קודמת
     text = re.sub(rf"(^|[,.!?]\s*)ו(?=[בל]?(?:יום |ימי )?(?:{_DAY}|{'|'.join(_NEAR)}|{'|'.join(_HOURS)})(?![א-ת]))", r"\1", text)
     text = _SATURDAY_NIGHT.sub(" יום שבת בערב", _FRIDAY_NIGHT.sub(" יום שישי בערב", _FOR_SATURDAY.sub("ב", _not_when(text))))      # ערב שבת הוא יום שישי
+    text = _BUSY_THEN.sub(" ", text)
     if far := _far(text, now):
         if part := next((rng for pat, rng in _PARTS if re.search(pat, text)), None) if far.hour is None else None:
             far.part = part                                  # "אחרי החגים, בערב"

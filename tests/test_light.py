@@ -150,3 +150,63 @@ async def test_the_mouth_knows_what_is_ready(tmp_path):
     m = Mouth(Engine(), tmp_path)
     await m.prepare([Phrase("שלום לך")], "a")
     assert m.ready("שלום לך", "a") and not m.ready("שלום לך", "a", "f") and not m.ready("להתראות", "a")
+
+
+# ---------------------------------------------------------------- מה שקרה בשיחות שלמות בלי מודל
+
+def _call(kind: str, *said: str):
+    import calls_kit
+    c = calls_kit.Call(calls_kit.business(kind), "[מודל]")
+    c.c.llm = None
+    return c, [c.talk(x) for x in said]
+
+
+@pytest.mark.parametrize("not_a_name", ["השני", "וואו זה המון", "טוב שיבוא טכנאי", "מתי שאפשר"])
+def test_a_plain_word_is_not_a_name(not_a_name):
+    c, _ = _call("events", "היי, אנחנו מתחתנים", "באוגוסט, בערך 200 איש", "מה?", not_a_name)
+    assert c.c.state.waiting == "name" and not c.c.state.name
+
+
+@pytest.mark.parametrize("name", ["נועה", "אבו חמד", "ילנה", "רקפת"])
+def test_a_name_is_still_a_name(name):
+    c, _ = _call("events", "היי, אנחנו מתחתנים", "באוגוסט, בערך 200 איש", name)
+    assert c.c.state.name == name
+
+
+def test_ok_come_is_a_yes():
+    _, said = _call("home", "היי, המזגן שלי מטפטף", "כן זה דחוף", "יקר לי", "טוב בואו")
+    assert "מדבר" in said[-1] or "שם" in said[-1]
+
+
+def test_a_course_we_do_not_have_is_not_replaced_by_another():
+    _, said = _call("courses", "היי, הבת שלי רוצה ללמוד אנגלית")
+    assert "אברר" in said[0] and "כדאי לך" not in said[0]
+    _, said = _call("courses", "היי, אני רוצה ללמוד עיצוב גרפי")
+    assert "אברר" not in said[0]
+
+
+def test_describing_an_animal_keeps_the_call_going():
+    _, said = _call("vet", "שלום, החתול שלי לא אוכל", "יומיים", "הוא מקיא קצת")
+    assert not any(x in " ".join(said[1:]) for x in ("למה הכוונה", "תספר לי", "יופי"))
+    assert "היום" in said[2]
+
+
+def test_working_evenings_is_not_a_wish_for_the_evening():
+    from sochen.hebrew.parse import find_when
+    assert not find_when("אני עובד בערבים", NOW) and find_when("רק בערב", NOW)
+
+
+def test_what_a_garage_was_asked_for_is_not_asked_again():
+    _, said = _call("garage", "היי, צריך טסט", "מאזדה 2014")
+    assert "ומה צריך" not in said[1]
+
+
+def test_the_two_plans_and_not_the_trial():
+    _, said = _call("studio", "היי, מה ההבדל בין שתי החבילות?")
+    assert "420" in said[0] or "540" in said[0]
+
+
+@pytest.mark.parametrize("asked", ["בשישי אתם בכלל עובדים?", "בשישי אתם פתוחים?"])
+def test_the_day_can_come_first(asked):
+    _, said = _call("studio", f"היי, {asked}")
+    assert "ביום שישי אנחנו" in said[0]

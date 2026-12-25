@@ -10,7 +10,8 @@ from ...hebrew.patterns import rx
 from ...hebrew.places import PLACE
 from ...hebrew.turns import is_hello
 from .. import signals
-from ..discovery import SAID, TROUBLE, WRONG
+from ..catalog import mentions
+from ..discovery import COMMON, SAID, TROUBLE, WRONG
 from ..calendar import Slot, confirm_phrase, day_phrase, next_open, pair, phrase, when_due, when_phrase
 from ..knowledge import stem, tokens
 from ..plan import Note, Plan
@@ -79,6 +80,8 @@ _SOMETHING_ELSE = rx(r"^(?:לא[, ]+)?(?:(?:זה|צריכה?|אני צריכה?|
 _NOT_BOOKED = rx(r"לא (?:קבעתי|קבענו|הזמנתי|השארתי|נקבע לי)(?![א-ת])|אין לי (?:עוד |עדיין |בכלל |שום |אצלכם )*(?:תור|מועד|שיעור|פגישה|הזמנה|שולחן)(?![א-ת])|"
                  r"(?:רק|סתם) (?:רציתי |רוצה |באתי )?(?:לשאול|לברר|להתעניין)(?![א-ת])")
 
+
+_NEEDS_ONE = rx(r"^(?:(?:היי|הי|שלום|אהלן|אז|טוב)[,\s]+)*(?:אני |אנחנו )?(?:צריכה?|צריכים|רוצה|רוצים) (?:לעשות )?(?!תור|ל[א-ת]{3}|משהו|עזרה|לדעת|מישהו|פגישה|שירות|טיפול|בדיקה)([א-ת]{3,})[\s.!]*$")
 
 def _calm(line: str) -> str:
     """בלי "יופי," בהתחלה, כשכבר נאמר משהו לפני זה."""
@@ -718,7 +721,7 @@ class Details:
         elif missed and not cal.starts(now, fresh):
             return Plan(scripted=f"{self.line('slot_near', when=when_phrase(fresh, now))} {self._options(heard=When(day=fresh.day))}")
         else:
-            calm = s.tries.get("risk") or "pain" in s.moments or "life:pain" in sig      # "כואבת לי השן". "מעולה, יש לי פנוי..." זה לא הטון
+            calm = s.tries.get("risk") or s.tries.get("poor") or "pain" in s.moments or "life:pain" in sig      # "כואבת לי השן". "מעולה, יש לי פנוי..." זה לא הטון
             lead = self.line("slot_missed" if missed else ("slot_open_calm" if calm else "slot_open") if s.tries["slot"] == 1 else "slot_again")
         return Plan(scripted=f"{lead} {self._options()}")
 
@@ -729,6 +732,8 @@ class Details:
     def _which_service(self) -> str:
         """"מה לקבוע לך, תספורת או צבע?", כשהטיפולים באורך שונה והלקוח עוד לא אמר. ריק כשאין מה לשאול."""
         own = [p for p in self.b.products if p.minutes and not p.addon]
+        if not self.s.about and (m := next((m for x in self.said[:3] if (m := _NEEDS_ONE.match(x.strip()))), None)) and not mentions(self.b.products, m[1]) and not self._needs(m[1]) and stem(m[1]) not in COMMON:
+            self.s.about, self.s.about_at, self.s.topic = m[1], self.s.turn, self.s.topic or m[1]      # "היי, צריך טסט": כבר אמר מה, גם אם זה לא במחירון
         if self.b.first_step or len({p.minutes for p in own}) < 2 or self._own() or self.s.tries.get("service") or self.s.moving or self._one_for_all() or self._said_why():
             return ""
         names = [p.name for p in sorted(own, key=lambda p: (p.id not in self.s.priced, own.index(p)))]      # קודם מה שכבר דיברו עליו
