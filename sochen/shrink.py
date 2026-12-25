@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import struct
 from pathlib import Path
 from typing import BinaryIO
@@ -26,14 +27,30 @@ def _name(f: BinaryIO, name: str) -> None:
     f.write(struct.pack("<H", len(raw)) + raw)
 
 
-def _put(f: BinaryIO, name: str, x: np.ndarray, kind: int) -> None:
+def _header(f: BinaryIO, name: str, shape: tuple[int, ...], kind: int, size: int) -> None:
     _name(f, name)
-    f.write(struct.pack("<B", x.ndim) + b"".join(struct.pack("<I", n) for n in x.shape) + struct.pack("<BI", kind, x.nbytes))
-    f.write(x.tobytes())
+    f.write(struct.pack("<B", len(shape)) + b"".join(struct.pack("<I", n) for n in shape) + struct.pack("<BI", kind, size))
 
 
-def _heavy(name: str, x: np.ndarray, kind: int) -> bool:
-    return kind in (0, 4) and x.ndim == 2 and name.endswith("/weight")
+def _quantize(f: BinaryIO, out: BinaryIO, name: str, shape: tuple[int, ...], kind: int) -> None:
+    # The vocabulary matrix alone has over 60 million elements. Each row is
+    # independent, so keep only a block of weights and one scale per row.
+    rows, cols = shape
+    _header(out, name, shape, _INT8, rows * cols)
+    scales = np.empty(rows, dtype=np.float32)
+    for start in range(0, rows, 512):
+        scale = scales[start:start + 512]
+        count = len(scale) * cols
+        weights = np.frombuffer(f.read(count * np.dtype(_TYPES[kind]).itemsize), _TYPES[kind])
+        block = weights.reshape(len(scale), cols).astype(np.float32)
+        top = np.abs(block).max(axis=1)
+        scale.fill(1)
+        np.divide(127.0, top, out=scale, where=top > 0)
+        block *= scale[:, None]
+        np.rint(block, out=block)
+        out.write(block.astype(np.int8).tobytes())
+    _header(out, name + "_scale", scales.shape, 0, scales.nbytes)
+    out.write(scales.tobytes())
 
 
 def shrink(source: Path, target: Path) -> None:
@@ -55,17 +72,20 @@ def shrink(source: Path, target: Path) -> None:
             rank, = struct.unpack("<B", f.read(1))
             shape = struct.unpack(f"<{rank}I", f.read(4 * rank))
             kind, size = struct.unpack("<BI", f.read(5))
-            x = np.frombuffer(f.read(size), _TYPES[kind]).reshape(shape)
-            if _heavy(name, x, kind):
-                w = x.astype(np.float32)
-                top = np.abs(w).max(axis=1)
-                scale = np.divide(127.0, top, out=np.ones_like(top), where=top > 0).astype(np.float32)
-                _put(out, name, np.rint(w * scale[:, None]).astype(np.int8), _INT8)
-                _put(out, f"{name}_scale", scale, 0)
+            if size != math.prod(shape) * np.dtype(_TYPES[kind]).itemsize:
+                raise ValueError(f"Invalid tensor size for {name}")
+            if kind in (0, 4) and rank == 2 and name.endswith("/weight"):
+                _quantize(f, out, name, shape, kind)
                 written += 2
                 small.add(name)
             else:
-                _put(out, name, x, kind)
+                _header(out, name, shape, kind, size)
+                while size:
+                    data = f.read(min(size, 1024 * 1024))
+                    if not data:
+                        raise ValueError(f"Truncated tensor {name}")
+                    out.write(data)
+                    size -= len(data)
                 written += 1
         same = [(_text(f), _text(f)) for _ in range(struct.unpack("<I", f.read(4))[0])]      # כינויים: שמות נוספים לאותן מטריצות
         same += [(f"{a}_scale", f"{b}_scale") for a, b in same if b in small]

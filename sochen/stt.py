@@ -183,7 +183,9 @@ class Whisper:
                 raise Dropped
             got = self._write(sound, prompt, limit, heat)
             stuck = looped(got.text)
-            if not stuck and got.logprob > best.logprob or not i:
+            # A decoder loop can have a higher probability than a valid retry.
+            # Keep the first pass for noise metadata, never rank a loop above speech.
+            if not i or (not stuck and (looped(best.text) or got.logprob > best.logprob)):
                 best = got
             if not stuck and got.logprob >= (_LOST if full else _SURE) or got.no_speech > 0.6 and got.logprob < _LOST:
                 break
