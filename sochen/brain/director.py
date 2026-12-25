@@ -397,6 +397,9 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         """"להזמין שולחן" במסעדה ו"לתאם סיור" אצל קבלן הם "לקבוע תור": הכללים מכירים תור, והעסק קורא לזה בשם אחר."""
         plain = self._ours.sub(lambda m: re.sub(r"[א-ת]+$", lambda w: re.match(r"[ובלהמש]*?(?=[א-ת]{4})", w[0])[0] + "תור", m[0]), text) if self._ours else text
         sig = signals.detect(_LEGAL.sub("ייעוץ", plain) if self._legal else plain)
+        # בתמלול מהיר "כמה עולה שיעור" נשמע לפעמים "כמה על השיעור".
+        if re.search(r"(?:^|\s)כמה על ", text) and self._named(text, sure=True):
+            sig = sig | {"question", "price_question"}
         if "my_thing" in sig:                                # "המזגן שלי מטפטף": אצל טכנאי הוא לא לקוח קיים, אלא מי שמחפש תיקון
             sig = sig - {"my_thing", *(["existing"] if self.fixes else [])}
         if self.b.problems and "support" in self.b.modes and not sig & {"price_question", "discount", "buy", "promo", "what_offer", "obj:competitor", "cancel"} and not signals.IF.search(text) \

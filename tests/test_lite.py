@@ -109,3 +109,12 @@ def test_lite_loopback_and_single_session():
             first.send_json({"hangup": True})
             while first.receive()["type"] != "websocket.close":
                 pass
+
+
+async def test_price_question_with_dropped_syllable():
+    with closing(Store()) as store:
+        c = lite.demo("studio", store)
+        c.strict = True
+        c.opening()
+        assert "60" in await answer(c, "שלום, כמה על השיעור ניסיון")
+        assert "price_question" not in c.director._detect("כמה אנשים בשיעור ניסיון")

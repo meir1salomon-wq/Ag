@@ -109,6 +109,8 @@ def create(stt, mouth):
 class LiteWhisper(Whisper):
     async def transcribe(self, audio, hint=""):
         common = "שלום, כמה עולה, יקר לי, רגע, תעצרי בבקשה, מחר בבוקר"
+        if "הדגמה קולית" in hint:
+            common += ", לעסק שלי, סוכנת קולית, שיחות במקביל"
         return await super().transcribe(audio, f"{hint}, {common}" if hint else common)
 
 
