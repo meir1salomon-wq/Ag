@@ -57,7 +57,7 @@ class _Customer:
     def first(self) -> str:
         r, me = self.r, self.r.choice(("מתעניינת", "מתעניין", ""))
         ways = ["היי", "היי, כמה זה עולה?", "היי, רציתי לשאול משהו", f"שלום, אני {me}" if me else "שלום, אפשר לקבל פרטים?"]
-        ways += [f"היי, {self._of_goods()}"] * 2 if self.goods else []
+        ways += [f"היי, {self._of_goods()}"] * 2 + [r.choice(self.goods)] if self.goods else []
         ways += ["שלום, אני רוצה לקבוע תור", "היי, מתי יש לכם מקום?"] if self.b.goal == "book" else ["שלום, אני רוצה להזמין"] if self.b.goal == "order" else []
         ways += [f"שלום, {r.choice(self.troubles)}"] * 2 if self.troubles and "support" in self.b.modes else []
         ways += ["אני רוצה לבטל"] if "retention" in self.b.modes else []

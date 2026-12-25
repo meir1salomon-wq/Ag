@@ -36,7 +36,7 @@ from .said import ordinary
 from .skills.aftersale import AfterSale
 from .skills.advice import Advice
 from .skills.company import Company, how_many
-from .skills.details import ENDS, AND_SO, THANKS_ONLY, Details
+from .skills.details import ENDS, AND_SO, OTHER_TIMES, THANKS_ONLY, Details
 from .skills.facts import Facts, fact
 from .skills.fixing import Fixing, fixes
 from .skills.heart import Heart
@@ -396,6 +396,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         self.focus(text)
         self._answers_us = any(q and self.fill(led(q)) in self.last_reply for q in (s.asking, *self.b.discovery))
         text = signals.without_denied(text)
+        if self._names_it(text) and not s.waiting and s.mode in ("", "sales") and not s.pitched and not s.asking:
+            text = f"אני רוצה {text}"
         sig = self._detect(text)
         # חירום קודם לאיסוף פרטים, למודל, למילות גישור ולתגובות כמו "מזל טוב".
         if danger := self._danger(text, sig):
@@ -525,6 +527,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return sense.Reading()
         if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._is_usual(text)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
+        if self._names_it(text):
+            return sense.Reading()                          # "תספורת גברים": אמר בדיוק מה הוא רוצה
         if self.s.stage == "steps" and self._on_step(text):
             return sense.Reading()                          # "יש שם נורה אדומה": ענה על מה ששאלנו בצעד
         r = sense.read(text, self.s.mode, sig, alone=self.alone)
@@ -537,6 +541,11 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if r.sure and r.sure.key == "when" and "question" in sig and not _BOOKING.search(text):
             return sense.Reading(options=(r.sure, *(sense.MOVES[k] for k in ("question", "story"))))     # "יש ריקוד לילדים אחר הצהריים?" שואלת על ריקוד
         return r
+
+    def _names_it(self, text: str) -> bool:
+        """כל מה שאמר הוא שם של משהו שאנחנו מציעים: "לק ג'ל", "הובלת דירה". ככה הרבה אנשים מתחילים שיחה."""
+        said = set(re.findall(r"[א-ת]+", text))
+        return 0 < len(said) <= 6 and "?" not in text and any(said <= (name := set(re.findall(r"[א-ת]+", p.name))) and 2 * len(said) >= len(name) for p in self.b.products)
 
     def _unclear(self, sig: set[str]) -> bool:
         """האם כדאי לשאול את המודל מה הלקוח עשה."""
@@ -563,7 +572,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         for part in (x.strip(" ,.") for x in parts):
             sig = self._detect(part)
             if len(part.split()) < 2 or not signals.is_question(part) or signals.is_echo_question(part) or sig & {"buy", "when", "vacancy", "leave_details", "what_now"} \
-                    or _ANY_ROOM.search(part) or _SUITS_YOU.search(part) or find_when(part, self.now()):
+                    or _ANY_ROOM.search(part) or OTHER_TIMES.search(part) or _SUITS_YOU.search(part) or find_when(part, self.now()):
                 continue
             if "price_question" in sig and "₪" in f"{plan.lead} {plan.scripted}":
                 return

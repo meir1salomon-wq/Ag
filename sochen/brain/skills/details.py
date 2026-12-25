@@ -59,6 +59,9 @@ _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
 _SECOND = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:שני(?:יה|ה|יי?ה)?|אחרונה?|מאוחרת?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מאוחר")
 _NO_SLOT = rx(r"לא (?:מתאימה?|נוחה?|יכולה?|טובה?|מסתדרת?)|אף אחד|אף אחת")
+# "לא מתאים לי" על שעות שהצענו הוא על השעות, ולא על השירות
+_THESE_NO = rx(r"^(?:לא[\s,]+)*(?:זה |הם |שתיהן |שניהם |אף אחד מהם |אף אחת מהן )*לא (?:מתאימ(?:ים|ות)|מתאימה?|מסתדרת?|מסתדרים|נוחה?|נוחים|טובה?|טובים)(?: לי| לנו)?[\s.,!]*$")
+OTHER_TIMES = rx(r"(?:מתי|מה|אילו שעות|איזה שעות) עוד (?:יש|אפשר|פנוי)|(?:יש|אין)(?: (?:לכם|לך))? (?:עוד )?(?:שעה|יום|מועד|שעות|זמנים|ימים|תאריכים|תורים|מועדים) (?:אחרת?|אחרות|אחרים|נוספ(?:ים|ות)|פנוי(?:ים|ות))|יש (?:לכם |לך )?עוד (?:שעות|זמנים|ימים|תאריכים|תורים|מועדים|אפשרויות)|(?:יש|אין)(?: (?:לכם|לך))? (?:משהו|זמן) אחר(?![א-ת])")
 # מי שענה לטלפון הוא לא מי שחיפשנו, או שזה כן הוא
 _NOT_ME = rx(r"^לא(?! מפריע| נורא)(?![א-ת])|(?<![א-ת])(?:הוא|היא) (?:כרגע |עכשיו )?(?:לא|ב|ישנ|עסוק|נמצא|תחזור|יחזור|יצא)|(?:זה|זאת|זו|אני) (?:ה?אמא|ה?אבא|אשתו|בעלה|אחותו|אחותה|אחיו|אחיה|הבן|הבת|הסבתא|הסבא|החבר|החברה)(?![א-ת])|"
               r"לא (?:נמצאת?|פה|כאן|בבית|זמינה?)|(?:מחפשת?|מחפשים|צריכים|רוצים) (?:אותו|אותה)")
@@ -683,7 +686,7 @@ class Details:
 
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
         s, now, cal = self.s, self.now(), self.calendar()
-        if not s.tries.get("service") and not s.slots and not self._own() and (told := self._told_topic(text, sig)):      # "מקום לתספורת לילד": לא שואלים "גברים או נשים?"
+        if not s.tries.get("service") and not s.slots and not self._own() and not OTHER_TIMES.search(text) and (told := self._told_topic(text, sig)):      # "מקום לתספורת לילד": לא שואלים "גברים או נשים?"
             s.tries["service"], s.about, s.about_at = s.turn, self._topic_words(text), s.turn
             plan = self._offer_slots(text, sig)
             plan.scripted = f"{told} {plan.scripted}"
@@ -729,7 +732,10 @@ class Details:
             return Plan(scripted=f"{self.line('slot_near', when=when_phrase(fresh, now))} {self._options(heard=When(day=fresh.day))}")
         else:
             calm = s.tries.get("risk") or s.tries.get("poor") or "pain" in s.moments or "life:pain" in sig      # "כואבת לי השן". "מעולה, יש לי פנוי..." זה לא הטון
-            lead = self.line("slot_missed" if missed else ("slot_open_calm" if calm else "slot_open") if s.tries["slot"] == 1 else "slot_again")
+            lead = self.line("slot_missed" if missed else ("slot_open_calm" if calm else "slot_open") if s.tries["slot"] == 1 else "slot_still" if "question" in sig and not s.declined_slots else "slot_again")
+            if not missed and "life:pain" in sig and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):
+                s.used_needs.append(need)                       # "אני רוצה להתחיל, אבל כואב לי הגב": קודם מה שהעסק כתב על זה, ואז שעות
+                lead = self.fill(need)
         return Plan(scripted=f"{lead} {self._options()}")
 
     def _see_you_then(self, text: str) -> str:
@@ -841,6 +847,11 @@ class Details:
             return Plan(scripted=self.line("slot_hold" if hours else "slot_hold_plain", a=self._slot_said(s.slots[0]), hours=f"{float(hours or 0):g}"))
         if s.tries.get("hold") == s.turn - 1 and not sig & {"yes", "buy"} and ("no" in sig or any(k.startswith("obj:") for k in sig) or _DIARY.search(text)):
             return self._ask("callback", self.line("slot_later"))
+        if OTHER_TIMES.search(text):
+            s.declined_slots |= {x.key for x in s.slots}
+            return self._offer_slots(text, sig)
+        if s.slots and _THESE_NO.match(text):
+            sig = {x for x in sig if not x.startswith("obj:")} | {"no"}
         if any(k.startswith("obj:") for k in sig):
             if self.settle():                                   # "אני אבדוק ואחזור אליכם": בינתיים המועד הקודם נשאר
                 s.stage, s.visit, s.slots = "wrap", "", []

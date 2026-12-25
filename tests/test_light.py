@@ -322,3 +322,41 @@ def test_a_faint_no_on_the_phone_is_still_speech():
     for _ in range(18):
         opened += ear.push(np.zeros(512, np.float32))
     assert opened == 1 and ear.quiet > 8 * TICK
+
+
+# ------------------------------------------------------------ בחירת שעה, ושם של שירות לבד
+
+
+def test_a_service_named_alone_is_a_request(businesses, light):
+    c = light()
+    said = c.say("שיעור ניסיון")
+    assert "60 ₪" in said and c.s.waiting == "slot"
+
+
+def test_these_hours_do_not_fit_is_not_a_refusal(light):
+    c = light()
+    c.say("אני רוצה לקבוע שיעור ניסיון")
+    first = {x.key for x in c.s.slots}
+    c.say("לא מתאים לי")
+    assert c.s.waiting == "slot" and not c.s.refusals
+    c.say("מתי עוד יש?")
+    second = {x.key for x in c.s.slots}
+    assert second and not second & first
+    said = c.say("יש לכם שעות אחרות?")
+    assert "אברר" not in said and c.s.slots and not {x.key for x in c.s.slots} & (first | second)
+
+
+def test_back_pain_is_answered_before_the_hours(light):
+    c = light()
+    c.say("ראיתי את הפרסום, כמה זה עולה?")
+    said = c.say("אני רוצה להתחיל אבל יש לי כאבים בגב")
+    assert "מחזקים את השרירים שמחזיקים את הגב" in said and c.s.waiting == "slot"
+    c.say("זה קצת יקר לי")
+    assert not says(c.say("טוב, מתי אפשר לבוא לניסיון?"), "slot_again")           # הוא לא סירב לכלום
+
+
+@pytest.mark.parametrize("text", ["ומה אם אני לא אוכל להגיע בסוף?", "ומה אם היא לא תוכל להגיע?", "מה אם לא אצליח לבוא?"])
+def test_what_if_i_cannot_come_is_about_the_cancellation_rules(light, text):
+    c = light()
+    c.say("כמה עולה שיעור?")
+    assert "12 שעות" in c.say(text)
