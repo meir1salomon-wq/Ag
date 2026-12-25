@@ -142,11 +142,16 @@ def told_what(said: list[str], things: set[str]) -> bool:
     return False
 
 
+# מתי זה אצלו, גם כשזה לא יום ביומן: "בקיץ הבא", "בסוף החודש"
+ITS_TIME = rx(r"(?<![א-ת])(?:ב|עד |לפני |אחרי |בעוד |עוד |ל)(?:ה?(?:חודש|שבוע|שנה|קיץ|חורף|אביב|סתיו)(?: (?:הבא|הבאה|הקרוב|הקרובה))?|סוף ה?(?:חודש|שבוע|שנה|קיץ)|ה?(?:פסח|חגים|קיץ|ראש השנה|סוכות|פורים|חנוכה)|"
+                r"(?:ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר)|(?:שבועיים|חודשיים|כמה ימים|כמה שבועות))(?![א-ת])|ה(?:שבוע|חודש|קיץ)(?![א-ת])|מחר(?:תיים)?(?![א-ת])")
+
+
 def answered(part: str, said: list[str], now: datetime, things: set[str], known: set[str]) -> bool:
     all_said = " . ".join(said)
     what = kind(part)
     if what in ("date", "until"):
-        return any(find_when(x, now) for x in said)
+        return any(find_when(x, now) or ITS_TIME.search(x) for x in said)
     if what == "since" and (AGO.search(all_said) or any(re.search(r"(?<![א-ת])מה(?:בוקר|לילה|צהריים|ערב)(?![א-ת])", x) for x in said)):
         return True
     if what in SAID:

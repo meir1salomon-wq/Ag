@@ -10,7 +10,7 @@ from ...hebrew.places import address_lacks, find_address
 from .. import manners, signals, stories
 from ..business import Product, _num
 from ..catalog import mentions
-from ..discovery import COMMON, HOW_MANY, PEOPLE, SURE, WRONG, joined, kind, kinds, led, parts, still_open
+from ..discovery import COMMON, HOW_MANY, ITS_TIME, PEOPLE, SURE, WRONG, joined, kind, kinds, led, parts, still_open
 from ..knowledge import tokens
 from ..calendar import when_phrase
 from ..plan import Note, Plan
@@ -340,6 +340,8 @@ class Sales:
         if key == "fact" and part == "say" and (self.s.tries.get("poor") or set(self.s.moments) & {"hard", "pain", "loss", "split"}):      # סתימה מהבוקר. לא "מעולה"
             return self.line("heard")
         options = STORIES.get(key, {}).get(part)
+        if part == "ask" and options and any(ITS_TIME.search(x) for x in self.said):
+            options = [x for x in options if not x.startswith("ומתי")]      # "אנחנו עוברים דירה בחודש הבא": לא שואלים מתי נכנסים
         return self.fill(self._pick(f"story_{key}_{part}", options)) if options else ""
 
     def _consulted(self, kind: str | None, text: str, sig: set[str]) -> Plan | None:

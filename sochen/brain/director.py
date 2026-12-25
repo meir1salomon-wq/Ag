@@ -158,6 +158,8 @@ _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!
 _YEARLY = rx(r"(?:ל|ב)(?:כל ה?)?שנה(?: שלמה| שלימה)?(?![א-ת])|(?:כל|לאורך|במשך) (?:כל )?ה?(?:שנה|תקופה|תקופת)(?![א-ת])|12 חודשים")      # "כמה זה יעלה לי לשנה?"
 # "מתי אפשר להביא אותו?": ההצעה של השעות היא התשובה
 _WHEN_TO_COME = rx(r"(?<![א-ת])(?:מתי|לאיזה יום|באיזה יום|באיזו שעה|באיזה שעה)(?: [א-ת]+){0,2} (?:אפשר|יכולה?|יכולים|נוכל|אוכל|כדאי|תוכלו|מקבלים|פנוי|פנויים|יש)(?![א-ת])")
+_HOW_BOUND = rx(r"(?:כמה זמן|עד מתי|עדיין|עוד)(?: [א-ת]+){0,2} (?:מחויב|מתחייב|נעול|קשור)")
+_ASKED_WHEN = rx(r"(?<![א-ת])ו?(?:מתי|לאיזה תאריך)(?! (?:כדאי|נדבר|נוח|לחזור|שנחזור))[^?.!]*\?\s*$")
 _EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
 _SIZE = rx(r"(?<![א-ת])(?:[הבל]|של ה)?(חבילה|מסלול|מנוי|תוכנית|תכנית|אופציה|אפשרות)(?: של[א-ת]+)? (?:הכי |היותר )?(?:ה?((?:בסיסי|רגיל|קטנ|קטן|פשוט|זול)(?:ה|ת|ית)?)|ה?(?:גדול|מתקדמ|מתקדם|יקר|מהיר|חזק|מלא|פרימיום)(?:ה|ת)?)(?![א-ת])")
 _DAY_PART = re.compile(r"(?:לפנות בוקר|לפנות ערב|אחרי? ה?צהריי?ם|אחה\"צ|ב?ה?(?:בוקר|צהריי?ם|ערב|לילה))")
@@ -494,6 +496,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             sig = sig - {"price_question", "existing", "obj:price", "obj:competitor"} | {"obj:cheaper"}      # "אתם יקרים, המוסך השני אמר לי 400": זה דבר אחד, ולא שתי התנגדויות
         if (self.clinic or self.s.tries.get("poor")) and "nervous" not in sig and signals.anxious(text):
             sig = sig - {"obj:time", "obj:later"} | {"nervous"}      # "אני בלחץ, זה בקדמת הפה"
+        if "obj:later" in sig and not self.s.waiting and _ASKED_WHEN.search(self.last_reply) and not signals.PUT_OFF.search(text):
+            sig = sig - {"obj:later"}                        # "ומתי נכנסים?" "בחודש הבא": ענה לנו, ולא דחה אותנו
         if self.fixes and "return_item" in sig and not _FROM_US.search(text):
             sig = sig - {"return_item"}                      # "צריך להחליף שקע": זה תיקון, ולא החלפה של מה שקנה
         if _HOW_IT_WORKS.search(text):
@@ -529,7 +533,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return sense.Reading()
         if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._is_usual(text)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
-        if self._names_it(text):
+        if self._names_it(text) or words <= 4 and not self.s.waiting and _ASKED_WHEN.search(self.last_reply) and find_when(text, self.now()) and not signals.PUT_OFF.search(text):
             return sense.Reading()                          # "תספורת גברים": אמר בדיוק מה הוא רוצה
         if self.s.stage == "steps" and self._on_step(text):
             return sense.Reading()                          # "יש שם נורה אדומה": ענה על מה ששאלנו בצעד
@@ -1278,6 +1282,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return self.line("no_discount")
         if "best_value" in sig and (best := self._best_value()):
             return best
+        if "obj:commitment" in sig and _HOW_BOUND.search(text) and (rule := self.b.arguments.get("commitment") or self.b.cancel_policy):
+            return self._once(self.fill(rule), text)         # "כמה זמן אני מחויב?"
         if signals.IF_I_LEAVE.search(text) and "visit_terms" not in sig and (rule := self.b.arguments.get("commitment") or self.b.cancel_policy):
             return self.fill(rule)                           # "מה קורה אם אני מבטלת באמצע החודש?"
         if _IF_NOT_GOOD.search(text) and (rule := next((x for x in (*self.b.policies, *(self.b.arguments.get(k, "") for k in ("trust", "think", "commitment"))) if _RETURNS.search(x) and not _BEFORE_IT.search(x)), "")):

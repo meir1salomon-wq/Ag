@@ -427,3 +427,41 @@ def test_a_phone_number_said_slowly_is_not_a_credit_card(light, text, card):
     c = light()
     c.say("אני רוצה לקבוע שיעור ניסיון")
     assert ("אשראי" in c.say(text)) is card
+
+
+@pytest.mark.parametrize(("kind", "text"), [("bakery", "יש לי אירוע בחודש הבא ואני צריכה עוגה"), ("moving", "אנחנו עוברים דירה בחודש הבא ומחפשים מוביל"),
+                                            ("events", "אנחנו מתחתנים בקיץ הבא ומחפשים מקום"), ("studio", "אני חוזרת לכושר בחודש הבא ורוצה להתחיל")])
+def test_the_date_of_the_event_is_not_a_date_to_call_back(kind, text):
+    import calls_kit
+
+    c = calls_kit.Call(calls_kit.business(kind), "x")
+    c.c.llm = None
+    c.say("שלום")
+    said = c.say(text)
+    assert c.s.waiting != "callback" and "נחזור אליך" not in said and "טלפון" not in said and "מתי" not in said
+
+
+@pytest.mark.parametrize("text", ["אולי בחודש הבא", "תתקשרו בחודש הבא", "לא עכשיו, יש לי חתונה בחודש הבא"])
+def test_not_now_is_still_not_now(light, text):
+    c = light()
+    c.say("היי, כמה עולה שיעור?")
+    c.say(text)
+    assert "later" in c.s.objections or c.s.waiting == "phone"
+
+
+def test_an_answer_to_when_is_not_a_put_off():
+    import calls_kit
+
+    c = calls_kit.Call(calls_kit.business("moving"), "x")
+    c.c.llm = None
+    assert "מתי" in c.say("אנחנו עוברים דירה")
+    said = c.say("בחודש הבא")
+    assert "later" not in c.s.objections and "טלפון" not in said
+
+
+def test_how_long_am_i_bound_in_the_middle_of_leaving(businesses):
+    c = Call(businesses["galnet"], "x")
+    c.c.llm = None
+    c.say("אני רוצה לבטל את המנוי")
+    c.say("זה יקר לי")
+    assert "אין התחייבות" in c.say("כמה זמן אני מחויב")
