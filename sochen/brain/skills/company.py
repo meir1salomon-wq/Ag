@@ -74,6 +74,9 @@ class Company:
     def _what(self) -> str:
         """על מה קבענו: "שיעור ניסיון", "שני מקומות לשיעור ניסיון", "שולחן לארבעה"."""
         what, n = self.calendar().what, self.s.people
+        about = self.s.about if self.s.about and self.s.tries.get("service") == self.s.about_at else ""
+        if about and len(about.split()) <= 3:                # "תור לתספורת לילד"
+            what = f"{what} ל{about}"
         if n < 2:
             return what
         return f"{what} ל{'שניים' if n == 2 else _PLACES.get(n, f'-{n}')}" if self._one_for_all() else f"{seats(n)} ל{what}"

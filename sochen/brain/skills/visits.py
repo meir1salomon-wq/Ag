@@ -91,6 +91,9 @@ class Visits:
         self.store.open_ticket(self.b.id, "question", "לקוח הודיע שהוא מאחר", text, self.call_id, self.now(), s.name, s.phone)
         s.outcome = s.outcome or "ticket"
         rule = self.fill(self.know.answer("מה קורה אם אני מאחר"))
+        if not s.name and not s.booked and (self.b.calendar.get("people") or not rule):      # שולחן שמור על שם מישהו, ובלי השם אין את מי לעדכן
+            s.mode, s.client, s.tries["old_order"], s.tries["on_the_way"] = "service", True, 1, 1
+            return self._ask("name", rule)
         return Plan(scripted=f"{rule} {self.line('running_late_told' if rule else 'running_late')}".strip(), end=True)
 
     def _known_visit(self) -> bool:

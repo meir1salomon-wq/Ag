@@ -130,5 +130,5 @@ def test_what_is_prepared_in_advance(name):
     assert not [p.text for p in phrases if "$" in p.text or "<" in p.text or "{" in p.text]
     takes = {p.text: p.takes for p in phrases}
     assert takes["אהה."] >= 2 and max(takes.values()) == TAKES
-    assert len({(p.text, p.listener if _TO_YOU.search(p.text) else None) for p in phrases}) < 3700
+    assert len({(p.text, p.listener if _TO_YOU.search(p.text) else None) for p in phrases}) < 3800
     assert not any("קישור לתשלום" in p.text for p in phrases)      # אצל שניהם לא מזמינים בטלפון

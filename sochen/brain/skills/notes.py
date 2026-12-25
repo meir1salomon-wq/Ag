@@ -17,6 +17,7 @@ from ..knowledge import tokens
 from ..plan import Plan
 from .company import how_many
 
+_THIS_VISIT = rx(r"(?<![א-ת])ה(?:בדיקה|אבחון|ביקור|פגישה|תור|שיעור|ייעוץ|הגעה|טיפול|מפגש|אימון)(?![א-ת])(?! ה)")
 # סוג הבקשה קובע מה עונים. לאלרגיה מזכירים לומר שוב במקום, ועל מקום ליד החלון לא מבטיחים
 _WISHES = {
     "care": rx(r"(?<![א-ת])(?:אלרגיה|אלרגיות|אלרגית?|אלרגיים|צליאקית?|צליאק|רגישות ל(?!קר|קור|חם|חום|מתוק)|רגישה? ל(?!כאב|קר|קור|חם|חום|מתוק|מגע|לחיצה))(?![א-ת])?"),
@@ -42,6 +43,9 @@ class Notes:
     def _service(self, text: str) -> Product | None:
         """על איזה מהטיפולים הלקוח מדבר. רק כשזה ברור: "טיפול" לבד הוא גם הקטן וגם הגדול."""
         own = [p for p in self.b.products if p.minutes]
+        if _THIS_VISIT.search(text) and not any(_called(p.name).search(text) for p in own) \
+                and (now := next((p for key in (self.s.service, self.s.recommended, self.s.focus) for p in own if p.id == key), None)):
+            return now                                          # "כמה עולה הבדיקה?", אחרי "אבחון תקלה": אותו דבר, ולא "בדיקה לפני קנייה"
         words = {p.id: set(tokens(p.name)) for p in own}
         said = set(tokens(text))
         score = {p.id: sum(1 / sum(t in w for w in words.values()) for t in said & words[p.id]) + 2 * any(self._means(text, m) for m in p.match)

@@ -45,6 +45,10 @@ _FOR_WHAT = rx(r"(?<![א-ת])(?:על |ב|ל)?מה (?:בדיוק |בעצם )?(?:�
 _PER_VISIT = rx(r"(?<![א-ת])(?:לשיעור|לטיפול|לפגישה|לביקור|לשעה|לשנה|לפעם|חד פעמי|בשנה)(?![א-ת])")
 _RIGHT_NOW = rx(r"(?<![א-ת])(?:עכשיו|כבר היום|מיד|על המקום)(?![א-ת])")
 _IS_IT_ENOUGH = rx(r"(?<![א-ת])(?:מספיק|מתאים|טוב|בסדר|כדאי|עדיף|מומלץ)(?:ה|ים)?(?![א-ת])")
+_LOOKING = rx(r"(?<![א-ת])(?:צריכה?|צריכים|מחפשת?|מחפשים|רוצה|רוצים|מעוניינת?|מעוניינים|אשמח)(?![א-ת])")
+_WE_CALL = rx(r"(?:חוזרת?|חוזרים|יחזור|יחזרו|תחזור|נחזור|מתקשרת?|מתקשרים|יתקשר|יתקשרו|נתקשר) אלי[יך]ך?(?![א-ת])")
+_WHEN_START = rx(r"^(?:אז |ו|אוקיי |טוב )*מתי (?:אפשר |נוכל |אוכל |אני )?(?:להתחיל|מתחילים|נתחיל|מתחילה?)[\s?.!]*$")
+_STARTS = rx(r"(?<![א-ת])(?:להתחיל|לנסות|להצטרף|להירשם|פעם ראשונה|ניסיון)(?![א-ת])")
 _LIKES = rx(r"(?:נשמע|נראה)(?: לי)?(?: ממש| מאוד| די| באמת| סך הכול)* (?:מעניין|טוב|מעולה|נחמד|מדהים|מגניב|יפה|נהדר|מצוין|כיף|סבבה)(?![א-ת])|^(?:(?:זה|ממש|וואו|מאוד|אה)[ ,]+)*(?:מעניין|נחמד|יפה|מגניב)[\s.!]*$")
 _ASKS_WHEN = rx(r"(?<![א-ת])(?:מתי|תוך כמה|כמה זמן|כמה מהר|באיזה יום|באיזו שעה|איזה (?:ימים|שעות))(?![א-ת])")
 ARRIVAL = rx(r"(?<![א-ת])(?:ל|ש?ה|ש|מ|כשה)?(?:התקין|התקנה|מתקינים|תתקינו|יתקינו|טכנאי|שליח|משלוח|הגיע|מגיעים|יגיעו?|תגיעו|יבואו?|תבואו|תשלחו|שולחים|מתחילים|התחיל|מתחברים|התחבר|יחברו|תחברו)(?![א-ת])")
@@ -245,6 +249,8 @@ class Sales:
         s = self.s
         if s.tries.get("which"):                            # כבר אמר שהוא רוצה להתחיל. לא חוקרים אותו
             return None
+        if "question" not in sig and (known := self._told_topic(text, sig)) and not self._told(known):      # "אני מתעניין בדירה שפרסמתם ברחוב הרצל"
+            return self._answered(known, text)
         need = self._needs(text)
         if need and self.b.goal == "book" and "life:pain" in sig and "question" not in sig and self.clinic and need[0] not in s.used_needs:      # שן כואבת אצל רופא שיניים: לא חוקרים, מקדימים תור
             s.used_needs.append(need[0])
@@ -311,6 +317,8 @@ class Sales:
                 return self.line("gladly"), ""
             return self._story_line("other", "say"), self._story_line("other", "ask")
         key = stories.theme(text, strict=answering) or ("fact" if answering and len(text.split()) <= 9 else "")
+        if key == "knows" and _LOOKING.search(text):         # "אני צריכה מנקה פעם בשבוע" מבקשת, ולא מספרת שהיא מכירה את זה
+            key = ""
         if key in s.themes:                                  # הוא ממשיך באותו עניין. "נשמע מתיש" פעמיים כבר נשמע כמו הקלטה
             key = "fact"
         if not key and (len(text.split()) <= 4 or len(text.split()) <= 9 and PEOPLE.search(text) and HOW_MANY.search(self.last_reply)) and self._we_asked():
@@ -347,13 +355,16 @@ class Sales:
         when = find_when(text, self.now())
         if when and _ONLY_WHEN.match(text):                  # "אוקיי, מחר בבוקר?"
             return True
-        return "when" in sig or s.stage in ("match", "close") and len(text.split()) <= 12 and bool(when) \
+        return "when" in sig or bool(_WHEN_START.search(text)) or s.stage in ("match", "close") and len(text.split()) <= 12 and bool(when) \
             or len(text.split()) <= 8 and bool(when and when.day and when.hour is not None)      # "אז שלוש אחר הצהריים היום, נכון?"
 
     def _answered(self, answer: str, text: str) -> Plan:
         """תשובה, ואחריה השאלה שמקדמת. אם אין מה לשאול כרגע, פשוט משאירים ללקוח מקום."""
         if self.s.tries.get("unknown") == self.s.turn:       # מי שלא קיבל תשובה לא רוצה לענות על שאלה
             return Plan(scripted=answer, open=True)
+        if self.b.goal == "lead" and _WE_CALL.search(answer) and not (self.s.name and self.s.phone):      # "הסוכן בודק וחוזר אליך עם תשובה": אז צריך לדעת לאן
+            self.s.outcome, self.s.topic = self.s.outcome or "lead", self.s.topic or text.strip(" .!?")
+            return self._ask("phone" if self.s.name else "name", answer)
         q = self._next_question(text)
         if answer.endswith("?"):                             # התשובה כבר נגמרת בשאלה משלה
             return Plan(scripted=answer)
@@ -444,7 +455,7 @@ class Sales:
         s, said = self.s, said or self.said
         all_said = " . ".join(said)
         told = set(tokens(all_said)) - set(tokens(f"{question} {self.b.category}")) - COMMON
-        known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else set()
+        known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else {"named"} if told & self._named_by else set()
         if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(all_said):
             known.add("why")
         return still_open(question, said, self.now(), self._things, known)
@@ -576,6 +587,8 @@ class Sales:
         s = self.s
         if not s.pitched and (how := self._describes(text, sig)):
             return self._look_at_it(text, sig, how)
+        if self.b.goal == "lead" and not s.pitched and s.asks_in_row < 2 and "question" not in sig and (left := self._left_out()):      # "באיזה אזור, וכמה חדרים?" "ברמת גן"
+            return Plan(scripted=self._fact(text, sig, plain=True) or self.line("ack_plain"), ask=joined([left]))
         product = self._checkup() or self._fit()
         if not product and self.b.goal == "lead" and "question" not in sig:      # אין מחירון. יודעים מה הוא צריך, והצוות יחזור אליו
             noted = self._fact(text, sig, plain=True) or ""
@@ -593,6 +606,8 @@ class Sales:
             return self._llm(self._stage_note("answer"), text, sig)
         if "question" in sig:
             n = Note(goal="לענות על השאלה של הלקוח.", do=["לענות ישר ובקצרה, מתוך המידע. ההמלצה תיאמר מיד אחריך."], words=18)
+        elif any(x not in s.used_needs for x in self._needs(text)):      # העסק כתב בדיוק מה אומרים למי שעובד עם יומן נייר. זו כבר התגובה
+            return self._put_forward(product, text)
         else:
             say, more = self._story(text, sig)
             if say or more or (say := self._fact(text, sig, plain=True)) is not None:
@@ -622,6 +637,10 @@ class Sales:
             extra = next((m.one for m in mentions(self.b.products, text) if m.one and m.one.addon and m.op != "remove"), None) or self._described_addon(text)
             self.s.topic = " + ".join(x.name for x in (p, extra) if x)
         plan = self._go_ahead(text, sig, say)
+        first = next((x for x in self.b.products if x.id == self.b.first_step and x.price is not None and x.id not in self.s.priced), None)
+        if not p and first and self.s.waiting == "slot" and self.s.slots and _STARTS.search(text) and not self.s.client and first.spoken not in plan.scripted:      # "אני רוצה להתחיל להתאמן": שיידע במה מתחילים, וכמה זה
+            named = any(m.one is first for m in mentions(self.b.products, text))
+            plan.scripted = f"{self.line('gladly')} {f'{first.spoken}.' if named else self.line('starts_with', what=first.at)} {_calm(plan.scripted)}"
         if fresh and plan.scripted and p.spoken not in plan.scripted:      # שישמע מיד כמה זה, ושהבנו אותו נכון
             both = f" {self.line('total_with', extra=extra.name, total=quote(self.b.products, {p.id: 1, extra.id: 1}))}" if extra and extra.price else ""
             plan.lead = plan.lead or f"{self.line('ack')} {p.spoken}.{both}"

@@ -32,6 +32,12 @@ WHOM = rx(r"(?:ילדים|ילדות|ילדה?|תינוקות|תינוקת?|פע
 _INCLUDES = re.compile(r"(?<![א-ת])(?:כולל|כוללת|כוללים|כלול|כלולה|כלולים|יחד עם|ביחד עם)(?![א-ת])")
 # "ועם הסרה?", "זה כולל התקנה?"
 _WITH_IT = rx(r"^(?:ו|אז |וזה |זה |גם |המחיר )*(?:עם|כוללת?|ומה עם|מה עם|וכולל)(?: גם| את)? ?(?P<what>ה?[א-ת]{3,}(?: [א-ת]{2,}){0,2})\s*\?*$")
+# "כמה עולה הבדיקה?", כשמדברים על "אבחון תקלה": כך קוראים לזה כולם. "כמה עולה מנה?" באולם אירועים: לאורח
+_THE_VISIT = rx(r"^(?<![א-ת])ה(?:בדיקה|אבחון|ביקור|פגישה|תור|שיעור|ייעוץ|הגעה|טיפול|מפגש|אימון|ראשונה?)(?: הזאת| הזה| עצמה| עצמו| הזאתי)?$")
+_PET = rx(r"(?:כלבה?|כלבים|כלבות|חתולה?|חתולים|חתולות|גורה?|גורים|ארנבת?|ארנבים|חיה|חיות)(?![א-ת])")
+_ANIMALS = rx(r"וטרינר|חיות מחמד|בעלי חיים|מרפאת חיות|כלבים|חתולים")
+_A_HEAD = rx(r"^ה?(?:מנה|ראש|אדם|בן אדם|איש|אורח|סועד)(?: אחד| אחת)?$")
+_PER_HEAD = rx(r"ל(?:אורח|אדם|סועד|איש|ראש|משתתף|מנה)(?![א-ת])")
 _NOT_IN = rx(r"(?<![א-ת])(?:לא|בלי|ללא|בתוספת|בנפרד)(?![א-ת])")
 _MONEY = rx(r"₪|שקל|חינם|(?:בלי|ללא) (?:תוספת|עלות|תשלום|חיוב)|כלול(?:ה|ים|ות)?(?![א-ת])|מחיר|עולה|עולים|עלות|הצעה|הנחה|ריבית")
 _YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח)[,.] (?!אבל|רק|ו)")
@@ -120,10 +126,10 @@ class PriceList:
         if "price_question" not in sig or s.mode not in ("", "sales", "service") or s.leaving or sig & {"cancel", "billing", "problem", "discount", "obj:competitor"}:
             return None
         how, what = priced_thing(text)
-        if not what or len(what.split()) > 5:
+        if not what or len(what.split()) > 5 or self._by_quote_named(what) or self._thing_now(what) or self._by_the_head(what):
             return None
         words = [(w, t[0]) for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}", what) if (t := tokens(w)) and not number_words(w)]
-        said = [(w, t) for w, t in words if t not in _ANY or WHOM.search(w) and not number_words(what)]
+        said = [(w, t) for w, t in words if (t not in _ANY or WHOM.search(w) and not number_words(what)) and not self._patient(w)]
         if not said:
             return None
         sold = set(tokens(" ".join([self.b.category, *(f"{p.name} {p.per} {p.say} {p.unit} {p.fits} {' '.join(p.match)}" for p in self.b.products)])))
@@ -149,6 +155,26 @@ class PriceList:
         s.mode = "sales" if "sales" in self.b.modes else s.mode
         return Plan(scripted=answer, open=True)
 
+    def _by_quote_named(self, what: str) -> Product | None:
+        """"כמה עולה עיקור לחתולה?", כשעיקור כתוב אצלנו בלי מחיר."""
+        called, others = set(tokens(what)), {t for p in self.b.products if p.price is not None for t in tokens(p.name)}
+        return next((p for p in self.b.products if p.price is None and called & (set(tokens(p.name)) - others)), None)
+
+    def _thing_now(self, what: str) -> Product | None:
+        """"כמה עולה הבדיקה?", "כמה עולה מנה?": שם כללי למה שמדברים עליו עכשיו."""
+        s, priced = self.s, [p for p in self.b.products if p.price is not None]
+        if _THE_VISIT.match(what) and (now := next((p for key in (s.service, s.recommended, s.focus) for p in priced if p.id == key), None)):
+            return now
+        return next((p for p in self._by_the_head(what) if p.id in (s.focus, s.recommended)), None)
+
+    def _by_the_head(self, what: str) -> list[Product]:
+        """מה שנמכר לפי אורח, כששאלו "כמה עולה מנה?"."""
+        return [p for p in self.b.products if p.price is not None and not p.addon and _PER_HEAD.search(p.per)] if self.b.goal == "lead" and _A_HEAD.match(what) else []
+
+    def _patient(self, word: str) -> bool:
+        """"כמה עולה חיסון לכלב?", אצל וטרינר: בשביל מי זה, ולא משהו שלא מצאנו במחירון. אלא אם המחירון עצמו מבדיל בין כלב לחתול."""
+        return bool(_PET.search(word) and _ANIMALS.search(f"{self.b.category} {self.b.about}")) and not any(_PET.search(f"{p.name} {p.fits} {p.say}") for p in self.b.products)
+
     def _for_others(self, text: str, p: Product) -> bool:
         """הוא שאל על ילדים, והשירות הזה כתוב לגברים (או שלא כתוב למי). על זה לא אומרים "כן"."""
         if number_words(text):
@@ -167,4 +193,4 @@ class PriceList:
     def _leftover(self, what: str, m) -> list[str]:
         """מה עוד נאמר חוץ משם המוצר: ב"אייפון 15 יד שנייה" נשאר "יד שנייה", וב"ניקוי אבן" לא נשאר כלום אם כתוב שהניקוי כולל הסרת אבן."""
         rest, known = f"{what[:m.start]} {what[m.end:]}", set(tokens(f"{m.one.details} {m.one.fits}")) if m.one else set()
-        return [w for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}", rest) if (t := tokens(w)) and t[0] not in _ANY and t[0] not in known and not number_words(w)]
+        return [w for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}", rest) if (t := tokens(w)) and t[0] not in _ANY and t[0] not in known and not number_words(w) and not self._patient(w)]

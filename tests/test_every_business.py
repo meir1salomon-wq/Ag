@@ -81,7 +81,8 @@ def test_i_ordered_a_table_and_i_want_to_cancel(bistro):
 
 def test_we_will_be_late(bistro):
     c = bistro()
-    assert says(c.say("היי, קבעתי שולחן לשמונה ואנחנו נאחר בחצי שעה"), "running_late")
+    assert says(c.say("היי, קבעתי שולחן לשמונה ואנחנו נאחר בחצי שעה"), "ask_name_order")      # בלי שם אין את מי לעדכן
+    assert says(c.say("דנה לוי"), "running_late_told") and c.plan.end and tickets(c)
 
 
 @pytest.mark.parametrize("text", ["האוכל הגיע קר והמלצר התעלם מאיתנו", "חיכינו שעה לאוכל", "מצאתי שערה בסלט", "יצאנו מאוכזבים, חיכינו שעה לשולחן"])

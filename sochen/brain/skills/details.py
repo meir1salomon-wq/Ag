@@ -10,7 +10,7 @@ from ...hebrew.patterns import rx
 from ...hebrew.places import PLACE
 from ...hebrew.turns import is_hello
 from .. import signals
-from ..discovery import TROUBLE, WRONG
+from ..discovery import SAID, TROUBLE, WRONG
 from ..calendar import Slot, confirm_phrase, day_phrase, next_open, pair, phrase, when_due, when_phrase
 from ..knowledge import stem, tokens
 from ..plan import Note, Plan
@@ -242,7 +242,7 @@ class Details:
     def _adds_detail(self, text: str, sig: set[str]) -> bool:
         """ביקשנו שם או טלפון, והוא אמר "ברמת גן" או "אנחנו זוג": עוד משהו שכדאי לרשום, ולא שם שלא שמענו טוב."""
         s, words = self.s, re.findall(r"[א-ת'\"]{2,}", text)
-        if s.did("ticket") or self._drafting() or s.tries.get("detail", 0) >= 2 or sig - {"yes", "sounds_ok", "when"} or not 2 <= len(words) <= 9 or partial_digits(text) > 2 \
+        if s.did("ticket") or self._drafting() or s.tries.get("detail", 0) >= 2 or sig - {"yes", "sounds_ok", "when"} or not (2 <= len(words) <= 9 or SAID["size"].search(text)) or partial_digits(text) > 2 \
                 or not (PLACE.search(text) or tokens(text) and sum(ordinary(w) for w in words) * 2 >= len(words)):
             return False
         s.tries["detail"] = s.tries.get("detail", 0) + 1
@@ -448,7 +448,7 @@ class Details:
 
     def _asks(self, text: str, sig: set[str]) -> bool:
         """שאלה אמיתית, ולא "דנה, בסדר?". גם "ארוחת בוקר כלולה?" היא שאלה, אף על פי שהיא קצרה."""
-        return "question" in sig and (not signals.is_echo_question(text) or bool(self.know.match(text)[1] or self._is_usual(text)))
+        return "question" in sig and (not signals.is_echo_question(text) or bool(self.know.match(text)[1] or self._is_usual(text) or self._with_it(text)))
 
     def _answer_then(self, text: str, sig: set[str]) -> Plan:
         """הלקוח שאל שאלה באמצע מסירת הפרטים. עונים, ואז ממשיכים לפרט הבא."""
@@ -504,6 +504,8 @@ class Details:
         """השלב הבא אחרי שקיבלנו פרט: מה שעדיין חסר, ואז סיכום."""
         s = self.s
         s.waiting = None
+        if s.tries.pop("on_the_way", 0):                        # מאחר לשולחן שהזמין. השם הספיק, ולא מעכבים אותו בדרך
+            return Plan(scripted=f"{self.line('got_name_other', name=self._first_name()) if s.name else ''} {self.line('running_late_told')}".strip(), end=True)
         if s.callback:                      # ביקש שנחזור אליו: מספיק טלפון, לא מעכבים
             if s.phone and not s.phone_confirmed:
                 return self._confirm_phone()
@@ -569,6 +571,11 @@ class Details:
 
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
         s, now, cal = self.s, self.now(), self.calendar()
+        if not s.tries.get("service") and not s.slots and not self._own() and (told := self._told_topic(text, sig)):      # "מקום לתספורת לילד": לא שואלים "גברים או נשים?"
+            s.tries["service"], s.about, s.about_at = s.turn, self._topic_words(text), s.turn
+            plan = self._offer_slots(text, sig)
+            plan.scripted = f"{told} {plan.scripted}"
+            return plan
         fresh = cal.likely(find_when(text, now, bare=s.waiting == "slot" or "when" in sig))
         if "when" in sig and "vacancy" not in sig and not fresh and not s.slots and not signals.is_question(text):
             s.waiting = "slot"                                  # "אחרי שבעלי חוזר": לא מנחשים מתי זה, שואלים

@@ -32,6 +32,7 @@ class Topic:
     goals: tuple[str, ...]
     asked: tuple[str, ...]        # כך השאלה כתובה אצל עסקים
     trade: bool = False           # שאלה של ענף אחד
+    tells: bool = False           # עונים עליה גם כשהיא לא שאלה: "אני מתעניין בדירה שפרסמתם", "תספורת לילד"
 
 
 _LETTERS = "(?:ו?[השבכלמ]|ו|ש[הבכלמ]|כש|מה|בה|כה)?"       # ב"עבודה בשבת" המילה היא "שבת"
@@ -40,7 +41,7 @@ _NEXT_WORD = re.compile(r" (?=\((?:\?:|\?P<what>)(?!\[| ))|(?<=\}) (?=[א-ת])")
 
 def _topic(key: str, t: dict, trade: bool = False) -> Topic:
     says = _NEXT_WORD.sub(f" {_LETTERS}", t["says"]) if trade else t["says"]      # "עובדים (?:לילה|שבת)" הוא גם "עובדים בלילה"
-    return Topic(key, t.get("about", ""), rx(says), t.get("written") or t["says"], tuple(t.get("goals") or ()), tuple(f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()), trade)
+    return Topic(key, t.get("about", ""), rx(says), t.get("written") or t["says"], tuple(t.get("goals") or ()), tuple(f"{q.strip()}?" for q in t.get("q", "").split("?") if q.strip()), trade, bool(t.get("tells")))
 
 
 TOPICS_BY_KEY = {k: _topic(k, t) for k, t in TOPICS.items()}
@@ -78,6 +79,18 @@ class Usual:
     def _is_usual(self, text: str) -> bool:
         """אחת השאלות ששואלים כל עסק: חניה, תשלום, שעות."""
         return bool(topic_of(text, self.b.goal, self.b.kind))
+
+    def _told_topic(self, text: str, sig: set[str]) -> str:
+        """"אני מתעניין בדירה שפרסמתם ברחוב הרצל", "תספורת לילד": לא נשאלה שאלה, ובכל זאת יש לעסק מה לומר על זה. ריק כשהוא לא כתב."""
+        hit = topic_of(text, self.b.goal, self.b.kind)
+        if not hit or not hit[0].tells:
+            return ""
+        return self.fill(self._wrote(*hit, text) or self._somewhere(*hit, text))
+
+    def _topic_words(self, text: str) -> str:
+        """המילים של הלקוח על הנושא: "תספורת לילד". כך זה נרשם ביומן."""
+        hit = topic_of(text, self.b.goal, self.b.kind)
+        return hit[0].says.search(text)[0].strip() if hit else ""
 
     def _usual(self, text: str, sig: set[str]) -> str:
         """תשובה לשאלה ששואלים כל עסק. ריק כשזו שאלה אחרת, או כשזה בדיוק מה שהעסק עושה."""

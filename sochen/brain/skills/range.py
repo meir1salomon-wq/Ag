@@ -12,7 +12,7 @@ from ...hebrew.parse import find_when, number_words
 from ...hebrew.patterns import rx
 from ..business import Product
 from ..catalog import mentions
-from ..knowledge import _FRAME, _LIGHT, stem, tokens
+from ..knowledge import _FRAME, _LIGHT, stem, suited, tokens
 from .pricelist import _ENDS
 
 _BY_THE_WAY = r"(?: גם| בכלל| אולי| במקרה| פה| שם| כאן| אצלכם| אצלך| איזה| איזשהו| איזושהי| סוג של| את)*"
@@ -101,6 +101,8 @@ class Range:
         s, asked = self.s, self._about_it(text)
         if asked == text:
             return ""
+        if "₪" in (own := self._told_topic(s.about, set())):      # "תספורת לילד": "כן, מגיל שנתיים, וזה עולה 60 ₪"
+            return self._once(suited("כמה זה עולה?", own), text)
         told = self._price_told(asked)
         if told and set(tokens(s.about)) & set(tokens(told)):
             return self._once(told, text)
