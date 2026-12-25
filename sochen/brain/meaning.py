@@ -157,7 +157,7 @@ class Replies:
                 near[self._which == i] = -9
             if r.after:                                      # תשובה לשאלה שלנו: אם לא שאלנו היא לא קיימת, ואם שאלנו היא סבירה יותר
                 fits = bool(last and r.after.search(last)) and len(text.split()) <= 9
-                near[self._which == i] += 0.1 if fits else -9
+                near[self._which == i] += (0.2 if len(text.split()) <= 4 else 0.1) if fits else -9
         best = int(near.argmax())
         return self.replies[self._which[best]], float(near[best])
 

@@ -76,7 +76,7 @@ async def test_without_a_trade_he_asks_which():
 async def test_a_question_about_the_price_of_daniel_ends_the_demo():
     c = talk()
     await say(c, "תדגים לי, יש לי מוסך")
-    assert "אין לי מספר" in await say(c, "כמה אתה עולה?") and not c.state.acting
+    assert "אין לי עדיין מחיר" in await say(c, "כמה אתה עולה?") and not c.state.acting
 
 
 async def test_a_turn_that_was_taken_back_is_taken_back_in_the_demo_too():
@@ -289,7 +289,7 @@ def test_a_what_if_is_not_a_count():
 async def test_a_case_nobody_wrote_gets_what_is_always_true():
     c = talk()
     await say(c, "יש לי מוסך")
-    assert "לא מאלתר" in await say(c, "ואם הוא אומר שזה רחוק לו?") and not c.requests["reply"]
+    assert "אני לא ממציא" in await say(c, "ואם הוא אומר שזה רחוק לו?") and not c.requests["reply"]
 
 
 async def test_sign_me_up_while_asked_for_a_name():
@@ -362,4 +362,4 @@ async def test_who_am_i_talking_to_is_not_about_the_desert():
 async def test_a_threat_to_leave_is_not_a_case_about_a_customer():
     c = talk("ברור.")
     await say(c, "אני מלמד שחייה")
-    assert c.state.trade and "לא מאלתר" not in await say(c, "אם זה לא טוב אני מנתק אותך, ברור?")
+    assert c.state.trade and "אני לא ממציא" not in await say(c, "אם זה לא טוב אני מנתק אותך, ברור?")

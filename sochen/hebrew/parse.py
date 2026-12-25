@@ -550,7 +550,8 @@ _WORD_NUM = {**{k: int(v) for k, v in _DIGIT_WORDS.items()}, **_TENS_WORDS, "ע�
 
 def number_words(text: str) -> list[float]:
     """כל המספרים במשפט, בספרות או במילים: "ארבע מאות ועשרים" ← 420, "חמישים ושניים וחצי" ← 52.5."""
-    found = [float(m.replace(",", "")) for m in re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", text)]
+    digits = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+    found: list[float] = []
     total = group = 0
     active = False
 
@@ -560,8 +561,12 @@ def number_words(text: str) -> list[float]:
             found.append(float(total + group))
         total = group = 0
         active = False
-    toks = re.findall(r"[א-ת]+|[^\sא-ת]", text)
+    toks = re.findall(rf"[א-ת]+|{digits}|[^\sא-ת]", text)
     for i, tok in enumerate(toks):
+        if tok[0].isdigit():                                 # לפי הסדר שבו נאמרו: "חמש שיחות ביום, טיפול 350"
+            close()
+            found.append(float(tok.replace(",", "")))
+            continue
         w = tok
         if w not in _WORD_NUM and w not in ("מאות", "אלפים", "עשר", "עשרה") and w[:1] in "ובלכמהש" and \
                 (w[1:] in _WORD_NUM or w[1:] in ("מאות", "אלפים")):

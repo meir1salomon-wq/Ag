@@ -50,7 +50,7 @@ async def test_the_real_call_that_failed():
 
 async def test_a_lead_is_taken_without_the_model():
     c = talk()
-    assert "מה השם" in await say(c, "טוב, שכנעת אותי. מה הצעד הבא?")
+    assert "על איזה שם" in await say(c, "טוב, שכנעת אותי. מה הצעד הבא?")
     assert "יוסי" in await say(c, "יוסי כהן")
     assert "נכון?" in await say(c, "0541234567")
     assert "תודה, יוסי" in await say(c, "כן")

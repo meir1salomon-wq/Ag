@@ -19,7 +19,7 @@ _PER = rx(r"אתמול|היום|ביום|בשבוע|בחודש|שיחות")
 _DAILY = rx(r"ביום|בשבוע")
 _MONEY = rx(r"שקל(?:ים)?|שח|אלף|כסף|₪")
 _WORTH_ASKED = re.compile(r"כמה (?:כסף )?(?:שווה|משאיר|משלם|מכניס)[^?]*\?")
-_WORTH_SAID = rx(r"(?:לקוח|לקוחה|עבודה|עסקה|הזמנה|תור|פגישה)(?: אחד| אחת| ממוצע| ממוצעת)? (?:שווה|משאירה?|משלמת?|מכניסה?|עולה)(?: לי| אצלי)?|(?:הוא |היא |זה )?שווה(?: לי)?|בממוצע|(?:שיעור|תספורת|טיפול|ביקור|תיקון|מנוי|שעה|מנה) (?:עולה|אצלי)|אני (?:גובה|לוקחת?)|כל (?:לקוחה?|תספורת|טיפול|תור|הזמנה|עבודה|פגישה|שיעור|ביקור|מנוי|עסקה|קריאה|תיקון|עוגה|שולחן)")
+_WORTH_SAID = rx(r"(?:לקוח|לקוחה|עבודה|עסקה|הזמנה|תור|פגישה)(?: אחד| אחת| ממוצע| ממוצעת)? (?:שווה|משאירה?|משלמת?|מכניסה?|עולה)(?: לי| אצלי)?|(?:הוא |היא |זה )?שווה(?: לי)?|(?:בממוצע|ממוצעת?)|(?:שיעור|תספורת|טיפול|ביקור|תיקון|מנוי|שעה|מנה) (?:עולה|אצלי)|אני (?:גובה|לוקחת?)|כל (?:לקוחה?|תספורת|טיפול|תור|הזמנה|עבודה|פגישה|שיעור|ביקור|מנוי|עסקה|קריאה|תיקון|עוגה|שולחן)")
 _PRICE_SAID = re.compile(r"(?<![א-ת])(?:זה|עולה|עולים|עולות|אצלי|אצלנו|ממוצעת?|בערך|בסביבות|סביב)(?: (?:זה|בערך|אצלי|אצלנו|בסביבות|סביב|בממוצע|איזה|משהו כמו))* (?:[\d,]+|(?:ו?(?:מאה|מאתיים|מאות|אלף|אלפיים|אלפים|אחת|שתיים|שניים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר|שלושה|ארבעה|חמישה|שישה|שבעה|שמונה|תשעה|עשרה|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|שלושת|ארבעת|חמשת|ששת|שבעת|שמונת|תשעת|עשרת)(?: |$))+)(?: ?(?:שקל|שקלים|ש\"ח|₪))?[.! ]*$")
 _LOST = rx(r"הולכ(?:ים|ות) ל(?:מישהו|מישהי|מתחר|אחר)[א-ת]*(?: אחרת?)?|שוכח(?:ת|ים)? (?:לחזור|להחזיר|לענות)|לא חוזר(?:ת|ים)?|מפספס(?:ת|ים)?|מפסיד(?:ה|ים)?|לא (?:עונה|עונים|נענות|נענה|נענו|מספיקה?(?: לענות)?|מצליחה? לענות)|הולכות לאיבוד|בלי מענה")
 _CALLS = rx(r"שיחות|טלפונים|צלצולים|פעמים|כאלה|מתקשרים|לקוחות|תלמידים|אנשים")
@@ -32,6 +32,8 @@ _GONE_WORTH = re.compile(r"כמה כסף זה היה[^?]*\?")
 _HOW_OFTEN = re.compile(r"כל כמה זמן זה קורה[^?]*\?")
 OFTEN = rx(r"כל יום|פעמיים|פעם ב|פעמים|ביום|בשבוע|בחודש|כל שבוע|כל חודש")
 ASKS_TOTAL = rx(r"(?:אז )?כמה (?:זה|כסף זה|כסף) (?:יוצא|בחודש|בשנה|ביחד|בסך הכול|בסך הכל|לחודש|לשנה)|(?:אז )?כמה יוצא")
+_ODD = rx(r"השבוע|גשם|בעונה|לפני (?:ה)?חג(?:ים)?|בחגים|מבצע")
+_BACK = rx(r"(?:חזרתי|עניתי|הספקתי|עונה|חוזר(?:ת)?|מספיקה?)(?: לענות| לחזור)?(?: אולי| רק| בערך| לאיזה| על| ל)*")
 _COINS = re.compile(r"^(.*?)(?:שקל(?:ים)?|ש\"?ח|₪)(?![א-ת])(.*)$")
 _NOT_COUNT = rx(r"תני?|תגידי?|סיבות|דוגמאות|אחוז(?:ים)?|שעות|שעה|דקות|שנים|שנה|עובדים|אנשים|סניפים|בן|בת|לקוחות חדשים|תביא|תבטיח|מבטיחה?|התחייבות|אתה|עד עשר")
 # (מה נאמר, כמה כאלה יש בחודש עבודה, איך חוזרים על זה)
@@ -57,22 +59,24 @@ def reckon(text: str, last: str, s: State) -> str:
     if _LOST_ASKED.search(last):
         s.tries["lost_at"] = s.turn
     if ASKS_TOTAL.search(text) and (total := s.tries.get("total")):
-        return f"בערך {total:,} ₪ בחודש. ובשנה זה כבר {total * 12:,}. זה המחיר של לא לענות, לפי המספרים שלך. {_next(s)}"
+        return f"בערך {total:,} ₪ בחודש. ובשנה זה כבר {total * 12:,}. זה מה שהולך לאיבוד, לפי המספרים שלך. {_next(s)}"
     if _LESS.search(text) and (total := s.tries.get("total")) and total >= 20:
         s.tries["total"] = total = total // 2
-        return f"בסדר, מורידים לחצי. נשאר בערך {total:,} ₪ בחודש, ובשנה {total * 12:,}. זה עדיין סכום שחבל להשאיר על הרצפה. {_next(s)}"
-    if told := _gone(text, last, s):
+        return f"בסדר, מורידים לחצי. נשאר בערך {total:,} ₪ בחודש, ובשנה {total * 12:,}. זה עדיין סכום שחבל לוותר עליו. {_next(s)}"
+    if _ODD.search(text) and "?" not in text and (_DAILY.search(text) or _LOST_ASKED.search(last)) and _count(text, 1, 10_000) and "won" not in s.tries:
+        return "זה שבוע חריג, אז לא נכפול אותו בכל השנה. ובשבוע רגיל, כמה שיחות נשארות בלי מענה ביום, בערך?" if not s.tries.get("odd") and not s.tries.update(odd=1) else ""
+    if told := _left(text, s) or _both(text, last, s) or _gone(text, last, s):
         return told
     if _WORTH_ASKED.search(last) and (won := s.tries.get("won")):
         return _bottom(won, worth, s) if (worth := _count(text, 10, 1_000_000)) else ""
-    said = _WORTH_SAID.search(text) or s.trade and len(text.split()) <= 9 and _PRICE_SAID.search(text) and not find_phone(text)      # "לילה עולה אלף מאתיים"
+    said = _WORTH_ASKED.search(last) or _WORTH_SAID.search(text) or s.trade and len(text.split()) <= 9 and _PRICE_SAID.search(text) and not find_phone(text)      # "לילה עולה אלף מאתיים"
     if said and "?" not in text and _priced(text) and "total" not in s.tries and "worth" not in s.tries and (worth := _count(text, 50, 1_000_000)):
         return _bottom(s.tries["won"], worth, s) if "won" in s.tries else _half(int(worth), s)
     if "?" in text or _WHAT_IF.match(text) or _TELL_ME.match(text):                  # "ואם נופלות חמש הזמנות ביחד?" זו שאלה, ולא תשובה שלו
         return ""
     lost = _LOST_ASKED.search(last) or _LOST.search(text) and (_CALLS.search(text) or _PER.search(text)) or _UNANSWERED.search(last) and _DAILY.search(text)
     calls = _CALLS_ASKED.search(last) or _WHO_ANSWERS.search(last) and _PER.search(text) or s.trade and len(text.split()) <= 4 and (_DAILY.search(text) or "שיחות" in text)
-    if not (lost or calls) or len(text.split()) > 14 or "won" in s.tries:
+    if not (lost or calls) or len(text.split()) > 20 or "won" in s.tries:
         return ""
     if _MONEY.search(text):                                  # שאלנו כמה שיחות, והוא ענה כמה כסף. גם זה חצי מהחשבון
         if not _LOST_ASKED.search(last) or not (worth := _count(text, 10, 1_000_000)):
@@ -82,18 +86,56 @@ def reckon(text: str, last: str, s: State) -> str:
         return ""
     times, word = _every(text) if _PER.search(text) and not re.fullmatch(r"[^א-ת]*(?:[א-ת]+ ){0,3}שיחות[^א-ת]*", text) else _every(re.split(r"[.!] ", last)[-1])
     month = int(n * times)
+    if re.search(r"יש (?:לי|לנו) [^,.]*לקוחות(?! ביום)|שעזבו|לשעבר|רשימה|ישנים", text):    # כמה לקוחות יש לו בכלל, ולא כמה מתקשרים
+        return ""
+    if times == 22 and n > 60:                               # מספר כזה כמעט תמיד נשמע לא נכון, או שזה כל השיחות
+        return f"רגע, {int(n)} ביום? זה המון. ומתוכן, כמה נשארות בלי מענה?"
     many = f"{int(n)} {word}" if n > 1 else f"אחת {word}"
     if not lost:
         return f"{many} זה כבר {month:,} שיחות בחודש. וכמה מהן נשארות בלי מענה, בערך?" if times > 1 else f"{month:,} שיחות בחודש, יפה. וכמה מהן נשארות בלי מענה, בערך?"
     if re.search(r"(?<![א-ת])הולכ(?:ים|ות) ל(?:מישה|מתחר|אחר)", text):      # אלה כבר הלכו. אין מה להניח שרק אחד מעשר היה סוגר
         s.tries["won"] = month
         start = f"{many}, אלה בערך {_clients(month)} בחודש שכבר בחרו במישהו אחר."
-        return f"{start} {_bottom(month, s.tries['worth'], s).replace('שמצלצלים אצלך ולא נענים', 'שהולכים אליהם')}" if "worth" in s.tries else f"{start} כמה כסף משאיר אצלך לקוח אחד, בערך?"
+        return f"{start} {_bottom(month, s.tries['worth'], s).replace('שאולי הולכים לאיבוד', 'שהולכים אליהם')}" if "worth" in s.tries else f"{start} כמה כסף משאיר אצלך לקוח אחד, בערך?"
     s.tries["won"] = won = max(1, month // 10)
     start = f"{many} זה בערך {month:,} שיחות בחודש. " if times > 1 else ""
     share = "אחת מעשר" if month >= 10 else "אחת מהן"
-    start += f"נגיד שרק {share} הייתה נסגרת, {'אלה' if won > 1 else 'זה'} {_clients(won)} כל חודש."
+    start += f"נגיד שרק {share} נסגרת, זה {_clients(won)} בחודש."
     return f"{start} {_bottom(won, s.tries['worth'], s)}" if "worth" in s.tries else f"{start} כמה כסף משאיר אצלך לקוח אחד, בערך?"
+
+
+def _left(text: str, s: State) -> str:
+    """"ארבעים שיחות ביום, חזרתי אולי לעשר": שלושים לא קיבלו תשובה, והוא לא צריך להגיד לנו את זה."""
+    if "?" in text or "won" in s.tries or not _BACK.search(text) or not _DAILY.search(text) or _MONEY.search(text) or find_phone(text) or _WHAT_IF.match(text):
+        return ""
+    nums = [n for n in number_words(text) if 1 <= n <= 200]
+    if len(nums) != 2 or nums[0] <= nums[1]:
+        return ""
+    lost, (times, word) = int(nums[0] - nums[1]), _every(text)
+    month = lost * times
+    s.tries["won"] = won = max(1, month // 10)
+    return f"רגע, {int(nums[0])} פחות {int(nums[1])}. זה {lost} {word} שלא דיברת איתם. גם אם רק אחת מעשר נסגרת, זה {_clients(won)} בחודש. כמה כסף משאיר אצלך לקוח אחד, בערך?"
+
+
+def _both(text: str, last: str, s: State) -> str:
+    """"חמש ביום לא נענות, טיפול 350": שני חצאי החשבון במשפט אחד."""
+    parts = [p for p in re.split(r"[,.;!]\s+|\s+(?=ו?כל (?:לקוח|טיפול|תור|הזמנה|שיעור|עבודה))", text) if p.strip()]
+    if len(parts) < 2 or "?" in text or "won" in s.tries or _WHAT_IF.match(text) or _TELL_ME.match(text) or find_phone(text):
+        return ""
+    lost = worth = None
+    for p in parts:
+        n = _count(p, 1, 1_000_000)
+        if not n or n >= 50 and _DAILY.search(p) and not _MONEY.search(p):
+            continue
+        if n <= 60 and not _MONEY.search(p) and (_DAILY.search(p) or "שיחות" in p) and (_LOST.search(text) or _LOST_ASKED.search(last) or _UNANSWERED.search(last)):
+            lost = lost or (n, *_every(p))
+        elif n >= 50 and not _DAILY.search(p):
+            worth = worth or n
+    if not lost or not worth:
+        return ""
+    month = int(lost[0] * lost[1])
+    s.tries["worth"], s.tries["won"] = int(worth), (won := max(1, month // 10))
+    return f"{int(lost[0])} {lost[2]} זה בערך {month:,} שיחות בחודש. נגיד שרק {'אחת מעשר' if month >= 10 else 'אחת מהן'} נסגרת. {_bottom(won, worth, s)}"
 
 
 def _priced(text: str) -> bool:
@@ -145,7 +187,11 @@ def _next(s: State) -> str:
 
 def _bottom(won: int, worth: float, s: State) -> str:
     ask = _next(s)
+    if won * worth > 100_000 and won > 4:                    # סכום שנשמע דמיוני לא משכנע. לוקחים ממנו רק את מה שקל להאמין לו
+        s.tries["won"], s.tries["total"] = 4, int(4 * worth)
+        return (f"על הנייר יוצא {int(won * worth):,} ₪ בחודש, וזה נשמע דמיוני גם לי. אז ניקח רק לקוח אחד בשבוע: זה {int(4 * worth):,} ₪ בחודש. "
+                f"זו לא הבטחה, זה רק חשבון לפי המספרים שלך. {ask}")
     s.tries["total"] = int(won * worth)
     much = f"{_clients(won)} כפול {int(worth):,} זה בערך" if won > 1 else "גם לקוח אחד כזה הוא"
-    return (f"אז לפי המספרים שלך, {much} {int(won * worth):,} ₪ בחודש שמצלצלים אצלך ולא נענים. "
+    return (f"אז לפי המספרים שלך, {much} {int(won * worth):,} ₪ בחודש שאולי הולכים לאיבוד. "
             f"זו לא הבטחה, זה רק חשבון, אבל שווה לבדוק אותו. {ask}")
