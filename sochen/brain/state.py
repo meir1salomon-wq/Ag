@@ -74,6 +74,7 @@ class State:
     step: int = -1
     part: int = 0                     # באיזו שורה של הצעד אנחנו. דבר אחד בכל פעם
     visited: list[int] = field(default_factory=list)               # צעדים שכבר ניסינו
+    already: list[int] = field(default_factory=list)               # צעדים שהלקוח עשה בעצמו לפני השיחה
     unclear: int = 0
     cancel_reason: str | None = None
     offers_used: list[str] = field(default_factory=list)

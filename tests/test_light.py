@@ -262,3 +262,37 @@ def test_a_budget_is_not_a_complaint():
 def test_a_move_is_not_priced_like_a_sofa():
     _, said = _call("moving", "היי, אנחנו עוברים דירה בסוף החודש", "מחיפה לנתניה", "שלושה חדרים", "כמה זה יוצא בערך?")
     assert "450" not in said[-1]
+
+
+# ------------------------------------------------------------ תקלה, כמו שזה נשמע בשיחה אמיתית
+
+
+def test_what_the_customer_already_tried_is_not_asked_again(light):
+    c = light("galnet")
+    c.say("שלום, האינטרנט אצלי בבית לא עובד מהבוקר")
+    said = c.say("כן, ניסיתי לכבות ולהדליק את הראוטר וזה לא עזר")        # ענה על מה שעשה, ולא על הנורה
+    assert says(said, "support_tried") and said.endswith("הנורה הראשית דולקת?")
+    assert "כבל דק" in c.say("יש שם נורה אדומה")                             # לפי העץ עכשיו מאתחלים, אבל את זה כבר עשה
+
+
+def test_a_better_answer_to_an_earlier_question_changes_the_way(light):
+    c = light("galnet")
+    c.say("אין אינטרנט")
+    assert "בשקע אחר" in c.say("לא")
+    assert "מנתקים את הנתב מהחשמל" in c.say("יש פה דווקא נורה כתומה")
+    assert "עד שלושים" in c.say("כבוי")                                      # עכשיו "כבוי" הוא מה שביקשנו, ולא תשובה על הנורה
+
+
+def test_the_light_came_on_is_not_yet_internet(light):
+    c = light("galnet")
+    c.say("אין אינטרנט")
+    c.say("אין שם אור בכלל")
+    assert "יש אינטרנט?" in c.say("נדלק") and c.s.outcome != "solved"
+
+
+def test_a_name_is_asked_when_someone_will_call_back(light, monkeypatch):
+    c = light("galnet", phone="0501234567")
+    monkeypatch.setattr(c.c.director.b, "handoff", {})
+    assert c.say("אני רוצה לדבר עם בן אדם").endswith("?") and c.s.waiting == "name"
+    c.say("יוסי לוי")
+    assert c.s.name == "יוסי לוי"

@@ -525,6 +525,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
             return sense.Reading()
         if "question" in sig and (hours_answer(self.b.calendar, text, self.now()) or self.know.answer(text) or self._is_usual(text)):
             return sense.Reading()                          # שאלה שיש עליה תשובה מוכנה
+        if self.s.stage == "steps" and self._on_step(text):
+            return sense.Reading()                          # "יש שם נורה אדומה": ענה על מה ששאלנו בצעד
         r = sense.read(text, self.s.mode, sig, alone=self.alone)
         if r.sure and r.sure.key in ("busy", "busy_now", "far", "later", "tried", "competitor") and "question" not in sig and self._meant(text):
             return sense.Reading()                          # "אני עובד מהבית כל היום בזום": זה מה שהוא צריך, ולא חוסר זמן
@@ -1053,7 +1055,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         if s.phone:
             s.stage = "wrap"
             self._lead("ממתין לחזרה")
-            return Plan(scripted=f"{self.line(f'{kind}_callback_known' if open_now else f'{kind}_later_known', hours=hours, name=who)} {self.line('anything_else')}")
+            said = self.line(f'{kind}_callback_known' if open_now else f'{kind}_later_known', hours=hours, name=who)
+            return Plan(scripted=f"{said} {self.line('anything_else') if s.name or s.tries.get('name') else self._ask('name').scripted}")
         s.waiting = "phone"
         s.tries["phone"] = s.tries.get("phone", 0) + 1
         return Plan(scripted=self.line(f"{kind}_callback" if open_now else f"{kind}_later", hours=hours, name=who))

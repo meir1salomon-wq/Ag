@@ -27,6 +27,12 @@ _DID_ALL = rx(r"(?:כבר |אתמול |קודם |הרגע )(?:עשיתי|ניס�
 _SINCE = rx(r"פעם ה?(?:שנייה|שלישית|רביעית|חמישית|עשירית)|כל (?:יום|הזמן|שבוע|ערב)|מהבוקר|מאתמול|שוב(?= (?:אין|נפל|התנתק|לא|פעם))|(?:כבר )?(?:שלושה ימים|יומיים|(?<!ה)(?:שבוע(?:יים)?|חודש(?:יים)?))(?! ה)")
 
 
+# "ניסיתי לכבות ולהדליק את הראוטר וזה לא עזר": הצעד הזה כבר נעשה, ולא מבקשים אותו שוב
+_RESTARTED = rx(r"(?:כבר |גם |אפילו )*(?:ניסיתי|עשיתי|עשינו|ניסינו)(?: [א-ת]+){0,3} (?:ל?כבות ו(?:ל?הדליק|ל?הפעיל)|ל?נתק ו(?:ל?חבר|ל?החזיר)|ל?אתחל|ל?הפעיל [א-ת ]{0,12}מחדש|ריסט(?:ארט|רט)?|איפוס|אתחול)|"
+                r"(?:כיביתי|ניתקתי|הוצאתי)[א-ת ,]{0,24} ו(?:הדלקתי|חיברתי|החזרתי|הפעלתי|הכנסתי)|(?:אתחלתי|איפסתי|ריסטתי|הפעלתי מחדש|עשיתי ריסט(?:ארט|רט)?)(?![א-ת])")
+_RESTART = rx(r"נאתחל|מחדש|מנתקים [^.]*מהחשמל")
+_WIFI = rx(r"וויי ?פיי|ווי ?פי|וואי ?פיי|טלפון|מחשב|טלוויזיה")
+
 # לא מוכן לעשות עוד בדיקות. לא מתווכחים, שולחים מישהו
 _LIT = rx(r"(?:נורות?|נורית|נוריות|אור|אורות|לד)(?: [א-ת]+){0,3} (?:דולק(?:ת|ות|ים)?|נדלק(?:ה|ו)?|ירוק(?:ה|ות|ים)?|התחלפ(?:ה|ו)|השתנ(?:ה|תה|ו)|חזר(?:ה|ו)?)(?![א-ת])|(?:נדלק(?:ה|ו)|התחלפ(?:ה|ו)|השתנ(?:ה|תה|ו)) (?:לי |שם |פה |כאן )*(?:ה?נור|ה?אור|ה?צבע)")
 _WHATS_UP = rx(r"מה (?:קורה|אמור|אמורה|אמורים|אני אמורה?)(?! (?:אם|עם (?:ה?הנחה|ה?מחיר)))|כמה זמן (?:זה|לוקח|ייקח|צריך|לחכות)|זה (?:אמור|נורמלי|תקין שזה)|למה זה לוקח")
@@ -87,7 +93,7 @@ class Support:
             fresh = self._find_problem(text) if "problem" in sig else None
             if not fresh or fresh.id == s.problem:
                 return self._chat(text, sig)
-            s.problem, s.step, s.part, s.visited = None, -1, 0, []
+            s.problem, s.step, s.part, s.visited, s.already = None, -1, 0, [], []
         problem = self._problem()
         if not problem:
             return self._identify(text, sig)
@@ -111,6 +117,11 @@ class Support:
             s.tries["since"] = s.tries.get("since", 0) + 1
             return Plan(lead=self.line("support_since", since=since[0]) if s.tries["since"] == 1 else self.line("agree_angry"), scripted=self.fill(part))
         last = s.part >= len(step.parts) - 1
+        told = self._restarted(problem, text)
+        if told and step.ask and signals.yes_no(_RESTARTED.sub(" ", text).replace("לא עזר", "")) is not False and not any(self._means(text, m) for m in self._shades(step)):
+            return Plan(lead=self.line("support_tried"), scripted=re.split(r"(?<=[.!?])\s+", self.fill(step.ask))[-1])      # ענה על מה שעשה, ולא על מה ששאלנו
+        if step.do and not _BOOTING.search(text) and not _DID.search(text) and (back := self._correction(problem, text)):
+            return self._go(problem, back)
         if step.ask and (known := next((t for words, t in step.answers for m in words if m not in ("כן", "לא") and self._means(text, m)), None)):
             return self._go(problem, known)                    # "אולי ירוק? קשה לראות" היא תשובה, גם אם נשמעה כמו שאלה
         will_say = bool(_WILL_SAY.search(text))                # "אני מנתקת אותו, ואומר לך כשזה כבה": עוד לא סיימה
@@ -179,6 +190,36 @@ class Support:
                 return Plan(scripted=f"{self.line('support_part')} {self.fill(step.check)}")
         return self._puzzled(problem, step, text, sig, self.fill(step.check or step.ask) if last else "")
 
+    def _restarted(self, problem: Problem, text: str) -> bool:
+        """הלקוח מספר שכבר כיבה והדליק. רושמים את הצעד הזה כדבר שנעשה, כדי לא לבקש אותו שוב."""
+        s = self.s
+        if not (m := _RESTARTED.search(text)) or _WIFI.search(text[m.start():]) or s.step < 0:
+            return False
+        did = [i for i, x in enumerate(problem.steps) if x.do and _RESTART.search(x.do) and i != s.step and i not in s.visited]
+        s.already += [i for i in did if i not in s.already]
+        return bool(did)
+
+    @staticmethod
+    def _shades(step: Step) -> list[str]:
+        """התשובות של הצעד שהן יותר מ"כן" ו"לא": צבע של נורה, חדר בבית."""
+        return [m for words, _ in step.answers for m in words if not re.match(r"(?:כן|לא|יש|אין)(?![א-ת])", m)]
+
+    def _on_step(self, text: str) -> bool:
+        problem = self._problem()
+        return bool(problem and (_RESTARTED.search(text) or _LIT.search(text)
+                                 or any(self._means(text, m) for i in self.s.visited for m in self._shades(problem.steps[i]))))
+
+    def _correction(self, problem: Problem, text: str) -> str | None:
+        """"יש שם נורה אדומה", כשכבר עברנו הלאה: תשובה מדויקת יותר לשאלה קודמת. חוזרים למסלול שלה."""
+        s = self.s
+        if any(self._means(text, m) for m in self._shades(problem.steps[s.step])):
+            return None
+        for i in reversed([i for i in s.visited if i != s.step and problem.steps[i].ask]):
+            for words, target in problem.steps[i].answers:
+                if any(self._means(text, m) for m in words if m in self._shades(problem.steps[i])) and (to := problem.index(target)) is not None and to != s.step and to not in s.visited:
+                    return target
+        return None
+
     def _puzzled(self, problem: Problem, step: Step, text: str, sig: set[str], ask: str) -> Plan:
         """הלקוח שואל, לא מוצא או לא מבין. קודם ההסבר שהעסק כתב לצעד. מי שגם זה לא עזר לו לא נגרר: ממשיכים למשהו אחר."""
         s = self.s
@@ -213,6 +254,8 @@ class Support:
         if problem and problem.steps:
             s.problem, s.stage, s.unclear, s.step, s.part, s.visited = problem.id, "steps", 0, 0, 0, [0]
             first = self.fill(problem.steps[0].parts[0])
+            if self._restarted(problem, text) and not self._moment(sig):
+                return Plan(lead=self.line("support_tried"), scripted=first)
             if self._moment(sig):                            # התגובה למה שסיפר תיאמר לפני הצעד, וזה מספיק
                 return Plan(scripted=first)
             since = _SINCE.search(text)
@@ -255,6 +298,10 @@ class Support:
             self.act("solved", problem=problem.id)
             return Plan(scripted=" ".join(f"{self.line('support_solved')} {self.fill(problem.solved)} {self.line('anything_else')}".split()))
         i = problem.index(target) if target and target != "escalate" else s.step + 1
+        while target != "escalate" and i is not None and i in s.already and i not in s.visited:      # הלקוח כבר עשה את זה לפני שהתקשר
+            s.visited.append(i)
+            target = problem.steps[i].next
+            i = problem.index(target) if target and target != "escalate" else i + 1
         if target == "escalate" or i is None or i >= len(problem.steps) or i in s.visited:
             return self._escalate(problem, first="support_all_done" if any(problem.steps[i].do for i in s.visited) else "")
         s.step, s.part = i, 0
