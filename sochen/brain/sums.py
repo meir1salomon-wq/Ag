@@ -78,7 +78,7 @@ def reckon(text: str, last: str, s: State) -> str:
         if not _LOST_ASKED.search(last) or not (worth := _count(text, 10, 1_000_000)):
             return ""
         return _half(int(worth), s)
-    if not (n := _count(text, 1, 400)):
+    if not (n := _count(text, 1, 400) or (2 if re.search(r"(?<![א-ת])פעמיים ב", text) else 0)):
         return ""
     times, word = _every(text) if _PER.search(text) and not re.fullmatch(r"[^א-ת]*(?:[א-ת]+ ){0,3}שיחות[^א-ת]*", text) else _every(re.split(r"[.!] ", last)[-1])
     month = int(n * times)

@@ -318,7 +318,7 @@ def test_not_every_number_is_about_the_business(text):
 async def test_no_light_curiosity_about_an_accident():
     c = talk("אוי.")
     await say(c, "יש לי מוסך")
-    assert (await say(c, "אצלנו עובד נפצע פעם במכונה")).startswith("אוי")
+    assert "בן אדם" in await say(c, "אצלנו עובד נפצע פעם במכונה")
 
 
 async def test_he_says_yes_with_his_name():
@@ -341,3 +341,14 @@ def test_those_who_already_left_are_not_a_guess():
 async def test_what_he_does_is_his_business(text):
     c = talk()
     assert "?" in await say(c, text) and c.state.trade and not c.requests["reply"]
+
+
+async def test_crying_families_are_not_a_curiosity():
+    c = talk()
+    await say(c, "אני מנהלת בית אבות קטן")
+    assert "בן אדם" in await say(c, "משפחות מתקשרות בוכות לפעמים") and not c.requests["reply"]
+
+
+def test_twice_a_day_is_two():
+    s = State(trade="מוסך", tries={"worth": 700})
+    assert "2,800" in reckon("פעמיים ביום זה קורה", "וכמה שיחות ביום נשארות בלי מענה, בערך?", s)
