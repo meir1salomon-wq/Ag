@@ -73,13 +73,13 @@ class Conversation:
 
     def __init__(self, business: Business, llm: LLM | None, store: Any, *, direction: str = "inbound", mode: str = "auto",
                  phone: str | None = None, channel: str = "web", now=datetime.now, call_id: str | None = None,
-                 seed: int | None = None, name: str = "", reason: str = ""):
+                 seed: int | None = None, name: str = "", reason: str = "", director_type: type[Director] = Director):
         """``name`` ו-``reason``: בשיחה יוצאת, למי מתקשרים ולמה."""
         self.b, self.llm, self.store, self.now, self.channel = business, llm, store, now, channel
         self.id = call_id or uuid.uuid4().hex[:12]
         self.direction = direction
         self.started = now()
-        self.director = Director(business, store, self.id, direction, mode, now, seed)
+        self.director = director_type(business, store, self.id, direction, mode, now, seed)
         self.guard = Guard(business)
         self.state.phone = self.director.caller = phone
         self.state.phone_confirmed = bool(phone)

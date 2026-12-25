@@ -446,9 +446,10 @@ class VoiceSession:
         await self._answer(text, ended, heard, speak)
 
     async def _answer(self, text: str, ended: float, heard: Heard | None = None, speak: float = 0.0) -> None:
+        merged = bool(self._carry)
         text, self._carry = f"{self._carry} {text}".strip(), ""
         self.player.stop()
-        await self.out.notify("customer", text=text)
+        await self.out.notify("customer", text=text, merged=merged)
         if self.conv.ended:
             if self.conv.state.outcome in _FINAL or not self.conv.reopen(text):
                 return
