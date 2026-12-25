@@ -211,6 +211,40 @@ async def test_the_model_cannot_lie(lie):
     assert lie not in await say(c, "ספר לי עוד משהו מוזר על החיים שלך בירח")
 
 
+@pytest.mark.parametrize("text", ["לא הסכמתי לכלום. המצאת מחיר", "אמרתי ביי, לילה טוב", "איזה צוות? אמרת לי לדבר איתך כאילו התקשרתי"])
+async def test_talking_about_the_call_ends_the_demo(text):
+    c = talk()
+    await say(c, "יש לי מספרה")
+    await say(c, "תדגים לי")
+    assert c.state.acting
+    await say(c, text)
+    assert not c.state.acting
+
+
+async def test_yes_and_a_question_confirms_the_number():
+    c = talk()
+    await say(c, "אני רוצה להשאיר טלפון")
+    await say(c, "רותי")
+    await say(c, "חמישים שתיים שלוש ארבע חמש שש שבע שמונה תשע")
+    assert c.state.phone == "0523456789"
+    await say(c, "נכון. ומה בדיוק אתם עושים עם המספר שלי?")
+    assert c.state.phone_confirmed
+    assert "הצוות" in await say(c, "ותגיד להם שידברו לאט, רק אחרי חמש")
+    assert "אחרי חמש" in await say(c, "רשמת אחרי חמש או לא?")
+
+
+async def test_not_yet_is_not_yes():
+    c = talk()
+    await say(c, "יש לי מספרה")
+    assert "איזה שם" not in await say(c, "לא רוצה להשאיר טלפון עדיין")
+
+
+async def test_he_is_not_a_carpenter():
+    c = talk()
+    await say(c, "יש לי מסגרייה")
+    assert "נכון, מסגר" in await say(c, "אחי אני לא נגר, אני מסגר")
+
+
 async def test_generic_questions_never_come_twice_in_a_row():
     c = talk()
     await say(c, "יש לי מוסך")

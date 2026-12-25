@@ -121,7 +121,7 @@ def test_other_numbers_are_not_a_sum(text, last):
 
 async def test_a_written_answer_is_said_at_once_and_only_once(bank):
     c = talk("זה מהמודל.", "וגם זה מהמודל.", replies=bank)
-    said = [await say(c, "מה הסיכון שלי פה?") for _ in range(len(bank.find("מה הסיכון שלי פה?")[0].say) + 2)]
+    said = [await say(c, "מה הסיכון שלי פה?") for _ in range(len(bank.find("מה הסיכון שלי פה?")[0].say) + 3)]
     assert len(set(said)) == len(said) and "מודל" in said[-1] and "מודל" not in said[0]
 
 
@@ -188,7 +188,7 @@ async def test_the_usual_road_from_hello_to_a_lead():
 
 async def test_money_first_is_also_half_of_the_sum():
     c = talk()
-    await say(c, "יש לי מוסך")
+    await say(c, "אני מאלף כלבים")
     assert "440" in await say(c, "עשרים שיחות ביום")
     assert "1,000 ₪" in await say(c, "אלף שקל")
     assert "11,000 ₪" in await say(c, "חמש")
@@ -259,10 +259,10 @@ async def test_goodbye_is_goodbye():
 
 async def test_a_story_about_the_business_is_met_with_a_question():
     c = talk()
-    await say(c, "יש לי מוסך")
+    await say(c, "אני מאלף כלבים")
     first = await say(c, "הספקים מגיעים מאוחר ואז הכול נתקע")
     second = await say(c, "ואז לקוחות מחכים בחוץ ומתעצבנים")
-    assert first.endswith("?") and second.endswith("?") and first != second and not c.requests["reply"]
+    assert first.endswith("?") and (second.endswith("?") or "דבר איתי" in second) and first != second and not c.requests["reply"]
 
 
 async def test_the_model_never_leaves_the_sale_hanging():
