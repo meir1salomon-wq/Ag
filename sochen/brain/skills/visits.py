@@ -60,19 +60,30 @@ class Visits:
         if s.tries.get("cancel_which") == s.turn - 1 and "question" in sig and not signals.is_echo_question(text) and not self._known_answer(text, sig):
             s.tries["cancel_which"] = s.turn                     # "מה זה משנה?"
             return Plan(scripted=self.line("cancel_which_why"))
+        if s.tries.get("no_plans") == s.turn - 1 and "question" not in sig:      # "אולי הכוונה לשולחן ששמרנו לך?"
+            if "yes" in sig or _THE_VISIT.search(text):
+                return True
+            if "no" in sig and len(text.split()) <= 4:
+                return Plan(scripted=self.line("how_help"))
+        if self.b.goal == "book" and {"cancel", "membership"} <= sig and not self._plans() and not s.did("cancel") and not s.tries.get("no_plans"):
+            s.tries["no_plans"], s.mode, s.client = s.turn, "service", True
+            return Plan(scripted=self.line("no_plans", what=self.calendar().what))
         if self.b.goal != "book" or "membership" in sig or s.did("cancel"):
             return False
         if len(text.split()) <= 10 and _THE_VISIT.search(text) and (s.tries.get("cancel_which") == s.turn - 1 or s.mode == "retention" and s.tries.get("cancel_why") == s.turn - 1):
             return True
         if "cancel" not in sig or s.mode == "retention":
             return False
-        plans = bool(self.b.offers or self.b.cancel_policy or any(p.monthly for p in self.b.products))
-        if self.b.goal == "book" and not plans:
+        if self.b.goal == "book" and not self._plans():
             return True
         if self.b.goal == "book" and _JUST_CANCEL.search(text) and not s.tries.get("cancel_which") and not s.client and not s.phone:
             s.tries["cancel_which"], s.mode, s.client = s.turn, "service", True
             return Plan(scripted=self.line("cancel_which"))
         return False
+
+    def _plans(self) -> bool:
+        """האם אצל העסק הזה יש בכלל מנויים."""
+        return bool(self.b.offers or self.b.cancel_policy or any(p.monthly for p in self.b.products))
 
     def _running_late(self, text: str) -> Plan:
         s = self.s
@@ -115,13 +126,13 @@ class Visits:
         """לא מצאנו. פעם אחת מנסים מספר אחר, ואז בן אדם מטפל בזה."""
         s = self.s
         if not sure and not s.tries.get("visit_other"):
-            s.tries["visit_other"], s.phone, s.waiting, s.tries["phone"] = 1, None, "phone", 1
+            s.visit_phone, s.tries["visit_other"], s.phone, s.waiting, s.tries["phone"] = s.phone or "", 1, None, "phone", 1
             return Plan(scripted=self.line("visit_other_phone"))
         what = {"move": "לשנות מועד", "cancel": "לבטל מועד", "when": "לברר מתי המועד"}[s.visit]
         self.act("ticket", topic=what)
         self.store.open_ticket(self.b.id, "callback", f"לקוח ביקש {what}", " ".join(self.said[-3:])[:300], self.call_id, self.now(), s.name, s.phone)
         s.outcome, s.visit, s.waiting, s.stage = "callback", "", None, "wrap"
-        s.phone = s.phone or self.caller
+        s.phone = s.phone or s.visit_phone or self.caller
         if not s.phone:
             return self._ask("phone", self.line("visit_lost"))
         return Plan(scripted=f"{self.line('visit_lost')} {self.line('anything_else')}")

@@ -48,10 +48,14 @@ def may_i_ask(text: str) -> bool:
     return bool(_ASKING.search(text)) and set(_words(text)) <= _MAY_I
 
 
+# "זה מגיע אליי הביתה?" שואל על המוצר, ולא איפה הוא
+_NOT_A_NAME = {"מגיע", "מגיעה", "מגיעים", "אליי", "אלי", "אלינו", "לי", "לנו", "אצלי", "אצלנו", "הביתה", "כולל", "עולה", "עובד", "עובדת", "מתאים", "פתוח", "פנוי", "אפשר", "יש", "כמה", "חינם"}
+
+
 def right_place(text: str, *names: str, desks: bool = True) -> bool:
     """"הגעתי לסטודיו ליבה?", "זה הסטודיו?", "זה שירות הלקוחות?"."""
     m = _PLACE.match(" ".join(text.split()))
-    if not m or len(words := _words(m["who"])) > 4 or not (text.rstrip().endswith("?") or "הגעתי" in text):
+    if not m or len(words := _words(m["who"])) > 4 or not (text.rstrip().endswith("?") or "הגעתי" in text) or set(words) & _NOT_A_NAME:
         return False
     known = {stem(w) for n in (*names, _DESKS if desks else "") for w in _words(n)}
     return any(stem(w) in known for w in words)

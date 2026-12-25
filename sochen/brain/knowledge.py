@@ -67,6 +67,7 @@ _MAYBE_ONE_DAY = {stem(w) for w in "קורה יקרה נגיד נניח פתאו
 _DIGIT = {"1": "אחד", "2": "שני", "3": "שלוש", "4": "ארבע", "5": "חמש", "6": "שש", "7": "שבע", "8": "שמונה", "9": "תשע", "10": "עשר"}      # "אנחנו 4" הוא "ארבעה"
 
 
+_FRAME = {stem(w) for w in "זמן לוקח לוקחת ייקח נמשך נמשכת אורך עולה מחיר עושים עובד צריך צריכים להביא אפשר מקבלים".split()}      # מילים שיש בכל שאלה, ולא אומרות על מה היא
 _EXTRA = re.compile(r"(?<![א-ת])(?:עוד|איזשהם|איזה) תשלומים|תשלומים (?:נוספים|אחרים)")      # "יש עוד תשלומים?" שואלת על עמלות, ו"אפשר בתשלומים?" על פריסה
 
 
@@ -143,6 +144,8 @@ class Knowledge:
         for q, a, text, asks in self.faq:
             if not asked or not q or not asked & q or what_is and len(asked) == 1:
                 continue
+            if not (asked & q) - _FRAME and q - asked - _FRAME and any(t in self.common for t in asked - q - a - _LIGHT - _FRAME):
+                continue                                     # "כמה זמן לוקח טסט?" לא נענית ב"כמה זמן לוקח טיפול?"
             ours, theirs = w(asked & q) / w(q), w(asked & (q | a)) / w(asked)
             if ours >= 0.5 and theirs >= 0.62 and ours + theirs > top:
                 best, top, wrote = text, ours + theirs, asks

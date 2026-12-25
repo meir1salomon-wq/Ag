@@ -177,7 +177,7 @@ def test_other_lights_are_on_is_that_good(isp):
     c = _restarting(isp)
     said = c.say("נורות אחרות דולקות עכשיו, זה טוב?")
     assert says(said, "support_sign") and says(said, "support_try") and c.s.outcome != "solved"
-    assert says(c.say("אז זה עובד עכשיו?"), "support_try") and c.s.outcome != "solved"
+    assert says(c.say("אז זה עובד עכשיו?"), "support_only_you") and c.s.outcome != "solved"
     assert says(c.say("כן עכשיו עובד"), "support_solved") and c.s.outcome == "solved"
 
 

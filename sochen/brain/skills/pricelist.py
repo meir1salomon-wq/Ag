@@ -46,8 +46,41 @@ _COSTS = rx(r"(?:עולה|יעלה|עולים) (?:לי |לנו )?(?:כסף|מש�
 # "אז זה בחינם?", "וזה עולה כסף?": בלי שום דבר אחר שעליו הוא שואל
 _JUST_THIS = rx(r"^(?:(?:אז|אוקיי|רגע|סליחה|תגיד[יו]?|ו)[ ,]*)*(?:כל )?(?:זה|הכול|זאת)?(?: בעצם| באמת| לגמרי| גם)* ?(?:ב?חינם|(?:ללא|בלי) (?:עלות|תשלום)|(?:עולה|יעלה) (?:לי |לנו )?(?:כסף|משהו)|(?:צריכה?|צריכים) לשלם(?: משהו| על זה)?|משלמים(?: על זה)?|בתשלום)(?: או מה| או לא)?\s*[?.!]*$")
 
+_OFTEN = rx(r"(?P<n>פעם|פעמיים|שלוש פעמים|ארבע פעמים|חמש פעמים|שש פעמים|[3-6] פעמים)(?: אחת)? (?:ב|ל)(?:כל )?ה?שבוע(?![א-ת])")
+_TIMES = {"פעם": 1, "פעמיים": 2, "שלוש": 3, "ארבע": 4, "חמש": 5, "שש": 6}
+# "פעם בשבוע זה מספיק?" לא שואל אם יש מנוי כזה
+_IS_IT_ENOUGH = rx(r"(?<![א-ת])(?:יספיק|מספיק|מספיקה|יעזור|עוזר|כדאי|עדיף|מומלץ|מומלצת|תוצאות|שינוי|מרגישים|ארגיש|לראות)(?![א-ת])")
+
+
+def often(text: str) -> int:
+    """כמה פעמים בשבוע: "פעמיים בשבוע" הוא 2. אפס כשלא נאמר."""
+    n = m["n"].split()[0] if (m := _OFTEN.search(text)) else ""
+    return _TIMES.get(n) or (int(n) if n else 0)
+
 
 class PriceList:
+    def _how_often(self, text: str) -> str:
+        """"אפשר לבוא פעם בשבוע?": המנוי שבנוי לקצב הזה, ואם אין כזה אז מה שהכי קרוב לזה."""
+        n = often(text)
+        if n and _IS_IT_ENOUGH.search(text):                 # "פעם בשבוע זה מספיק?": מה שבעל העסק כתב על הקצב הזה
+            return self.fill(next((a for a in self.b.arguments.values() if often(a) == n), ""))
+        if not n:
+            return ""
+        plans = [(k, p) for p in self.b.products if p.price and not p.addon and (k := often(f"{p.name}. {p.say}. {p.fits}"))]
+        if not plans:
+            return ""
+        if exact := next((p for k, p in plans if k == n), None):
+            self.s.focus = exact.id
+            return f"{exact.spoken}." if "כמה" in text.split() else f"כן, {exact.spoken}."
+        said = f"{_OFTEN.search(text)['n']} בשבוע"
+        card = next((p for p in self.b.products if p.price and p.units > 1 and not p.monthly and not p.addon), None)
+        if card and n < min(k for k, _ in plans):
+            self.s.focus = card.id
+            return self.line("how_often_card", often=said, card=card.at)
+        near = min(plans, key=lambda x: abs(x[0] - n))[1]
+        self.s.focus = near.id
+        return self.line("how_often_near", often=said, plan=near.spoken)
+
     def _is_it_free(self, text: str) -> str:
         """"השיעור הראשון בחינם?", "זה עולה כסף?": כן או לא, ומיד המחיר עצמו."""
         s, free, costs = self.s, _IS_FREE.search(text), _COSTS.search(text)

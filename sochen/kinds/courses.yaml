@@ -26,4 +26,4 @@ arguments:
   price: המחיר כולל את כל החומרים והתוכנות, ואפשר לשלם בתשלומים.
   trust: כל המורים עובדים במקצוע, ואפשר לבוא לשיעור פתוח לפני שמחליטים.
   busy_life: לומדים בערב, ומי שמפסיד משלים בהקלטה.
-topics: [installments, cancel_rules, age, parking, access, bring, seniority, pay_how]
+topics: [installments, cancel_rules, missed, age, parking, access, bring, seniority, pay_how]

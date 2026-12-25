@@ -19,4 +19,4 @@ asks:
   - {q: "מה קורה אם אנחנו מאחרים? כמה זמן שומרים את השולחן?", eg: "שומרים את השולחן רבע שעה. אם מתעכבים, רק להתקשר."}
 arguments:
   price: הכול מתבשל אצלנו באותו יום, ובעסקית מקבלים ארוחה שלמה עם שתייה.
-topics: [cancel_rules, parking, kosher, vegan, kids, delivery, menu, events, access, pets, pay_how]
+topics: [cancel_rules, late, parking, kosher, vegan, kids, delivery, menu, events, access, pets, pay_how]

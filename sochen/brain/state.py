@@ -61,6 +61,7 @@ class State:
     wishes: list[str] = field(default_factory=list)                # "ליד החלון", "אצל דנה". נשמרות עם המועד
     moving: Slot | None = None        # המועד הישן, בזמן שמחפשים אחר במקומו. הוא תקף עד שנקבע חדש
     visit_said: str = ""              # מה ביקש, לפני ששאלנו לאיזה מספר זה רשום: "אפשר להזיז ליום ראשון?"
+    visit_phone: str = ""             # המספר הראשון שמסר, כשלא נמצא עליו מועד
     visit: str = ""                   # מה לעשות עם מועד שכבר נקבע: move | cancel | when
 
     problem: str | None = None

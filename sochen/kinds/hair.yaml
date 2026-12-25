@@ -30,4 +30,4 @@ needs:
 arguments:
   price: המחיר כולל חפיפה וייבוש, ואין תוספות שמגלים בקופה.
   trust: אנחנו כאן כבר חמש עשרה שנה, ורוב מי שמגיע חוזר לאותו ספר.
-topics: [cancel_rules, pay_how, parking, kids, access]
+topics: [cancel_rules, late, pay_how, parking, kids, access]

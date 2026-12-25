@@ -28,7 +28,6 @@ _SINCE = rx(r"פעם ה?(?:שנייה|שלישית|רביעית|חמישית|ע�
 
 # לא מוכן לעשות עוד בדיקות. לא מתווכחים, שולחים מישהו
 _LIT = rx(r"(?:נורות?|נורית|נוריות|אור|אורות|לד)(?: [א-ת]+){0,3} (?:דולק(?:ת|ות|ים)?|נדלק(?:ה|ו)?|ירוק(?:ה|ות|ים)?|התחלפ(?:ה|ו)|השתנ(?:ה|תה|ו)|חזר(?:ה|ו)?)(?![א-ת])|(?:נדלק(?:ה|ו)|התחלפ(?:ה|ו)|השתנ(?:ה|תה|ו)) (?:לי |שם |פה |כאן )*(?:ה?נור|ה?אור|ה?צבע)")
-_ASKS_IF_OK = rx(r"^(?:אוקיי|טוב|אז|רגע|אה+)?[, ]*(?:אז )?(?:זה |הכול |הכל |עכשיו |כבר )*(?:עובד|עובדת|תקין|בסדר|אמור (?:לעבוד|להיות)|הסתדר|נפתר)[א-ת ]{0,12}\?")
 _WHATS_UP = rx(r"מה (?:קורה|אמור|אמורה|אמורים|אני אמורה?)(?! (?:אם|עם (?:ה?הנחה|ה?מחיר)))|כמה זמן (?:זה|לוקח|ייקח|צריך|לחכות)|זה (?:אמור|נורמלי|תקין שזה)|למה זה לוקח")
 _ENOUGH = rx(r"לא רוצה (?:לעשות|לבדוק|לנתק|להתעסק|לגעת|את כל)|(?:עשיתי|ניסיתי|בדקתי) (?:כבר )?(?:את )?(?:הכול|הכל)(?![א-ת])|אין לי (?:כוח|סבלנות|עצבים|זמן) (?:ל(?!דבר)|עכשיו ל|לזה|לשטויות)|"
               r"(?:מישהו|טכנאי)(?: כבר| פשוט)? ש?יבוא|ש?יבוא (?:כבר |לפה |לכאן |פשוט )*(?:מישהו|טכנאי)|(?:תשלחו?|תשלחי|תביאו|שיבואו?|שיגיעו?|צריכה?|רוצה|מבקשת?) (?:לי |כבר |כאן |פה |פשוט |ש?יבוא )*(?:מישהו|טכנאי|בן אדם)")
@@ -109,7 +108,8 @@ class Support:
         doing = will_say or not did and bool(_DOING.search(text))
         if "what_now" in sig and not (did or doing):                    # "אז מה עושים?": אומרים שוב את מה שמבקשים ממנו, בלי ההסבר
             return Plan(scripted=" ".join(re.split(r"(?<=[.!?])\s+", self.fill(part))[-2:]))
-        if _ASKS_IF_OK.search(text):                          # "אז זה עובד עכשיו?" שואל, ולא מודיע
+        asks_us = signals.asks_if_ok(text)
+        if asks_us:                                           # "אז זה עובד עכשיו?" שואל, ולא מודיע
             sig -= {"fixed"}
         verdict = False if "not_fixed" in sig else True if "fixed" in sig else signals.fixed(text)
         works, still = verdict is True, verdict is False       # "עדיין לא עובד" הוא לא סתם "לא"
@@ -128,7 +128,10 @@ class Support:
         if last and step.check and _WHATS_UP.search(text) and not s.tries.get("waited") and not works and not still:
             s.tries["waited"] = 1                             # עשה, ומחכה איתנו: "אז מה קורה עם הנורות?"
             return Plan(scripted=f"{self.line('support_wait')} {self.fill(step.check)}")
-        if verdict is None and (_LIT.search(text) or _ASKS_IF_OK.search(text)) and step.do and not _LOST.search(text) and s.tries.get("sign", 0) < 2:
+        if verdict is None and asks_us and step.check and not _LOST.search(text) and s.tries.get("only_you", 0) < 2:
+            s.tries["only_you"], s.part = s.tries.get("only_you", 0) + 1, len(step.parts) - 1      # מהצד שלנו לא רואים. הוא יכול לבדוק
+            return Plan(scripted=f"{self.line('support_only_you')} {self.fill(step.check)}")
+        if verdict is None and (_LIT.search(text) or asks_us) and step.do and not _LOST.search(text) and s.tries.get("sign", 0) < 2:
             s.tries["sign"] = s.tries.get("sign", 0) + 1                               # "נדלקו נורות אחרות, זה טוב?", "אז זה עובד עכשיו?"
             return Plan(scripted=f"{self.line('support_sign') if _LIT.search(text) else ''} {self.line('support_try')}".strip())
         if lost and not works:

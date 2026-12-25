@@ -39,4 +39,4 @@ leaving:
   pause: אפשר להקפיא את המנוי עד חודש בלי תשלום ולחזור בדיוק לאותו מצב.
   unhappy: אפשר לתאם שיעור אישי של חצי שעה עם המדריכה הראשית, בלי עלות.
   policy: הביטול נכנס לתוקף תוך שבועיים, ואין חיוב נוסף אחרי זה.
-topics: [bring, cancel_rules, pay_how, installments, parking, facilities, age, gift_card, access]
+topics: [bring, cancel_rules, missed, late, pay_how, installments, parking, facilities, age, gift_card, access]

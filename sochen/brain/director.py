@@ -106,6 +106,7 @@ def _forms(word: str) -> set[str]:
     return out | {x[:-1] for x in out if len(x) > 4 and x[-1] in "הת"} | {x[:-2] for x in out if len(x) > 5 and x.endswith("ות")}
 
 
+_IT_COMES = rx(r"(?:מתי|תוך כמה(?: זמן)?|כמה זמן)(?: [א-ת]+){0,2}? (?:זה |הוא |היא )?(?:כבר )?(?:מגיע|מגיעה|יגיע|תגיע|אצלי|מותקן|פעיל|עובד|יתחיל|מתחיל)(?![א-ת])")      # "תוך כמה זמן זה מגיע?"
 _ARRIVAL = rx(r"טכנאי|התקנה|מתקינ|להתקין|(?<![א-ת])(?:ה)?שליח|משלוח|(?<![א-ת])(?:להגיע|יגיעו?|תגיעו|מגיעים|יבואו?|תבואו|לתאם|שזה יהיה)(?![א-ת])")
 _EACH = rx(r"(?<![א-ת])(?:יוצא|עולה|יעלה|המחיר|מחיר)(?: לי| לה| לו)? (?:ל|כל |של כל )[א-ת]+|(?<![א-ת])כמה זה (?:ל|כל |של כל )[א-ת]+")
 _HAVE = rx(r"(?<![א-ת])(?:יש (?:לכם|אצלכם|גם|אפשרות)|אפשר (?:גם )?(?:לקנות|לקבל|להזמין|לקחת)|אתם (?:גם )?(?:עושים|מוכרים|מציעים))(?: (?:לקנות|לקבל|להזמין|לקחת|לעשות))?(?: לה| לו| לי| לנו)?(?![א-ת])")
@@ -462,7 +463,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         return Plan(scripted=self._unknown(text, self.line("fallback_unknown")), open=True)
 
     def _decide_move(self, text: str, sig: set[str]) -> Plan:
-        plan = self._as_written(text, sig) or self._hello(text, sig) or self._must(text, sig) or self._hurry(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._other_price(text, sig) or self._coming(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
+        plan = self._as_written(text, sig) or self._hello(text, sig) or self._must(text, sig) or self._hurry(text, sig) or self._courtesy(text, sig) or self._repair(text, sig) or self._table_total(text, sig) or self._other_price(text, sig) or self._coming(text, sig) or self._ordering(text, sig) or self._advice(text, sig) or self._visit(text, sig) or self._apologise(text, sig) or self._owing(text, sig) or self._when_back(text, sig) or self._call_me(text, sig)
         if not plan and self.s.mode == "support" and self.s.stage == "escalate" and signals.fixed(text) and self._problem():
             plan = self._came_back()
         plan = plan or self._walk_in(text, sig) or self._company(text, sig) or self._wish(text, sig) or self._here_and_now(text, sig) or self._not_ours_to_say(text, sig) or self._nervous(text, sig)
@@ -521,7 +522,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         """"ילדתי לפני חודש" ← קודם כול "מזל טוב!", ורק אז התשובה. נאמר מיד, בלי להמתין למודל, ופעם אחת בלבד."""
         told = self._moment(sig)
         self.s.moments += [m for m in signals.MOMENTS if f"life:{m}" in sig and m not in self.s.moments]
-        if not told or plan.end or plan.lead:
+        if not told or plan.end or plan.lead or told == "wait" and "סליחה" in plan.scripted:      # "סליחה שחיכית ככה. אוי, סליחה"
             return
         plan.lead = self.line(f"lead_{told}")
         if plan.note and plan.brief and not plan.free and (rest := plan.suffix or plan.ask or plan.later):
@@ -1018,8 +1019,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
 
     def _which_side(self) -> str:
         """לקוח שלנו, או מישהו חדש? למרפאה, למספרה ולמוסך לא "מצטרפים"."""
-        plans = any(p.monthly for p in self.b.products) or bool(self.b.offers or self.b.cancel_policy)
-        return self.line("which_side" if plans or self.b.goal != "book" else "which_side_visit")
+        return self.line("which_side" if self._plans() or self.b.goal != "book" else "which_side_visit")
 
     @staticmethod
     def _when_is_it(text: str, sig: set[str]) -> bool:
@@ -1101,6 +1101,8 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         if _DO_YOU.search(text) and (does := self._meant(text)):      # "אני רוצה לקנות רכב יד שנייה, אתם בודקים?"
             self.s.focus = does.id
             return f"כן, {does.spoken}. {does.details}".strip()
+        if paced := self._how_often(text):                   # "אפשר לבוא פעם אחת בשבוע?"
+            return self._once(paced, text)
         if _JUST_ONCE.search(text) and (one := next((p for p in self.b.products if p.price is not None and not p.addon and (p.id == self.b.first_step or p.units == 1) and not p.monthly), None)):
             self.s.focus, self.s.tries["once"] = one.id, self.s.turn      # "אפשר לבוא רק לשיעור אחד?"
             return self._once(f"{'' if _AND_ONE.search(text) else 'כן, '}{one.spoken}. {one.details}".strip(), text)
@@ -1267,7 +1269,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
 
     def _arrival(self, text: str) -> str:
         """"אפשר שיבואו אחר הצהריים?" אצל עסק שסוגר את המועד בטלפון: רושמים מה נוח ללקוח, ואומרים איך זה נקבע."""
-        if self.b.goal == "book" or not _ARRIVAL.search(text):
+        if self.b.goal == "book" or not (_ARRIVAL.search(text) or _IT_COMES.search(text)):
             return ""
         when = find_when(text, self.now())
         if not when and not _WHICH_HOURS.search(text):
@@ -1279,7 +1281,9 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Usual, Safety, Line, Det
         if when:
             self.s.learned.append(("מתי נוח", when_phrase(when, self.now())))
             return self.line("when_noted", when=when_phrase(when, self.now()))
-        return self.fill(next((p.rstrip(".") + "." for p in self.b.policies if _SOON.search(p) and roots(p) & roots(text)), ""))      # "להתקין" ו"התקנה" הן אותו שורש
+        soon = [p.rstrip(".") + "." for p in self.b.policies if _SOON.search(p)]
+        near = next((p for p in soon if roots(p) & roots(text)), "")      # "להתקין" ו"התקנה" הן אותו שורש
+        return self.fill(near or (soon[0] if len(soon) == 1 and _IT_COMES.search(text) else ""))
 
     def _how_long(self, text: str) -> str:
         """"לכמה זמן המחיר הזה?", "וזה קבוע?": מה שהעסק כתב על זה. ריק כשהוא לא כתב, או כשנשאל מה קורה אחר כך."""

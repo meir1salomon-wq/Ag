@@ -27,6 +27,7 @@ _REASONS = {
 # "סתם", "סיבות אישיות": לא רוצה לספר, ולא חוקרים
 _PRIVATE = rx(r"^(?:סתם|ככה|פשוט ככה|אין סיבה|בלי סיבה|זה אישי|סיבות? אישיות?|מסיבות? אישיות?|לא משנה|לא רוצה (?:להסביר|לפרט|להגיד))(?![א-ת])")
 _FREEZE = rx(r"(?<![א-ת])(?:להקפיא|תקפיא[יו]?|הקפאה|הקפאת|לעצור לתקופה|הפסקה)(?![א-ת])")
+_HOW_LONG = rx(r"(?<![א-ת])(?:כמה|מתי|איך|לכמה|מה|למה)(?![א-ת])")
 _HOW = rx(r"איך (?:זה|את זה|זאת|עושים|מתקדמים|התהליך)|מה (?:צריך|צריכים|עושים|התהליך)|תהליך")
 _DATE = rx(r"(?:ב|ל|עד |סוף |תחילת |אמצע |במהלך )(?:ה)?(?:חודש|שבוע|ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר|קיץ|חגים)(?: הבא| הקרוב)?(?![א-ת])|בעוד [א-ת]+")
 _IS_IT_FREE = rx(r"בחינם|חינם|(?:בלי|ללא) (?:שום )?(?:תשלום|עלות)|לא (?:עולה|משלמ|צריך לשלם)")      # "אז כל זה בחינם?" "כן"
@@ -108,11 +109,12 @@ class Retention:
             return self._hold_on()
         if s.stage == "process" or insists:
             return self._cancel()
-        if not s.offers_used and _FREEZE.search(text) and "question" not in sig and (offer := next((o for o in self.b.offers if _FREEZE.search(o.say)), None)):
+        if not s.offers_used and _FREEZE.search(text) and (offer := next((o for o in self.b.offers if _FREEZE.search(o.say)), None)):
             s.cancel_reason, s.stage = "pause", "offer"          # מבקש להקפיא, ולא לעזוב. לא שואלים "מה קרה?", פשוט עושים
             s.offers_used.append(offer.id)
             s.released.append(offer.say)
-            return Plan(scripted=f"{self.line('freeze_ok')} {self.fill(offer.say)} {self.line('retention_activate')}")
+            yes = "" if "question" in sig and _HOW_LONG.search(text) else self.line("freeze_ok")      # "לכמה זמן אפשר?" לא נענית ב"בטח, אין בעיה"
+            return Plan(scripted=f"{yes} {self.fill(offer.say)} {self.line('retention_activate')}".strip())
         if s.offers_used and not _OUT.search(text) and s.stage in ("offer", "decide") and (plan := self._about_money(text, sig)):
             return plan
         reasons = [k for k, pattern in _REASONS.items() if pattern.search(text)] or [r for k, r in _SENSED.items() if k in sig]
@@ -375,7 +377,7 @@ class Retention:
         self.act("ticket", topic="הטבת שימור")
         asked = f' הלקוח ביקש: "{s.owed}"' if s.owed else ""
         self.store.open_ticket(self.b.id, "retention", "להפעיל הטבת שימור" if s.leaving else "להפעיל את מה שסוכם עם הלקוח", f"{offer.say if offer else ''}{asked}".strip(), self.call_id, self.now(), s.name, s.phone)
-        kept = self.line("retention_kept" if s.leaving else "move_on" if s.cancel_reason == "moving" else "offer_on")
+        kept = self.line("freeze_done" if s.cancel_reason == "pause" and offer and _FREEZE.search(offer.say) else "retention_kept" if s.leaving else "move_on" if s.cancel_reason == "moving" else "offer_on")
         if not s.name or not s.phone:
             return Plan(scripted=f"{kept} {self._ask('name' if not s.name else 'phone').scripted}")
         s.stage = "wrap"

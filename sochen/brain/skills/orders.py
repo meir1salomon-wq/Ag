@@ -40,6 +40,10 @@ _TOTAL = rx(r"(?:כמה|מה) (?:זה |יוצא |יצא |עולה |עולים |�
             r"כמה (?:זה )?(?:יוצא|יצא)(?: לי| לנו)?[\s?.!]*$|מה הסכום|כמה (?:אני |אנחנו )?(?:צריכה?|צריכים|אצטרך) לשלם")
 _SHIPPING_COST = rx(r"כמה (?:זה )?(?:עולה|יעלה|עולים) (?:לי )?ה?משלוח|כמה ה?משלוח|(?:מה|מהו) (?:ה)?(?:מחיר|עלות)(?: של)? ה?משלוח|(?:ה)?משלוח (?:עולה|בתשלום|בחינם|חינם|כלול|עולה כסף)|יש דמי משלוח|דמי משלוח")
 _OK = rx(r"מאשר(?:ת|ים)?|מאושר|לאשר|תשלח[יו]?|שלחי|שלח|לך על זה|לכי על זה|סוגרים|סגרנו|תזמינ[יו]|תזמין|תסגר[יו]|תסגור|(?:הכול|הכל|זה) (?:נכון|בסדר|טוב|מעולה)|מדויק|אין בעיה|למה לא")
+_WANTS_LINK = rx(r"(?:תשלח[יו]?|שלח[יו]?|לשלוח|רוצה|תנ[יו]|תן|תביא[יו]?|לקבל)(?: [א-ת]+){0,3} ה?(?:קישור|לינק)(?: לתשלום)?(?![א-ת])")
+_EXPLAIN = rx(r"(?:תסביר[יו]?|להסביר|הסבר|להבין|ספר[יו]? לי|תספר[יו]?)(?: [א-ת]+){0,4}? (?:מה (?:זה|הוא|היא)|על (?:זה|המוצר|המכשיר)|עליו|עליה|מה אני (?:קונה|מקבלת?|מזמינה?))(?![א-ת])")
+_NOT_ENOUGH = rx(r"לא (?:ממש |באמת |כל כך )*(?:מספיק|מספקת?|מספקים|משכנעת?)(?: לי| לנו| אותי)?(?=\s*(?:[.,!?]|$))")
+_TO_KNOW = rx(r"מה (?:עוד |כדאי |צריך |חשוב |אני |צריכה? |אנחנו |צריכים )+(?:לי |לנו )?לדעת(?![א-ת])")
 _BUT = rx(r"אבל|רגע|שנייה|שניה|אולי|עוד לא|לא(?! בעיה)|אחשוב|לחשוב|אם|חוץ|במקום|תלוי|כמעט")
 _THE_PHONE = rx(r"(?<![א-ת])ה?(?:מספר|טלפון|נייד|ספר(?:ה|ות))(?![א-ת])")
 _THE_NAME = rx(r"(?<![א-ת])ה?שם(?: שלי)?(?![א-ת])")
@@ -208,6 +212,8 @@ class Orders:
             return self._goodbye(sig)
         if asks and (sig & _ASKS_INFO or not _PUT.search(text) and not picking) and not (found and _TAKES.search(text[:found[0].start])):
             return self._asked_midway(text, sig, found)
+        if s.basket and not found and (plan := self._aside(text, sig)):
+            return plan
         if "obj:price" in sig and not found and (plan := self._trim() or self._cheaper()):
             return plan
         if s.waiting == "order_ok" and s.order_turn == s.turn - 1 and (m := _SEND_TO.search(text)) and not asks and not _BUT.search(text) and not _READS_FIRST.search(text):
@@ -224,6 +230,25 @@ class Orders:
         if done is None:
             return self._order_next(self.line("ack")) if not s.waiting and s.basket and (approval(text) or same and not asks) else None
         return done if isinstance(done, Plan) else self._order_next(done)
+
+    def _aside(self, text: str, sig: set[str]) -> Plan | None:
+        """"תסביר לי קודם מה זה", "שלח לי את הקישור", "זה לא מספיק לי": לא עוברים מעל זה עם השאלה הבאה."""
+        s = self.s
+        if _WANTS_LINK.search(text):
+            if s.waiting == "order_ok" and s.order_turn == s.turn - 1 and "no" not in sig and not _BUT.search(text):
+                s.phone_confirmed = True
+                return self._submit()                        # "כן, שלח לי את הקישור"
+            said = self.line("link_after")
+        elif _EXPLAIN.search(text):
+            said = self._what_it_is()
+        elif _NOT_ENOUGH.search(text) and "obj:price" not in sig:
+            s.waiting = None
+            return Plan(scripted=self.line("order_doubt"))
+        else:
+            return None
+        if s.tries.get(s.waiting or ""):                     # את מה שביקשנו הוא לא סירב לתת
+            s.tries[s.waiting] -= 1
+        return self._order_next(said)
 
     # ---- לקרוא מה הוא רוצה
 
@@ -702,7 +727,7 @@ class Orders:
             s.said_total = self._total()
             return self._order_next(self.line("order_sum", what=self._what_order(), total=s.said_total))
         fits = main and _FOR_HIM.search(text) and not re.search(r"(?<![א-ת])לא(?![א-ת])", text) and not self.know.answer(text)
-        answer = self._about_link(text) or self._delivery_time(text) or fits and self._why_this(main) \
+        answer = self._about_link(text) or self._to_know(text) or self._delivery_time(text) or fits and self._why_this(main) \
             or self._known_answer(text, sig | {"question"})
         if not answer:
             answer = self._unknown(text, self.line("order_question"))
@@ -718,6 +743,14 @@ class Orders:
             plan.scripted = f"{plan.scripted} {answer}"
             return plan
         return self._order_next(answer)
+
+    def _to_know(self, text: str) -> str:
+        """"מה עוד צריך לדעת על ההזמנה?": מתי משלמים, מתי זה מגיע, ומה אם מתחרטים. רק מה שעוד לא נאמר."""
+        if not _TO_KNOW.search(text) or self.know.answer(text):
+            return ""
+        back = next((x for x in self.b.policies if re.search("להחזיר|החזרה|להחליף", x)), "")
+        facts = [f"{x.rstrip('.')}." for x in (self._delivery_time("מתי זה מגיע?"), self.fill(back)) if x and not self._told(x, 0.6)]
+        return " ".join([self.line("order_know"), *facts])
 
     def _delivery_time(self, text: str) -> str:
         """"מתי זה יגיע?", "ומתי זה מוכן?": מה שהעסק כתב על זמני אספקה, בכל ניסוח."""

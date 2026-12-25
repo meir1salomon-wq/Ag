@@ -10,6 +10,7 @@ from .. import manners, signals, stories
 from ..business import Product, _num
 from ..catalog import mentions
 from ..knowledge import tokens
+from ..calendar import when_phrase
 from ..plan import Note, Plan
 from ..playbook import OBJECTIONS, STORIES
 from .details import WILL_RETURN
@@ -55,6 +56,16 @@ _LACKING = rx(r"לא (?:כל כך|ממש|משהו|הכי)|ככה ככה|יש (?:
 # תשובה במילה על "מה מפריע לך בזה?"
 _BARE = {"price": rx(r"(?<![א-ת])ה?(?:מחיר|כסף|עלות|סכום|תשלום)(?![א-ת])"), "busy_life": rx(r"(?<![א-ת])ה?(?:זמן|זמנים|שעות|לו\"?ז|ימים)(?![א-ת])"),
          "distance": rx(r"(?<![א-ת])ה?(?:מרחק|מיקום|נסיעה|נסיעות|רחוק)(?![א-ת])"), "commitment": rx(r"(?<![א-ת])ה?(?:התחייבות|חוזה)(?![א-ת])")}
+# אחרי "מה מפריע לך בזה?" באה תשובה, ולהתנגדויות האלה יש מדרגה שנייה שעונה לעניין
+_DEEPER = ("price", "no_money", "think", "later", "competitor", "cheaper", "shopping_around", "busy_life", "distance", "trust", "bad_reviews", "tried_before", "not_for_me",
+           "commitment", "bad_experience")
+_JUST_ANSWERS = {"yes", "no", "unsure", "sounds_ok", "suits", "complaint", "greeting_only"}      # כל סימן אחר פותח נושא חדש, ועליו עונים קודם
+_NOTHING_MORE = rx(r"^(?:(?:לא|אין|כלום|שום דבר|זהו|זה הכו?ל|משהו מיוחד|בסדר|תודה|נראה לי|זה|ש?עונה)(?![א-ת])[\s,.!]*)+$")
+_ELSE_Q = rx(r"(?:יש|מה) עוד(?![א-ת])|עוד משהו")
+_UNCLEAR_Q = rx(r"יש משהו (?:שלא|אחד)")
+_ASIDE_Q = rx(r"זה מה שחיפשת")
+_SMALLEST_Q = rx(r"הכי קטן")
+_SMALLEST = rx(r"הכי קטן|ה?קטן(?![א-ת])|(?:לשמוע|תגיד[יו]?|ספר[יו]?|תספר[יו]?|מה זה)(?![א-ת])")
 _BORROW = {"shopping_around": ("competitor", "price"), "cheaper": ("competitor", "price"), "bad_reviews": ("trust",)}          # תשובה קרובה, אם העסק לא כתב אחת משלו
 _PARTNER = rx(r"(?<![א-ת])(?:ל|ב|מ|עם |את )?(אשתי|בעלי|ה?אישה(?! ש)|ה?בעל(?! ש)|ה?שותפה?(?: שלי)?|ה?הורים(?: שלי)?|אמא(?: שלי)?|אבא(?: שלי)?|בן ה?זוג|בת ה?זוג|"
               r"ה?חברה? שלי|ה?בוס(?:ית)?(?: שלי)?|ה?מנהלת?(?: שלי)?|ה?ילדים|ה?בת שלי|ה?בן שלי)(?![א-ת])")
@@ -85,12 +96,18 @@ class Sales:
             return self._refused()
         if s.stage != "wrap" and (confirmed := self._confirm(text)):          # "אין התחייבות, נכון?" הוא וידוא, ולא התנגדות
             return self._answered(confirmed, text)
+        if plan := self._after_objection(text, sig):
+            return plan
         if s.stage == "discover" and _NOTHING.match(text) and not s.tries.get("ask_again") and _OPEN_Q.search(asked := re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]):
             s.tries["ask_again"] = 1                        # "כמה אנשים אתם בבית?" "כן"
             return Plan(scripted=f"{self.line('ask_again')} {asked}", again=True)
         if s.stage == "discover" and _NOTHING.match(text) and not self.last_reply.rstrip().endswith("?") and (q := self._discovery(text)):      # "אוקיי" אחרי תשובה: ממשיכים
             return Plan(scripted=self.fill(q))
         kind = next((k for k in _ORDER if f"obj:{k}" in sig), None)
+        if kind == "no_need" and "obj:later" in sig:          # "עכשיו זה לא מתאים לי"
+            kind = "later"
+        if kind == "not_for_me" and self.b.goal != "book" and not self._argument(kind):      # "לא בטוח שזה מתאים לי", על אינטרנט: זו התלבטות, ולא פחד
+            kind, sig = "think", sig - {"obj:not_for_me"}
         if s.tries.get("send_offer") == s.turn - 1 and "no" in sig and kind in (None, "send_info", "no_need") and not s.objections.get("send_info"):      # "לא, תגידו לי את זה עכשיו"
             return Plan(scripted=self.line("inside_which"))
         if kind in (None, "later", "time") and _ANSWER_NOW.search(text) and not self._known_answer(text, sig):      # "לא, אני רוצה את התשובה עכשיו"
@@ -337,6 +354,9 @@ class Sales:
         return self._explain() if heard else None
 
     def _explain(self) -> Plan:
+        return Plan(scripted=self._what_it_is(), ask=self.line("explain_more"))
+
+    def _what_it_is(self) -> str:
         """כל מה שעוד לא נאמר על מה שהוא שואל, שני דברים בכל פעם, במילים של העסק."""
         s = self.s
         main = [p for p in self.b.products if not p.addon]
@@ -345,7 +365,7 @@ class Sales:
         new = [self.fill(x) for x in facts if x and not self._told(self.fill(x), 0.6)][:2]
         price = f"{p.spoken}." if p and p.price is not None and p.spoken not in self.last_reply else ""
         rest = new or [self.fill(p.details) if p else "", self.line("explain_all")]
-        return Plan(scripted=" ".join(x for x in (self.line("explain_lead"), price, *rest) if x), ask=self.line("explain_more"))
+        return " ".join(x for x in (self.line("explain_lead"), price, *rest) if x)
 
     def _toward(self, text: str, sig: set[str]) -> Plan:
         """שיחה חופשית אחרי ההמלצה: עונים, ומציעים את הצעד הבא רק כשלא הצענו אותו ממש עכשיו."""
@@ -578,6 +598,56 @@ class Sales:
 
     # ---- התנגדויות
 
+    def _after_objection(self, text: str, sig: set[str]) -> Plan | None:
+        """שאלנו מה מפריע לו, והוא ענה. גם "לא" ו"כן" הם תשובה לשאלה הזאת, ולא סיבה לומר "מעולה, קלטתי" ולעבור הלאה."""
+        s, was = self.s, next(reversed(self.s.objections), "")
+        short = len(text.split()) <= 4
+        if "unsure" in sig and short:                        # "לא יודעת", כתשובה: לא מתחילים לברר משהו אחר
+            sig = sig - {"obj:think"}
+        if s.tries.get("objected") != s.turn - 1 or was not in _DEEPER or s.waiting or {x for x in sig if x not in _JUST_ANSWERS and not x.startswith("mood:")} \
+                or short and any(word.search(text) for k, word in _BARE.items() if k != was):      # "המחיר", כתשובה ל"מה יושב לך בראש?"
+            return None
+        asked = re.split(r"(?<=[.!?])\s+", self.last_reply.strip())[-1]
+        word = bool(_NOTHING.match(text) or _NOTHING_MORE.match(text)) or short and bool(sig & {"yes", "no", "unsure"})
+        again = sig | {f"obj:{was}"}
+        if s.objections[was] > 1:                            # הצענו להתחיל בקטן, והוא לא רוצה. לא שואלים בפעם השלישית מה מפריע
+            if not word or not sig & {"no", "unsure"}:
+                return None
+            if len(OBJECTIONS[was]["steps"]) > 2:
+                return self._objection(was, text, again)
+            s.objections["think"] = max(1, s.objections.pop("think", 0))
+            return self._objection("think", text, again)
+        if _ASIDE_Q.search(asked) and "no" in sig:
+            return Plan(scripted=self.line("not_that"))
+        if "yes" in sig and word and _UNCLEAR_Q.search(asked) or "yes" in sig and word and was == "commitment" and _ELSE_Q.search(asked):
+            s.tries["objected"] = s.turn                     # "יש משהו שלא הסברתי טוב?" "כן"
+            return Plan(scripted=self.line("go_on"))
+        if was == "commitment":
+            if not word:
+                return None
+            if "yes" in sig or _ELSE_Q.search(asked):        # "זה עונה לך?" "כן", "יש עוד משהו שחשוב לך?" "לא"
+                return Plan(scripted=self.line("ack"), ask=self._next_question(text) or self._advance())
+            s.tries["objected"] = s.turn
+            return Plan(scripted=self.line("not_clear_yet"))
+        if was == "no_money" and _SMALLEST_Q.search(asked) and ("yes" in sig or _SMALLEST.search(text)):
+            return Plan(scripted=self.line("smallest"), ask=self._advance())
+        if was == "think" and not word:                      # סיפר מה פתוח אצלו. על זה עונים, ולא "מתי נדבר?"
+            return None
+        if need := next((x for x in self._needs(text) if x not in s.used_needs), ""):
+            s.used_needs.append(need)
+            s.objections[was], s.stage, s.pitched = 2, "match", s.pitched + 1
+            return Plan(scripted=f"{self.fill(need)} {self.line('start_small')}")
+        when = find_when(text, self.now())
+        plan = self._objection(was, text, again)
+        if plan.note or plan.lead:
+            return plan
+        if was == "busy_life" and when and (when.part or when.hour is not None or when.day or when.days):      # "אולי בערב": זוכרים את זה כשמגיעים לשעות
+            self._prefer(when)
+            plan.lead = self.line("noted_when", when=when_phrase(when, self.now()))
+        elif not word and (arg := self.fill(self._argument(was))) and plan.scripted.startswith(arg):
+            plan.lead = self.line("heard")
+        return plan
+
     def _objection(self, kind: str, text: str, sig: set[str]) -> Plan:
         s = self.s
         if kind in ("not_interested", "no_need") and self.direction == "outbound" and not s.pitched:
@@ -618,6 +688,13 @@ class Sales:
 
         step = o["steps"][min(nth, len(o["steps"]) - 1)]
         then, arg = step.get("then"), self._argument(kind)
+        if (then == "callback" and nth or kind == "later") and (when := find_when(text, self.now())) and (when.day or when.days or when.week_offset or when.said):      # "אחרי החגים": כבר אמר מתי
+            s.waiting = "callback"
+            return self._collect_callback(text, sig | {"yes"})
+        if not then:
+            s.tries["objected"] = s.turn
+            if nth and s.stage in ("open", "answer", "discover"):      # עכשיו הצענו משהו. "כן" הוא כן לזה
+                s.stage, s.pitched = "match", s.pitched + 1
         if then == "phone" and s.phone:
             s.stage = "wrap"
             s.promised = True
@@ -625,7 +702,7 @@ class Sales:
         partner = self._partner(text) if kind == "consult" and not nth else ""
         if kind == "consult" and not nth:
             s.tries["consult"] = s.turn
-        many = len([k for k in sig if k.startswith("obj:")]) > 1
+        many = len([k for k in sig if k.startswith("obj:") and (k != "obj:think" or kind == "think")]) > 1      # "אני לא בטוח שזה בשבילי" הוא דבר אחד
         asks = "question" in sig and not (kind in ("commitment", "trust") and arg)
         if asks and arg and not nth and not many and o.get("asked") and len(text.split()) <= 14:
             # "אני מרמת גן, זה רחוק?" היא שאלה, והתשובה של העסק באה ראשונה

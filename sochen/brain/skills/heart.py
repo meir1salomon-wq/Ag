@@ -15,6 +15,9 @@ _HURRY = rx(r"(?<!לא )(?:ממהרת?|ממהרים|ממהרות)(?![א-ת])|(?<
             r"יש לי (?:רק |בדיוק |בקושי |אולי |איזה )*(?:חצי דקה|דקה|שתי דקות|שלוש דקות|חמש דקות|כמה דקות|רגע|שנייה)(?: אחת)?(?=\s*(?:[.,!?]|$))|"
             rf"(?:אפשר|תעש[הי]|תעשו|תגיד[יו]?(?: לי)?|בבקשה|רק|נעשה|בוא[יו]?)(?: את זה| אבל| רק| לי| נעשה)* {_SHORT}(?![א-ת])|^{_SHORT}(?: בבקשה| רק)*\s*[.!]*$")
 
+_BREATHE = rx(r"(?:צריכה?|תנ[יו] לי|תן לי|רוצה|רק|פשוט) (?:רק |קצת |עוד |פשוט |איזה )*(?:רגע|שנייה|דקה)(?: אחת| אחד| רק)* (?:לנשום|להירגע|להתאפס|לאסוף את עצמי|להתאושש)(?![א-ת])|"
+              r"(?:צריכה?|רוצה) (?:רק |קצת |פשוט )*(?:לנשום|להירגע)(?: רגע| שנייה| קצת)?(?![א-ת])")
+
 
 class Heart:
     def _hurry(self, text: str, sig: set[str]) -> Plan | None:
@@ -62,7 +65,9 @@ class Heart:
     def _feelings(self, text: str, sig: set[str]) -> Plan | None:
         """לקוח שמגיע כועס בלי לומר על מה. קודם מכירים בזה, ורק אז שואלים."""
         s = self.s
-        if "listen" in sig and s.tries.get("listen", 0) < 2 and not {x for x in sig if x not in ("listen", "question", "no", "existing", "greeting_only") and not x.startswith(("mood:", "life:"))}:
+        if _BREATHE.search(text) and "question" not in sig:
+            return Plan(scripted=self.line("take_time"), wait=45.0, open=True)
+        if "listen" in sig and s.tries.get("listen", 0) < 2 and not {x for x in sig if x not in ("listen", "question", "no", "existing", "greeting_only", "membership", "praise") and not x.startswith(("mood:", "life:"))}:
             s.tries["listen"] = s.tries.get("listen", 0) + 1
             return Plan(scripted=self.line("listening"), open=True)
         if "mood:angry" not in sig or s.tries.get("calm") or sig & {"cancel", "billing"} or s.problem or self._find_problem(text):

@@ -66,6 +66,9 @@ _WHATS_WRONG = rx(r"(?<![א-ת])(?:יש|נהיה|נהייתה|נהיו|הופי�
 _WRITE_DOWN = rx(r"^(?:(?:אז|כן|אוקיי|טוב)[, ]+)*(?:אפשר |את יכולה |אתה יכול |תוכל[יו]? )?(?:לרשום|תרשמ[יו]|תרשום|רשמי|רשום|לכתוב)(?: את)?(?![א-ת])")
 _SOMETHING_ELSE = rx(r"^(?:לא[, ]+)?(?:(?:זה|צריכה?|אני צריכה?|רוצה|אני רוצה) )?(?:ל?משהו|דבר) (?:אחר|שונה)[\s.!]*$")
 
+_NOT_BOOKED = rx(r"לא (?:קבעתי|קבענו|הזמנתי|השארתי|נקבע לי)(?![א-ת])|אין לי (?:עוד |עדיין |בכלל |שום |אצלכם )*(?:תור|מועד|שיעור|פגישה|הזמנה|שולחן)(?![א-ת])|"
+                 r"(?:רק|סתם) (?:רציתי |רוצה |באתי )?(?:לשאול|לברר|להתעניין)(?![א-ת])")
+
 
 class Details:
     # ---- שאלות
@@ -104,6 +107,12 @@ class Details:
     def _collect(self, text: str, sig: set[str]) -> Plan | None:
         """הלקוח עונה על פרט שביקשנו. None אם הוא עבר לנושא אחר, ואז עונים לו קודם."""
         s = self.s
+        if s.visit and s.waiting in ("phone", "visit_name") and _NOT_BOOKED.search(text) and not find_phone(text):      # "לא קבעתי עדיין, רק רציתי לשאול"
+            s.visit, s.visit_said, s.waiting, s.client = "", "", None, False
+            rest = {x for x in sig if x not in ("no", "existing", "cancel", "bye") and not x.startswith("visit_")}
+            if not rest & {"question", "price_question", "buy", "what_offer", "when"}:
+                return Plan(scripted=f"{self.line('my_mistake')} {self.line('how_help')}")
+            return self._decide_move(text, rest)
         if s.waiting in ("name", "phone") and _LATER.search(text) and find_when(text, self.now()) and not s.booked:
             s.waiting = "callback"
         if s.booked and s.waiting in ("name", "phone", "phone_ok") and (when := find_when(text, self.now(), bare=True)) \
@@ -258,6 +267,8 @@ class Details:
             return Plan(scripted=self.line("phone_here"))
         if _WILL_SEND.search(text) and not re.search(r"\d", text):      # לא רוצה למסור עכשיו. לא מבקשים בפעם השלישית
             s.waiting, s.stage, s.tries["more"], s.owed = None, "wrap", 1, ""
+            if s.outcome == "info_sent":                     # אין לאן לשלוח, אז שום דבר לא נשלח
+                s.outcome = "undecided"
             return Plan(scripted=self.line("phone_later"), open=True)
         if WILL_RETURN.search(text) and not s.booked and not s.did("ticket") and not s.did("send_info") and "question" not in sig:      # "אדבר איתו ואחזור אליכם": הם יתקשרו, ולא אנחנו
             s.waiting, s.callback = None, None

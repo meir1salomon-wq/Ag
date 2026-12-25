@@ -40,6 +40,9 @@ _SAVES = rx(r"כמה (?:אני |אנחנו |זה )?(?:אחסוך|נחסוך|חו
 _WHY = rx(r"^(?:ו?אז |אבל )*(?:למה|מדוע)(?: (?:דווקא|בעצם))*(?: (?:זה|זאת|זו|אותו|אותה|הוא|היא|ה?[א-ת]+ ה(?:זה|זאת)|(?:אני )?צריכה? (?:את )?(?:זה|אותו)|המלצת(?: עליו| עליה| על זה)?|(?:כדאי|שווה) לי(?: (?:את )?זה)?))[\s?.!]*$|"
           r"מה (?:אני |אנחנו )?מרוויח(?:ה|ים)? מזה|מה היתרון(?: שלו| שלה)?[\s?.!]*$")
 _THIS = rx(r"(?:אני )?(?:רוצה|לוקחת?|אקח|בוחרת?|הולכת? על|מעדיפה?|נלך על|אלך על)(?: (?:את|על))?(?: ה)? ?(?:זה|זאת|זו|אותו|אותה)(?![א-ת])")
+_FINE = r"(?:מפנק|מיוחד|מושקע|יוקרתי|חגיגי|מרשים)(?:ת|ה|ים|ות)?"
+FINER = rx(rf"{_FINE}[\s.,]+יותר(?![א-ת])|(?:יותר|הכי)[\s.,]+{_FINE}(?![א-ת])")      # "יש משהו יותר מפנק?"
+SPECIAL = rx(rf"(?:משהו|מתנה)[\s.,]+(?:ממש |קצת |באמת |שיהיה )*{_FINE}(?![א-ת])")
 _SKIP = {"problem", "existing", "cancel", "firm_no", "opt_out", "complaint", "wrong_number", "bye", "billing", "want_human", "obj:not_interested", "no_show", "return_item"}
 
 
@@ -109,6 +112,10 @@ class Advice:
         if b.goal == "order" and b.delivery_fee is not None and _SHIPPING_COST.search(text):
             return self._answered(self._shipping_cost(), text)
         focus = next((p for key in (s.focus, s.recommended) for p in b.products if p.id == key and not p.addon), None)
+        if not focus and FINER.search(text) and (told := [p for p in b.products if p.id in s.priced and p.price and not p.addon]):      # שמע כמה מחירים, ורוצה את המפנק
+            p = max(told, key=lambda p: p.price)
+            s.focus = p.id
+            return self._answered(f"{self.line('choice_finest')} {p.spoken}. {self._good(p)}".strip(), text)
         if not focus and _SOLVE.search(text) and (extra := self._described_addon(text)):      # "יש לי חדר בלי קליטה, מה אפשר לעשות?"
             s.addon_id, s.mode, s.stage = extra.id, "sales", "discover"
             s.priced.append(extra.id)
@@ -117,6 +124,14 @@ class Advice:
             return None
         if s.recommended and (plan := self._new_need(text, sig)):
             return plan
+        if FINER.search(text) and focus.price and not self.know.answer(text):
+            dearer = sorted((p for p in b.products if p.price and not p.addon and p.per == focus.per and p.price > focus.price and instead(focus, p)), key=lambda p: p.price)
+            if not dearer:
+                return Plan(scripted=self.line("finest_already"), ask="" if self._offered_now() else self._advance(), open=True)
+            p = dearer[-1 if "הכי" in text else 0]
+            s.focus = p.id
+            s.priced.append(p.id)
+            return self._answered(f"{self.line('choice_finest' if p is dearer[-1] else 'choice_finer')} {p.spoken}. {self._good(p)}".strip(), text)
         if b.goal == "order" and ("question" in sig or "?" in text) and (look := look_of(text, focus)) and not self.know.answer(text):      # "יש לכם את זה בשחור?"
             s.look = look
             return Plan(scripted=self.line("look_check", look=look), ask="" if self._offered_now() else self._advance(), open=True)

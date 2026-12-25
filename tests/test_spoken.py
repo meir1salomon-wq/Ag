@@ -237,7 +237,7 @@ def test_a_freeze_is_simply_done(studio):
     assert says(said, "freeze_ok") and "להקפיא את המנוי עד חודש" in said and says(said, "retention_activate")
     longer = c.say("אפשר חודשיים")
     assert says(longer, "offer_limit") and says(longer, "offer_meanwhile")
-    assert says(c.say("טוב אז תעשו חודש"), "retention_kept") and c.s.outcome == "retained"
+    assert says(c.say("טוב אז תעשו חודש"), "freeze_done") and c.s.outcome == "retained"
     assert "חודשיים" in c.store.tickets("studio-liba")[0]["details"]
 
 

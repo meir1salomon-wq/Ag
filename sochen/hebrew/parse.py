@@ -101,7 +101,7 @@ _VERBISH = re.compile(r"^(?:ש?ת[א-ת]{2,}ו|ת[א-ת]{3,}י|תתקשר[וי]?
 
 
 _HUM = rx(r"^(?:אה+|אמ+|המ+|אוף|נו|רגע|וואו|וואי|סליחה|תראי|תשמעי|תקשיבי|תראה|תשמע|תגידי|תגיד)[,\s.]+")      # "אה, ואפשר להביא גם חברה?"
-_LEAD_IN = rx(r"^(?:(?:אה+|אמ+|אז|כן|לא|בטח|ברור|טוב|אוקיי?|בסדר|סבבה|יאללה|שלום|היי|זה|זאת|אני|השם|שמי|על(?: ה?שם)?|(?:ת?רשו?מי?|ת?כתו?בי?)(?: לי)?)[,\s]+)+")
+_LEAD_IN = rx(r"^(?:(?:אה+|אמ+|אז|כן|לא|בטח|ברור|טוב|אוקיי?|בסדר|סבבה|יאללה|שלום|היי|זה|זאת|אני|השם|שמי|רק|על(?: ה?שם)?|(?:(?:אפשר|את יכולה|אתה יכול) )?(?:לרשום|לכתוב|לשים)(?: את)?(?: על(?: ה?שם)?)?|(?:ת?רשו?מי?|ת?כתו?בי?)(?: לי)?)[,\s]+)+")
 _ASKING = {"מה", "מתי", "איך", "למה", "כמה", "איפה", "מי", "האם", "אפשר", "איזה", "איזו"}
 _TWO_PART = {"בן", "בר", "בת", "אבו", "אל", "דה", "בית"}      # "יעל בן דוד"
 
@@ -318,10 +318,25 @@ def _far(text: str, now: datetime) -> When | None:
     return When(day=max(day, today), said=f"ב{cardinal(int(m[1]), MASC)} ב{m[3]}" if m[1] else f"ב{start}{what}")
 
 
+_CLOCK = "|".join(sorted(_HOURS, key=len, reverse=True))
+# "שיעור ראשון", "תשלום שני": סדר, ולא יום בשבוע
+_NOT_NTH = "".join(f"(?<!{n} )" for n in "שיעור אימון מפגש דבר תור טיפול חודש תשלום ילד שלב ביקור מקום ניסיון ניתוח סיבוב".split())
+# "שישי בערב", "לחמישי בשמונה", "רביעי הקרוב": יום בשבוע גם בלי המילה "יום"
+_SPOKEN_DAY = re.compile(
+    rf"(?<![א-ת])(?:עד |[בל])?(?:{_NOT_NTH}(?P<a>ראשון|שני|שלישי)|(?P<b>רביעי|חמישי|שישי))(?=,? (?:(?:ב(?:בוקר|צהריי?ם|ערב|לילה)|אחרי? ה?צהריי?ם|אחה\"צ|לפנות|הקרוב|הזה|הבא(?! בתור))(?![א-ת])|"
+    rf"(?:בשעה |ב-?)(?:\d{{1,2}}|{_CLOCK})(?![א-ת\d])))|"
+    r"(?<![א-ת])[בל](?P<c>שלישי|רביעי|חמישי|שישי)(?=\s*(?:[.,!?]|$)| (?:בבקשה|על שם|ל(?:זוג|שניים|שלושה|ארבעה|חמישה|שישה|\d))(?![א-ת]))")
+# "אפשר לקבוע לראשון?". "אני גר בראשון" הוא ראשון לציון
+_FOR_DAY = re.compile(r"(?<![א-ת])(?:לקבוע|להזמין|נקבע|תקבע[יו]?|אפשר|פנוי|פנויה|מקום|שולחן|תור|פגישה|לבוא|להגיע|נבוא|אבוא|אגיע)(?![א-ת])(?:(?!גרה?|גרים|סניף|איפה)[^.,!?])*?(?<![א-ת])[בל](?P<d>ראשון|שני)(?=\s*(?:[.,!?]|$))")
+_FRIDAY_NIGHT = re.compile(r"(?<![א-ת])(?:[בל]|ל?ה)?ערב (?:יום )?(?:שבת|שישי)(?! שלום)(?![א-ת])")
+_SATURDAY_NIGHT = re.compile(r"(?<![א-ת])[בל]?(?:מוצאי|צאת) (?:ה)?שבת(?![א-ת])|(?<![א-ת])[בל]?מוצ[\"״]?ש(?![א-ת])")
+
+
 def find_when(text: str, now: datetime, bare: bool = False) -> When:
     """``bare`` כשהסוכן זה עתה שאל על מועד, ואז גם "ראשון" לבד הוא יום. "הראשון" הוא האפשרות הראשונה, לא יום."""
     # "ובשבת?", "ומחר?": ההמשך של שאלה קודמת
     text = re.sub(rf"(^|[,.!?]\s*)ו(?=[בל]?(?:יום |ימי )?(?:{_DAY}|{'|'.join(_NEAR)}|{'|'.join(_HOURS)})(?![א-ת]))", r"\1", text)
+    text = _SATURDAY_NIGHT.sub(" יום שבת בערב", _FRIDAY_NIGHT.sub(" יום שישי בערב", text))      # ערב שבת הוא יום שישי
     if far := _far(text, now):
         if part := next((rng for pat, rng in _PARTS if re.search(pat, text)), None) if far.hour is None else None:
             far.part = part                                  # "אחרי החגים, בערב"
@@ -349,14 +364,16 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         if re.search(pat, text):
             w.days = frozenset(days)
             w.said = "ב" + re.sub(r"סופ\"?ש", "סוף השבוע", re.search(pat, text)[0].replace("סוך", "סוף"))
-    if m := re.search(rf"{'(?<![א-ת])(?:ב?יום |ב)?' if bare else '(?:יום|ימי|ימים|ב)'}\s?({_DAY}),? (?:ו|או )(?:ב?יום |ב)?({_DAY})(?![א-ת])", text):
-        w.days, w.said = frozenset(_DAYS[d] for d in m.groups()), f"ביום {m[1]} או {m[2]}"
+    if m := re.search(rf"{'(?<![א-ת])(?:ב?יום |ב)?' if bare else '(?:יום|ימי|ימים|ב|(?<![א-ת])ל)'}\s?({_DAY}),? (?:ו|או )(?:[בל]?יום |[בל])?({_DAY})(?![א-ת])|(?<![א-ת])[בל]?(שישי)[ -](שבת)(?![א-ת])", text):
+        two = [d for d in m.groups() if d]
+        w.days, w.said = frozenset(_DAYS[d] for d in two), f"ביום {two[0]} או {two[1]}"
         text = text[:m.start()] + " " + text[m.end():]
     m = re.search(r"(?:יום|ימי)\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|(?<![א-ת])ב?(שבת)(?! שלום)(?![א-ת])", text)
     if not m and bare:
         m = re.search(r"(?<![א-ת])ב?(ראשון|שני|שלישי|רביעי|חמישי|שישי)()(?![א-ת])", text)
-    if m and not w.day:
-        target = _DAYS[m.group(1) or m.group(2)]
+    spoken = m and (m.group(1) or m.group(2)) or (m := _SPOKEN_DAY.search(text) or _FOR_DAY.search(text)) and next(d for d in m.groupdict().values() if d)
+    if spoken and not w.day:
+        target = _DAYS[spoken]
         delta = (target - today.weekday()) % 7
         if next_week:                          # השבוע בישראל מתחיל ביום ראשון
             to_sunday = (6 - today.weekday()) % 7 or 7
@@ -364,7 +381,7 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         elif delta == 0:
             delta = 7
         w.day = today + timedelta(days=delta)
-        w.name = "" if next_week else "בשבת" if target == 5 else f"ביום {m.group(1) or m.group(2)}"
+        w.name = "" if next_week else "בשבת" if target == 5 else f"ביום {spoken}"
         w.week_offset = None
     m = re.search(r"ב-?(\d{1,2})[./](\d{1,2})(?!\d)", text)
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:

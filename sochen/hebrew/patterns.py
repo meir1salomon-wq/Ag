@@ -21,4 +21,7 @@ def rx(pattern: str, flags: int = 0) -> re.Pattern:
     def final(m: re.Match) -> str:
         endings = re.findall(r"[התוי]", m[2])
         return f"(?:{_FINAL[m[1]]}(?![א-ת])|{m[1]}[{''.join(endings)}]{{1,{m[2].count('?')}}})"
+
+    # "ממליצ(?:ה|ים)?" הוא גם "ממליץ"
+    pattern = re.sub(r"([כמנפצ])\(\?:([א-ת|]+)\)\?(?![א-ת])", lambda m: f"(?:{_FINAL[m[1]]}(?![א-ת])|{m[1]}(?:{m[2]}))", pattern)
     return re.compile(f"{_OPEN}(?:{re.sub(r'([כמנפצ])((?:(?:[התוי]|\[[התוי]+\])\?)+)(?![א-ת])', final, pattern)}){_CLOSE}", flags)

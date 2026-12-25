@@ -9,6 +9,7 @@ import re
 
 from ...hebrew.parse import find_when, number_words
 from ...hebrew.patterns import rx
+from ..business import Product, _num
 from ..calendar import phrase, when_phrase
 from ..plan import Plan
 
@@ -21,7 +22,8 @@ _WHO = r"(?:אנשים|איש|נפשות|מקומות|נשים|בנות|חברו
 _LENGTH = r"(?! (?:שעות|ימים|שבועות|חודשים|שנים|דקות|פעמים|ילדים|וחצי|בערב|בבוקר|בצהריים))"
 _SEATS = rx(rf"(?<![א-ת])(?P<a>{_N}) {_WHO}|(?<![א-ת])(?:שולחן|מקום|מקומות|שיעור|תור|כרטיסים|חדר|צימר)(?: אחד| פנוי| היום| מחר| מחרתיים| הערב| הלילה| בערב| בצהריים)* ל(?:-)?(?P<b>{_N})(?![א-ת\d:]){_LENGTH}|"
             rf"(?<![א-ת])(?:אנחנו|נהיה|נבוא|נגיע|באים|באות|מגיעים|מגיעות) (?:בערך |רק |כבר )?(?P<c>{_N})(?![א-ת\d:]){_LENGTH}|(?<![א-ת])ל?(?P<d>שנינו|שתינו|שלושתנו|ארבעתנו|חמישתנו)|"
-            rf"(?<![א-ת])(?:בשביל|עבור) (?P<e>{_N})(?![א-ת\d:]){_LENGTH}(?! ב[-\d])")
+            rf"(?<![א-ת])(?:בשביל|עבור) (?P<e>{_N})(?![א-ת\d:]){_LENGTH}(?! ב[-\d])|"
+            r"(?<![א-ת])ל(?P<f>שניים|שלושה|ארבעה|חמישה|שישה|שבעה|תשעה|עשרה)(?=\s*(?:[.,!?]|$|בבקשה(?![א-ת])|על שם(?![א-ת])|תודה(?![א-ת])))")      # "שולחן למחר בשמונה בערב לארבעה"
 _COUPLE = rx(r"^(?:היי|שלום|אהלן|אז|כן|טוב|אוקיי)?[\s,]*(?:זוגי|לזוג|לשניים|לשתיים)(?![א-ת])|(?:שולחן|מקום|חדר|צימר) (?:זוגי|לזוג)(?![א-ת])")
 _FRIEND = r"(?:אי?מא|סבתא|אי?שתי|אחותי|חמותי|חברה|בת הזוג|כלתי|הדודה|אבא|סבא|בעלי|אח שלי|אחי|חבר|בן הזוג|חתני|הבת|הבן|בת שלי|בן שלי|מישהי|מישהו)"
 _GO = r"(?:לבוא|להגיע|להצטרף|להתאמן|להירשם|אבוא|אגיע|אצטרף|נבוא|באה|בא|מגיעה|מגיע|להתחיל|להיכנס|יחד|ביחד)"
@@ -35,6 +37,7 @@ _WITH_THEM = rx(r"(?<![א-ת])(?:אבוא|לבוא|נבוא|להגיע|אצטר�
 _START = rx(r"(?<![א-ת])(?:להתחיל|לנסות|לקבוע|להירשם|לבוא|להגיע|להצטרף|נבוא|נגיע|להזמין)(?![א-ת])")
 _ALONE = rx(r"(?<![א-ת])(?:לבד|רק אני|רק לי|אחד|אחת|אדם אחד)(?![א-ת])")
 _PLACES = {2: "שני", 3: "שלושה", 4: "ארבעה", 5: "חמישה", 6: "שישה", 7: "שבעה", 8: "שמונה", 9: "תשעה", 10: "עשרה"}
+_HOW_MUCH = rx(r"(?<![א-ת])כמה (?:זה|יוצא|יעלה|עולה|עולים|נשלם|משלמים)(?![א-ת])")
 _FINE = re.compile(r"^(?:מעולה|יופי|מצוין)[,.] ")
 _ONE_FOR_ALL = ("שולחן", "חדר", "צימר", "מגרש", "סיור", "סדנה", "אולם")      # "שולחן לארבעה", ולא "ארבעה מקומות לשולחן"
 
@@ -47,7 +50,7 @@ def how_many(text: str) -> int:
     if (k := _AND_KIDS.search(text)):                        # "שלושה מבוגרים ושני ילדים"
         return _count(k["big"]) + (_count(k["small"]) if k["small"] else 1)
     if s := _SEATS.search(text):
-        return _count(next(x for x in (s["a"], s["b"], s["c"], s["d"], s["e"]) if x))
+        return _count(next(x for x in (s["a"], s["b"], s["c"], s["d"], s["e"], s["f"]) if x))
     if m:
         return 2
     return 2 if _US.search(text) or _ME_AND.search(text) or _COUPLE.search(text) else 0
@@ -59,6 +62,12 @@ def _count(word: str) -> int:
 
 def seats(n: int) -> str:
     return f"{_PLACES.get(n, n)} מקומות" if n > 1 else "מקום אחד"
+
+
+# "שניים, אולי שלושה": שומרים מקום לכולם, ופחות זה תמיד אפשרי
+_OR_MORE = rx(r"(?<![א-ת])(?:אולי|או|עד|בין|יכול להיות|אפשר ש)(?![א-ת])")
+_PER_HEAD = rx(r"ל(?:אדם|סועדת?|אורחת?|משתתפת?|ילדה?|נפש|איש)")
+_FOR_ALL = rx(r"ל(?:כל ה?(?:שולחן|קבוצה|משפחה|חבורה|אנשים|חבר'ה|חברים|חברות)|כולם|כולנו|שנינו|שתינו|שלושתנו|ארבעתנו)(?![א-ת])|(?:ב?סך הכו?ל|ביחד|הכו?ל ביחד)(?![א-ת])")
 
 
 class Company:
@@ -128,6 +137,45 @@ class Company:
         """כמה אנשים אפשר לקבוע בטלפון. יותר מזה, הצוות מתאם."""
         return int(self.b.calendar.get("max_people") or (0 if self._one_for_all() else self.calendar().capacity))
 
+    def _table_total(self, text: str, sig: set[str]) -> Plan | None:
+        """"כמה זה לכל השולחן?", כשהמחיר הוא לאדם: כופלים. מי שעוד לא אמר כמה הם נשאל, כי בלי זה אין תשובה."""
+        s, n = self.s, how_many(text)
+        if s.mode not in ("", "sales", "service") or s.leaving or s.waiting or not (_FOR_ALL.search(text) or n > 1) or not ("price_question" in sig or _HOW_MUCH.search(text)):
+            return None
+        p = self._per_head(text)
+        if not p or (self._answer_about(text) and not _FOR_ALL.search(text)):
+            return None
+        s.focus = p.id
+        if n := n or (s.people if s.people > 1 else 0):
+            return self._total_for(p, n, text)
+        s.waiting = "heads"
+        return Plan(scripted=f"{p.spoken}. {self.line('ask_heads')}" if p.spoken not in self.last_reply else self.line("ask_heads"))
+
+    def _per_head(self, text: str) -> Product | None:
+        """המוצר שמדברים עליו, אם המחיר שלו הוא לאדם."""
+        heads = [p for p in self.b.products if p.price and not p.addon and _PER_HEAD.search(p.per)]
+        named = self._named(text, sure=True)
+        about = named[0].id if len(named) == 1 else self.s.focus or next(iter(reversed(self.s.priced)), "")
+        return next((p for p in heads if p.id == about), None) or (heads[0] if len(heads) == 1 and not named else None)
+
+    def _answer_about(self, text: str) -> str:
+        return self.know.exact(text)
+
+    def _total_for(self, p: Product, n: int, text: str) -> Plan:
+        s = self.s
+        if not self._most() or n <= self._most():
+            s.people = n                                         # מי שיזמין עכשיו לא יישאל שוב כמה הם
+        s.mode, s.stage = s.mode or "sales", "discover" if s.stage in ("open", "answer") else s.stage
+        who = "שניים" if n == 2 else _PLACES.get(n, f"-{n}")
+        return self._answered(self.line("price_table", who=who, total=f"{_num(p.price * n)} ₪"), text)
+
+    def _collect_heads(self, text: str, sig: set[str]) -> Plan | None:
+        """כמה הם, למי ששאל כמה זה יוצא לכולם."""
+        s, n = self.s, how_many(text) or next((int(x) for x in number_words(text) if 1 <= x <= 300), 0)
+        s.waiting = None
+        p = self._per_head("")
+        return self._total_for(p, n, text) if n and p else None
+
     def _one_more(self, n: int) -> Plan:
         """כבר קבע, ועכשיו מצטרף עוד מישהו: באותה שעה אם יש מקום, ואם אין אז בשעה אחרת."""
         s, cal = self.s, self.calendar()
@@ -159,7 +207,9 @@ class Company:
             s.tries["people"] = s.tries.get("people", 0) + 1
             self._prefer(when)
             return Plan(scripted=f"{self.line('slot_heard', when=when_phrase(when, self.now()))} {self.line('and_people')}")
-        n = how_many(text) or next((int(x) for x in number_words(text) if 1 <= x <= 300), 0) or (1 if _ALONE.search(text) else 0)
+        counts = [int(x) for x in number_words(text) if 1 <= x <= 300]
+        unsure = len(counts) > 1 and bool(_OR_MORE.search(text))
+        n = max(counts) if unsure else how_many(text) or next(iter(counts), 0) or (1 if _ALONE.search(text) else 0)
         if not n:
             if first := self._known_answer(text, sig) if "question" in sig else self._noted() if self._given else "":      # שאל משהו או מסר שם, ועדיין צריך לדעת כמה
                 return Plan(scripted=f"{first} {self.line('and_people')}")
@@ -173,4 +223,10 @@ class Company:
             s.tries["group"] = n
             return self._escalate(None, "group")
         s.people = n
-        return self._offer_slots("" if len(text.split()) <= 3 else text, set())
+        # "לשישי בערב" נאמר לפני ששאלנו כמה הם. הבקשה הזאת עדיין מחכה לתשובה
+        said = text if len(text.split()) > 3 and find_when(text, self.now()) else next((x for x in reversed(self.said[:-1]) if find_when(x, self.now())), "")
+        plan = self._offer_slots(said, set())
+        if unsure and not s.booked:
+            plan.lead = self.line("seats_up_to", seats=self._what() if self._one_for_all() else seats(n))
+            plan.scripted = _FINE.sub("", plan.scripted)
+        return plan

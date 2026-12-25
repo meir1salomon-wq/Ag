@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...hebrew.patterns import rx
 from ..business import Product
 from ..plan import Plan
+from .advice import FINER, SPECIAL
 from .outbound import _GO
 from .money import MY_CASE, figures
 from .usual import topic_of
@@ -31,7 +32,7 @@ _CHEAPER = rx(r"(?:יותר (?:זול|זולה|סביר|סבירה|קטן|קטנ
 _LEANS = rx(r"(?<![א-ת])(?:אולי|נראה|נשמע|הכי טוב|חשבתי על|מעדיפה?|הולכת? על|ניקח|אקח|לוקחת?|מתאים|מעניינת? אותי|מה שמעניין)(?![א-ת])")
 _NTH = {0: rx(r"(?<![א-ת])הראשונה?(?![א-ת])"), 1: rx(r"(?<![א-ת])השני(?:ה|יה|יי?ה)?(?![א-ת])"), 2: rx(r"(?<![א-ת])השלישית?(?![א-ת])"), -1: rx(r"(?<![א-ת])האחרונה?(?![א-ת])")}
 
-_GIFT = rx(r"(?:לקנות|להזמין|לתת|להביא|מחפשת?|רוצה|רציתי|צריכה?|יש לכם|אפשר|זו|זאת|זה) (?:[א-ת]+ ){0,3}?(?:במתנה|מתנה|שובר(?:י מתנה)?|גיפט)(?! (?:אם|כש|לחצי|ל?חודש))")
+_GIFT = rx(r"(?:לקנות|להזמין|לתת|להביא|לקחת|מחפשת?|רוצה|רציתי|צריכה?|יש לכם|אפשר|זו|זאת|זה) (?:[א-ת]+ ){0,3}?(?:במתנה|מתנה|שובר(?:י מתנה)?|גיפט)(?! (?:אם|כש|לחצי|ל?חודש))")
 _VOUCHER = rx(r"(?:שובר|שוברים|כרטיס) ?(?:מתנה)?|גיפט")      # "יש לכם שובר מתנה?" שואל אם יש דבר כזה, ועוד לא מה לקנות
 _AGE = rx(r"(?<![א-ת])(?:בת|בן|בני) ה?[א-ת0-9]+(?: ו[א-ת]+)?")
 _HOW_GIVEN = rx(r"איך (?:היא |הוא |הם |הן |זה |את זה |אני )?(?:מקבל|נות|מגיע|עובד|מוסר|מביא|נראה|נראית)|(?:יש|זה|מקבלים) (?:[א-ת]+ )?(?:שובר|כרטיס|מודפס|מעטפה|גיפט)")
@@ -191,6 +192,8 @@ class Service:
         named = [p for p in self._named(text) if p in choices]
         if len(named) == 1:
             return self._propose(named[0], f"{self.line(f'{kind}_open')} {named[0].spoken}.")
+        if "advice" in sig:                                  # "מה את ממליצה לקחת במתנה?": ממליצים, ולא מקריאים לו רשימה
+            return self._recommend_one(self.line(f"{kind}_open"))
         listed = ", ו".join(p.spoken for p in choices[:2])
         return Plan(scripted=f"{self.line(f'{kind}_open')} {listed}.", ask=self.line("choice_which" if len(choices) > 1 else "choice_ok"))
 
@@ -199,6 +202,17 @@ class Service:
         priced = sorted((p for p in self.b.products if p.price and not p.addon), key=lambda p: p.price)
         lasting = [p for p in priced if "חד פעמי" not in p.per]
         return priced if self.s.picking == "gift" else lasting or priced
+
+    def _recommend_one(self, lead: str = "") -> Plan:
+        """הוא שואל מה כדאי לו: דבר אחד, והמחיר שלו."""
+        choices, gift = self._choices(), self.s.picking == "gift"
+        fit = self._fit(sure=True) if gift else self._fit(asked=True)
+        if gift and fit not in choices:                      # מתנה היא לא מנוי חודשי, וגם לא הדבר הכי קטן שיש
+            choices = [p for p in choices if not p.monthly] or choices
+            fit = choices[len(choices) // 2]
+        pick = fit if fit in choices else choices[0]
+        name = pick.name if pick.spoken in self.last_reply or pick.price is None else pick.at      # המחיר באותו משפט, ולא אותו שם פעמיים
+        return self._propose(pick, f"{lead} {self.line('choice_pick', name=name)}".strip())
 
     def _nth(self, text: str, choices: list[Product]) -> Product | None:
         """"השני", "היקר יותר": מתוך מה שאמרנו עכשיו, ולפי הסדר שבו זה נאמר."""
@@ -220,7 +234,8 @@ class Service:
     def _other_size(self, text: str, sig: set[str], one: Product | None) -> Plan | None:
         """"יש משהו גדול יותר?", "זה קצת הרבה": הצעד הבא למעלה, או הכי קטן שיש."""
         choices = sorted(self._choices(), key=lambda p: p.price)
-        bigger = _BIGGER.search(text)
+        finer = FINER.search(text) or SPECIAL.search(text)
+        bigger = _BIGGER.search(text) or finer
         if not bigger and not (_CHEAPER.search(text) or sig & {"obj:price", "cheapest"}) or not choices:
             return None
         told = [p for p in choices if p.spoken in self.last_reply]
@@ -231,13 +246,14 @@ class Service:
             if p is one:                                     # כבר על הכי גדול, והוא מבקש עוד יותר
                 s = self.s
                 s.waiting = "choice"
-                return Plan(scripted=self.line("choice_no_bigger"))
+                return Plan(scripted=self.line("choice_no_finer" if finer else "choice_no_bigger"))
             most = p is alike[-1]
         else:
             p, most = choices[0], True
             if one is p:
                 return None
-        return self._propose(p, f"{self.line(('choice_biggest' if most else 'choice_bigger') if bigger else 'choice_smaller')} {p.spoken}.")
+        up = ("choice_finest", "choice_finer") if finer else ("choice_biggest", "choice_bigger")
+        return self._propose(p, f"{self.line(up[0 if most else 1] if bigger else 'choice_smaller')} {p.spoken}.")
 
     def _collect_choice(self, text: str, sig: set[str]) -> Plan | None:
         s = self.s
@@ -248,6 +264,8 @@ class Service:
             sig = sig - {"question"} | {"yes"}
         if not named and not self._nth(text, self._choices()) and (plan := self._other_size(text, sig, one)):
             return plan
+        if "advice" in sig and not named:
+            return self._recommend_one()
         if {"question", "buy"} <= sig:                       # "איך קונים?", "אז איך עושים את זה": כבר החליט
             if not one:
                 s.waiting = "choice"
