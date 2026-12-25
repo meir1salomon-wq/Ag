@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>סוכן • שיחה מקומית</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ef;color:#112e29;font:18px/1.5 Arial,sans-serif}
+main{width:min(960px,94%);margin:4vh auto}
+header,.line,.meters{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding-bottom:18px;border-bottom:1px solid #cdd8ce}
+b{font-size:25px;letter-spacing:-1px}
+small,.muted{font-size:15px;color:#47635d}
+small:before{content:"";display:inline-block;background:#268566;border-radius:50%;width:9px;height:9px;margin-left:8px}
+h1{margin:24px 0 16px;font-size:clamp(27px,4vw,38px);letter-spacing:-1px}
+.grid{display:grid;grid-template-columns: 4fr 5fr;gap:16px}
+section{background:white;border:1px solid #dfdfd8;border-radius:22px;padding:24px;display:flex;flex-direction:column}
+.panel{background:#103e39;color:#fff;align-items:center}
+select,button{font:inherit;border:0;border-radius:12px;padding:11px;cursor:pointer}
+select{width:100%;color:inherit;background:#25544d;border:1px solid #659187}
+button{background:#c5fa90;width:100%;font-weight:bold;color:#123c32}
+button.end{background:#ffddd8;color:#802e26}
+button:disabled{opacity:.65;cursor:wait}
+#disc{display:grid;place-items:center;width:100px;height:100px;border-radius:50%;margin:32px auto 15px;background:#21534b;color:#ceff9a;box-shadow:0 0 0 9px #194b43}
+#disc.on{background:#c5fa90;color:#103e39}
+#state{font-weight:bold;font-size:23px}
+#tip{font-size:16px;text-align:center;color:#d5e6e1;min-height:3em;margin:7px 0 19px}
+.meters{width:100%;font-size:14px;justify-content:center;margin:14px 0 0;color:#d4e5e3}
+.meter{height:5px;width:25%;background:#406660;border-radius:5px;overflow:hidden}
+i{display:block;height:100%;width:0;background:#c5fa90}
+h2{font-size:21px;margin:0}
+#log{height:335px;overflow:auto;padding:10px 0;scrollbar-width:thin}
+p{margin:12px 0}
+#log div{width:fit-content;max-width:91%;background:#e9f4ef;border-radius:14px 3px 14px 14px;margin:10px 0;padding:9px 15px;white-space:pre-line;overflow-wrap:anywhere}
+#log .user{background:#f3f2ec;border-radius:3px 14px 14px 14px;margin-right:auto}
+strong{display:block;font-size:14px;color:#4d6d62}
+#clear{background:none;color:#22584b;text-decoration:underline;font-size:15px;width:auto;padding:4px}
+#time{padding-top:10px;border-top:1px solid #e8ecea}
+footer{margin-top:16px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}main{margin:15px auto}#log{height:220px}#disc{margin-top:20px;width:75px;height:75px}section{padding:18px}h1{margin:12px 0}}
+</style>
+<main>
+<header><b>סוכן <span lang="en" style="font-weight:400">Lite</span></b><small>פועל על המחשב הזה</small></header>
+<h1>שיחת ניסיון בעברית</h1>
+<div class="grid">
+<section class="panel">
+<select id="business" aria-label="בחירת עסק"><option value="voice">סוכן · הדגמה לבעל עסק</option><option value="studio">סטודיו ליבה · שיעורי פילאטיס</option><option value="shop">צליל קרוב · חנות אוזניות</option></select>
+<div id="disc"><svg width="44" height="44" viewBox="0 0 48 48" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"><rect x="17" y="5" width="14" height="25" rx="7"/><path d="M10 22a14 14 0 0 0 28 0M24 36v7M17 43h14"/></svg></div>
+<div id="state" role="status">מוכנים לשיחה</div>
+<p id="tip">אשרו גישה למיקרופון והמתינו לברכה. כדאי להשתמש באוזניות כדי למנוע הד.</p>
+<button id="toggle">התחלת שיחה</button>
+<div class="meters">מיקרופון <span class="meter"><i></i></span> סוכנת <span class="meter"><i></i></span></div>
+</section>
+<section>
+<div class="line"><h2>מה נאמר בשיחה</h2><button id="clear">ניקוי</button></div>
+<div id="log" role="log"></div>
+<div id="time" class="muted">זמן התגובה יופיע אחרי התשובה הראשונה</div>
+</section>
+</div>
+<footer class="muted">הדגמה מקומית עם עסקים לדוגמה. אין חיוג, הקלטה או ביצוע הזמנות בפועל. התמלול מוצג בחלון הזה בלבד ועלול להכיל טעויות.</footer>
+</main>
+<script type="module">
+import {VoiceCall} from "/static/js/call.js";
+const $ = id => document.getElementById(id);
+const toggle=$("toggle"), business=$("business"), log=$("log"), state=$("state"), tip=$("tip");
+const meters=document.querySelectorAll("i");
+let call, error;
+function reset() {
+  log.replaceChildren();
+  $("time").textContent="זמן התגובה יופיע אחרי התשובה הראשונה";
+  if (!call) {
+    const hint=document.createElement("p");
+    hint.className="muted";
+    hint.textContent=business.value==="voice" ? "נסו לשאול ״איך את עוזרת לעסק שלי?״ או ״כמה שיחות אפשר לנהל במקביל?״" : business.value==="shop" ? "אפשר להתחיל בשאלה ״כמה עולות אוזניות משרד?״" : "אפשר להתחיל בשאלה ״כמה עולה שיעור ניסיון?״";
+    log.append(hint);
+  }
+}
+business.onchange=$("clear").onclick=reset;
+reset();
+function event(e) {
+  if (e.kind==="state") state.textContent=({speaking:"הסוכנת מדברת",listening:"מקשיבה לך",thinking:"מכינה תשובה"})[e.state];
+  if (e.kind==="timing") $("time").textContent="זמן עד לתשובה קולית כ־"+(e.answer??e.wait)+" שניות";
+  if (e.kind==="audio_gap") tip.textContent="חלק מהשמע אבד. כדאי לחזור על המשפט האחרון.";
+  if (e.kind==="error") error=e.text;
+  if (e.kind==="customer" || e.kind==="agent") {
+    const row=document.createElement("div"),label=document.createElement("strong");
+    if(e.kind==="customer") row.className="user";
+    label.textContent=row.className?"אני":"הסוכנת";
+    row.append(label,e.text); log.append(row);log.scrollTop=log.scrollHeight;
+  }
+  if (e.kind==="closed") {
+    state.textContent=error?"השיחה לא נפתחה":"השיחה הסתיימה";
+    tip.textContent=error||"אפשר לבחור עסק ולנסות שוב.";
+    call=null;toggle.disabled=business.disabled=false;
+    toggle.textContent="התחלת שיחה";toggle.className=$("disc").className="";
+    meters.forEach(m=>m.style.width="0%");
+  }
+}
+toggle.onclick=async()=>{
+  if(call){call.finish();return;}
+  error="";toggle.disabled=business.disabled=true;
+  state.textContent="פותחת מיקרופון…";
+  const instance=call=new VoiceCall({business:business.value},event,(ch,v)=>{meters[ch].style.width=Math.min(100,v*100)+"%";});
+  reset();
+  try {
+    await instance.start();
+    if(instance.done)return;
+    toggle.disabled=false;toggle.className="end";toggle.textContent="סיום שיחה";
+    $("disc").className="on";state.textContent="מתחברת…";
+    tip.textContent="אפשר לדבר כרגיל וגם לקטוע את הסוכנת באמצע משפט.";
+  }catch(e){error=e.message; if(instance.done)event({kind:"closed"});else instance.finish();}
+};
+window.addEventListener("pagehide",()=>call?.finish());
+</script>
+</html>
