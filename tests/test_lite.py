@@ -118,3 +118,20 @@ async def test_price_question_with_dropped_syllable():
         c.opening()
         assert "60" in await answer(c, "שלום, כמה על השיעור ניסיון")
         assert "price_question" not in c.director._detect("כמה אנשים בשיעור ניסיון")
+
+
+@pytest.mark.parametrize(("heard", "expected"), [
+    ("איך התעוזרת לעסק שלי", "אוזניות"),
+    ("איך אתה עוזרת לאסק שלי?", "אוזניות"),
+    ("כמה שיחות אפשר לנהן ומקביל", "לשיחה אחת"),
+])
+async def test_demo_handles_noisy_microphone_questions(heard, expected):
+    with closing(Store()) as store:
+        c = lite.demo("voice", store)
+        c.strict = True
+        c.opening()
+        assert expected in await answer(c, heard)
+        assert c.history[-2]["content"] == heard
+        assert not c.director.know.exact("כמה שיחות לא לנהן ומקביל")
+        assert not c.director.know.exact("איך התעוזרת לעסק 123 שלי")
+        assert not store.tickets()

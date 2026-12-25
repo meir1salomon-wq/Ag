@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import webbrowser
 from contextlib import closing
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import httpx
@@ -19,6 +21,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .audio.vad import Vad
 from .brain.business import load
 from .brain.conversation import Conversation
+from .brain.knowledge import Knowledge
 from .brain.said import said
 from .server.web import STATIC, WebTransport
 from .setup import HUB, _digest, _fetch
@@ -58,11 +61,32 @@ async def prepare(folder: Path):
             print()
 
 
+class DemoFAQ(Knowledge):
+    """Tolerate a few mistranscribed letters only for the informational voice-agent demo."""
+
+    def exact(self, question: str) -> str:
+        if answer := super().exact(question):
+            return answer
+        text = question.strip(" .?!")
+        if not 18 <= len(text) <= 70 or not re.fullmatch(r"(?:איך|כמה|מה) [א-ת ]+", text):
+            return ""
+        if set(text.split()) & {"לא", "אל", "בלי", "אין", "רק", "אבל", "ביטול", "אסור"}:
+            return ""
+        # A fuzzy match can only return a written FAQ answer, never alter the
+        # transcript, approve an order, pick a product or collect contact data.
+        matches = {reply for _, _, reply, prompt in self.faq
+                   if text.split()[0] == prompt.split()[0] and SequenceMatcher(None, text, prompt).ratio() >= 0.92}
+        return matches.pop() if len(matches) == 1 else ""
+
+
 def demo(name: str, store: Store):
     business = load(ROOT / DEMOS[name])
     business.compliance["recording"] = False
     business.agent.voice = "noa"
-    return Conversation(business, None, store, channel="web")
+    conv = Conversation(business, None, store, channel="web")
+    if name == "voice":
+        conv.director.know = DemoFAQ(business.facts(), business.faq, business.policies)
+    return conv
 
 
 def create(stt, mouth):
