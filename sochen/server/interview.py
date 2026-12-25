@@ -99,7 +99,7 @@ def _cards(k: Kind, data: Data) -> list[Card]:
                hint="משפט או שניים, כמו בטלפון. הסוכן יגיד את זה מילה במילה.", eg=k.pitch),
         _place(k), _services(k, data), _delivery(k), _hours(k, book)]
     asks = [_customer(f"ask:{_key(a['q'])}", a["q"], a.get("eg", "")) for a in k.asks]
-    topics = [_customer(t, TOPICS[t]["q"], TOPICS[t]["eg"]) for t in k.topics or _DEFAULT if t not in ("hours", "location")]
+    topics = [_customer(t, TOPICS[t]["q"], k.examples.get(t, TOPICS[t]["eg"])) for t in k.topics or _DEFAULT if t not in ("hours", "location")]
     objections = {key: _paths(f"arg:{key}", ask, [{"key": f"arguments.{key}", "type": "long", "rows": 2, "label": "התשובה שלך"}], (f"arguments.{key}",), quote=quote,
                               hint="עובדה אחת אמיתית. הסוכן לא מתווכח, הוא רק מספר.", eg=k.arguments.get(key, "")) for key, (quote, ask) in _ARGUMENTS.items() if key in (k.arguments or ("price", "trust"))}
     rest = [_need(n) for n in k.needs]

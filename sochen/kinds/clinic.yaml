@@ -42,3 +42,7 @@ arguments:
   trust: המטפלים שלנו עם תעודה וניסיון של שנים, ורוב המטופלים מגיעים בהמלצה.
   tried_before: מי שכבר ניסה מקום אחר מקבל אצלנו בדיקה מחדש, ולא ממשיכים מאותו מקום.
 topics: [insurance, cancel_rules, late, bring, license, pay_how, invoice, parking, access, home_visit, kids]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  bring: "הפניה או צילומים, אם יש, ובגדים נוחים."
+  license: "כן, כל המטפלים אצלנו עם תעודה ממשרד הבריאות."
+  home_visit: "כן, באזור תל אביב, בתוספת תשלום."

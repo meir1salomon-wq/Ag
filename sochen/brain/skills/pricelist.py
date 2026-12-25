@@ -125,7 +125,7 @@ class PriceList:
         s = self.s
         if "price_question" not in sig or s.mode not in ("", "sales", "service") or s.leaving or sig & {"cancel", "billing", "problem", "discount", "obj:competitor"}:
             return None
-        how, what = priced_thing(text)
+        _, what = priced_thing(text)
         if not what or len(what.split()) > 5 or self._by_quote_named(what) or self._thing_now(what) or self._by_the_head(what):
             return None
         words = [(w, t[0]) for w in re.findall(r"[א-ת]{2,}|[A-Za-z]{2,}", what) if (t := tokens(w)) and not number_words(w)]
@@ -147,7 +147,7 @@ class PriceList:
         elif self._price_told(text):
             return None
         else:
-            answer = self._unknown(text, self.line("price_other", asked=f"{how} {what}"))
+            answer = self._unknown(text, self.line("price_other", what=what))
         if self._drafting():
             if s.tries.get(s.waiting or ""):                 # הוא שאל, ולא סירב לענות
                 s.tries[s.waiting] -= 1

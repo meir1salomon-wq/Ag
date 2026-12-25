@@ -48,3 +48,6 @@ arguments:
   price: מקבלים הערכת מחיר לפני כל טיפול, ולא עושים שום דבר בלי אישור.
   trust: אותה רופאה מלווה את החיה לאורך השנים ומכירה אותה.
 topics: [home_visit, insurance, cancel_rules, parking, pay_how, hours]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  insurance: "כן, נותנים קבלה ומסמכים לביטוח של החיה."
+  home_visit: "כן, בתיאום מראש ובתוספת תשלום."

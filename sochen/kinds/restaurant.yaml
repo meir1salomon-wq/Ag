@@ -39,4 +39,6 @@ asks:
     written: "שומרים את ה(?:שולחן|מקום)|איחור|מאחרים"
 arguments:
   price: הכול מתבשל אצלנו באותו יום, ובעסקית מקבלים ארוחה שלמה עם שתייה.
-topics: [cancel_rules, late, parking, kosher, vegan, kids, delivery, menu, events, access, pets, pay_how]
+topics: [cancel_rules, parking, kosher, vegan, kids, delivery, menu, events, access, pets, pay_how]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  cancel_rules: "אפשר לבטל עד ארבע שעות לפני, בלי חיוב."

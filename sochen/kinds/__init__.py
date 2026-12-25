@@ -33,6 +33,7 @@ class Kind:
     leaving: dict[str, str] = field(default_factory=dict)    # הטבות לדוגמה למי שרוצה לעזוב
     problems: list[dict] = field(default_factory=list)       # תקלות שאפשר לפתור בטלפון, עם הצעדים
     topics: list[str] = field(default_factory=list)          # אילו שאלות מתוך topics.yaml נפוצות כאן, לפי הסדר
+    examples: dict[str, str] = field(default_factory=dict)   # תשובה לדוגמה לשאלה כזאת, כשהדוגמה הכללית לא מתאימה לענף
 
 
 @cache

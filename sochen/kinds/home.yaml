@@ -49,3 +49,6 @@ problems:
     steps:
       - {id: tap, do: "הדבר הראשון הוא לסגור את הברז הראשי של הדירה.", check: "המים נעצרו?", help: "הוא בדרך כלל ליד הדלת, בארון המונים בחדר המדרגות או מתחת לכיור.", next: escalate}
 topics: [warranty, installments, pay_how, invoice, license, seniority]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  license: "כן, כל הטכנאים שלנו מוסמכים."
+  warranty: "שנה על העבודה ועל החלקים."

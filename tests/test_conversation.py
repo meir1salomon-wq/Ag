@@ -45,7 +45,7 @@ def test_price_is_always_answered(studio):
 
 def test_invented_discount_never_leaves_the_mouth(studio):
     c = studio("יש לנו עכשיו הנחה של 30 אחוז. בואי נקבע.", "מעולה, אפשר להתחיל בשיעור ניסיון.")
-    reply = c.say("אני מחפשת משהו שיעשה לי טוב לגוף ולנפש אחרי תקופה לא קלה")
+    reply = c.say("אני מטפסת על קירות, זה התחביב הכי גדול שלי")
     assert "הנחה" not in reply and "30" not in reply
     assert c.c.violations[0]["kind"] in ("deal", "number")
     assert "תיקון חשוב" in c.llm.calls[1][-1]["content"]

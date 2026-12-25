@@ -100,3 +100,5 @@ problems:
           את אותו תקע שהוצאנו, פשוט מחזירים לשקע. אחרי שתי דקות פותחים אתר כלשהו, ורואים אם זה זריז יותר.
         next: escalate
 topics: [cancel_rules, pay_how, invoice, site]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  cancel_rules: "אפשר להתנתק בכל רגע, בלי קנס."

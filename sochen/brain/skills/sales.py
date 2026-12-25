@@ -270,6 +270,12 @@ class Sales:
             return Plan(scripted=say, ask=more) if more else None
         if not q:
             return None
+        if sig & {"life:split", "life:hard", "life:loss", "life:reserve"} and "question" not in sig and not need:      # מילה אנושית (_react), ושאלה קצרה. לא חוקרים
+            if "life:loss" in sig:                              # לא מוכרים עכשיו, ולא שואלים את שאלות הבירור
+                s.asked.pop()
+                s.asking = ""
+                return Plan(scripted=self.line("after_loss"))
+            return Plan(scripted=self.fill(q))
         if how:
             fresh = [x for x in need if x not in s.used_needs][:1]
             s.used_needs += fresh
@@ -427,7 +433,7 @@ class Sales:
         needed = min(2, len(self.b.discovery))
         if self._learned_so_far() >= needed or len(s.asked) > needed:
             return ""
-        rest = self._left_out()
+        rest, first = self._left_out(), not s.asking        # בלי שאלה קודמת, "ויש תאריך...?" נשמע כמו המשך של כלום
         for q in self.b.discovery:
             if q in s.asked:
                 continue
@@ -438,7 +444,7 @@ class Sales:
                 s.learned.append((q, text.strip()))
                 continue
             if left := self._open(q):
-                s.asking = joined([rest, *parts(left)][:2]) if rest else left
+                s.asking = joined([rest, *parts(left)][:2]) if rest else led(left) if first and left == q else left
                 return s.asking
             s.learned.append((q, next((x.strip() for x in self.said if self._open(q, [x]) != q), text.strip())))
             if self._learned_so_far() >= needed:
@@ -456,7 +462,8 @@ class Sales:
         all_said = " . ".join(said)
         told = set(tokens(all_said)) - set(tokens(f"{question} {self.b.category}")) - COMMON
         known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else {"named"} if told & self._named_by else set()
-        if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(all_said):
+        stated = " . ".join(c for x in said for c in re.split(r"(?<=[.,!?])\s+", x) if not signals.is_question(c))      # "צריך להביא משהו?" לא סיפר למה הוא פונה
+        if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(stated):
             known.add("why")
         return still_open(question, said, self.now(), self._things, known)
 

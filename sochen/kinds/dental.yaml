@@ -44,3 +44,5 @@ arguments:
   price: מקבלים את כל המחירים בכתב מראש, ואין הפתעות באמצע הטיפול.
   trust: אנחנו מרפאה משפחתית כבר עשרים שנה, ואצלנו אותו רופא מלווה אותך לאורך כל הטיפול.
 topics: [insurance, cancel_rules, installments, parking, access, license, hours, pay_how]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  license: "כן, לכל הרופאים אצלנו יש רישיון ממשרד הבריאות."

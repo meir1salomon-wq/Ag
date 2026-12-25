@@ -46,3 +46,6 @@ arguments:
   price: בפגישה אחת מבינים איפה זה עומד ומה הסיכוי, לפני שמוציאים סכום גדול.
   trust: המשרד קיים שמונה עשרה שנה, ועורך הדין שפוגש אותך הוא זה שמטפל בתיק.
 topics: [bring, cancel_rules, pay_how, installments, parking, access, seniority]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  bring: "תעודת זהות, וכל מסמך או מכתב שקשור לעניין."
+  installments: "כן, אפשר לפרוס את שכר הטרחה לתשלומים."

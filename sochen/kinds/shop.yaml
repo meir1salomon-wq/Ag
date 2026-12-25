@@ -24,3 +24,5 @@ arguments:
   trust: אפשר לקבל, לנסות ולהחזיר תוך שבועיים אם זה לא זה.
   competitor: כדאי לבדוק שם אם המשלוח והאחריות בפנים. אצלנו זה המחיר הסופי.
 topics: [warranty, installments, pay_how, invoice, gift_card, photos]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  photos: "כן, יש באתר שלנו תמונות של כל המוצרים."

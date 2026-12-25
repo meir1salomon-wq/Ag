@@ -55,4 +55,8 @@ arguments:
   price: המחיר כולל את כל החומרים והתוכנות, ואפשר לשלם בתשלומים.
   trust: כל המורים עובדים במקצוע, ואפשר לבוא לשיעור פתוח לפני שמחליטים.
   busy_life: לומדים בערב, ומי שמפסיד משלים בהקלטה.
-topics: [installments, cancel_rules, missed, age, parking, access, bring, seniority, pay_how]
+topics: [installments, cancel_rules, age, parking, access, bring, seniority, pay_how]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  bring: "מחשב נייד. מי שאין לו, יש אצלנו מחשבים בכיתה."
+  age: "מגיל שמונה עשרה."
+  cancel_rules: "עד שבוע לפני שהקורס נפתח מקבלים את כל הכסף בחזרה."

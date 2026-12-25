@@ -1,7 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import pytest
 
+from sochen.brain.calendar import when_phrase
 from sochen.hebrew.parse import find_email, find_name, find_phone, find_when
 from sochen.hebrew.turns import COMPLETE, INCOMPLETE, completeness, is_backchannel, is_noise
 
@@ -100,9 +101,38 @@ def test_several_possible_days(text, days, never):
 def test_loose_ways_to_name_an_hour():
     assert find_when("אחרי העבודה, משהו כמו שש", NOW).hour == 18
     assert find_when("לקראת חמש", NOW).hour == 17
-    assert find_when("אחרי העבודה", NOW).part == (17, 21)
+    assert find_when("אחרי העבודה", NOW).part == (17, 22) and find_when("אחרי העבודה", NOW).window == "אחרי העבודה"
     assert set(find_when("שני או חמישי בערב", NOW, bare=True).days) == {0, 3}
     assert find_when("אני פנויה רק בימי שלישי", NOW).day.weekday() == 1
+
+
+@pytest.mark.parametrize("said,heard,fits,not_fits", [
+    ("רק אחרי חמש", "אחרי חמש", "17:30", "17:00"), ("אחרי שש בערב", "אחרי שש בערב", "19:00", "09:00"),
+    ("אני עובדת עד חמש", "אחרי חמש", "17:30", "17:15"), ("אני עובדת כל יום עד שמונה", "אחרי שמונה", "20:30", "08:30"),
+    ("אני מסיימת לעבוד בארבע", "אחרי ארבע", "16:30", "16:00"), ("אני חוזר הביתה בשש", "אחרי שש", "18:30", "18:00"),
+    ("יש לי ישיבה עד שתיים", "אחרי שתיים", "14:30", "14:00"), ("משתיים והלאה", "משתיים והלאה", "14:00", "13:30"),
+    ("לא לפני תשע", "מתשע והלאה", "09:00", "08:30"), ("אני לא יכולה לפני חמש", "מחמש והלאה", "17:00", "16:30"),
+    ("לפני עשר בבוקר", "לפני עשר בבוקר", "09:30", "10:00"), ("לא אחרי שש", "לפני שש", "17:30", "18:30"),
+    ("אני חייבת לצאת בארבע", "לפני ארבע", "15:00", "16:00"), ("אני צריכה לאסוף את הילדים ב-4", "לפני ארבע", "15:00", "16:30"),
+    ("בין חמש לשבע", "בין חמש לשבע", "18:00", "16:30"), ("מ-9 עד 12", "בין תשע לשתים עשרה", "11:00", "14:00"), ("בחמש או בשש", "בחמש או בשש", "18:00", "19:00"),
+    ("לפני הצהריים", "לפני הצהריים", "11:00", "13:00"), ("מחמש בערך", "מחמש והלאה", "18:00", "16:00")])
+def test_a_window_of_hours_is_not_one_hour(said, heard, fits, not_fits):
+    """"רק אחרי חמש": לא מציעים את חמש, ולא קובעים אותה."""
+    w = find_when(said, NOW, bare=True)
+    at = [datetime.combine(NOW.date(), time.fromisoformat(x)) for x in (fits, not_fits)]
+    assert w.hour is None and when_phrase(w, NOW) == heard and [w.matches(x) for x in at] == [True, False]
+
+
+@pytest.mark.parametrize("said", ["הוא בן 5", "היא בת שבע", "יש לי שני ילדים", "3 ילדים", "קומה 4", "דירה 7", "אנחנו 5", "אחרי שלוש שנים", "אחרי 3 שיעורים", "עד 15 אנשים",
+                                  "עד 2 מיליון", "תוך עשר דקות", "אתם פתוחים עד שמונה?", "ארבע מדרגות"])
+def test_a_number_of_something_is_not_an_hour(said):
+    assert not find_when(said, NOW, bare=True)
+
+
+def test_a_window_joins_the_day_and_gives_way_to_an_hour():
+    assert when_phrase(find_when("מחר אחרי ארבע", NOW), NOW) == "מחר אחרי ארבע"
+    assert find_when("אני עובדת עד חמש, אפשר בשש?", NOW).hour == 18
+    assert find_when("מחר בבוקר אחרי תשע", NOW).part == (9.01, 12)
 
 
 def test_i_will_read_is_not_a_name():

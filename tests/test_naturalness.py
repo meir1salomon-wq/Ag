@@ -29,9 +29,9 @@ def test_life_moments_are_noticed(text, moment):
 
 
 def test_nobody_is_sold_to_in_mourning(studio):
-    c = studio("קחי את הזמן, אין לחץ.")
+    c = studio()
     said = c.say("אבא שלי נפטר לפני שבוע ואני צריכה לעשות משהו בשביל עצמי")
-    assert says(said, "lead_loss") and "לא למכור עכשיו" in c.note
+    assert says(said, "lead_loss") and says(said, "after_loss") and "₪" not in said and not c.llm.calls      # ברגע כזה לא מאלתרים
     assert says(c.say("תודה, ביי"), "bye_loss")
 
 

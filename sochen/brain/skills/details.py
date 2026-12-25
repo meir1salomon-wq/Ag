@@ -46,6 +46,7 @@ _DIARY = rx(r"(?<![א-ת])(?:אבדוק|לבדוק|נבדוק|אסתכל|להס�
 _NOT_THEN = rx(r"(?:זה |השעה |היום הזה |המועד )?(?:לא|פחות) (?:מסתדר|נוח|יכולה?|אוכל|פנויה?)(?![א-ת])|לא (?:טוב|מתאים) לי (?:ה?שעה|ה?יום|הזמן|אז)|התבלבלתי|(?:יש לי|נזכרתי ש) (?:משהו|פגישה|עבודה|תור|אירוע)")
 _CHANGE = rx(r"(?<![א-ת])(?:יש|אפשר|אולי|פנוי|מה עם)(?![א-ת])|במקום|להזיז|לשנות|לדחות|להקדים|בעצם|עדיף|לא יכולה?|לא (?:מסתדר|מתאים|נוח)|אחר(?:ת)?(?![א-ת])")
 ENDS = rx(r"(?<![א-ת])(?:נגמרת?|מסתיימת?|פגה?|מתחדשת?|מתחתנים|נכנסים|יוצאים|עוברים|טסים|התחילה?|קרה)(?![א-ת])")      # "נגמר לי בסוף החודש" הוא לא מועד לפגישה
+_IS_THERE = rx(r"יש (?:(?:לכם|אצלכם|לך|עוד|אולי|במקרה|בכלל) )*(?:מקום|מקומות|משהו|שולחן|שולחנות|תור|תורים|פנוי)|פנוי")
 _SET_IT = rx(r"(?<![א-ת])(?:ת?קבעי?|ת?קבעו|תרשמ[יו]?|תרשום|תשימ[יו]?|תשים|תעביר[יו]?|נקבע|לקבוע)(?![א-ת])")      # "תקבע לי לשבוע הבא", אחרי שכבר נרשם מועד
 _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
@@ -564,9 +565,9 @@ class Details:
                 p.day = None
             p.days -= when.never
             if when.hour is not None:
-                p.hour, p.minute, p.part = when.hour, when.minute, when.part
+                p.hour, p.minute, p.part, p.window = when.hour, when.minute, when.part, ""
             elif when.part:
-                p.part, p.hour, p.minute = when.part, None, 0
+                p.part, p.window, p.hour, p.minute = when.part, when.window, None, 0
         return p
 
     def _offer_slots(self, text: str, sig: set[str]) -> Plan:
@@ -577,13 +578,23 @@ class Details:
             plan.scripted = f"{told} {plan.scripted}"
             return plan
         fresh = cal.likely(find_when(text, now, bare=s.waiting == "slot" or "when" in sig))
+        if fresh and fresh.out_by and fresh.part:                # "אני חייבת לצאת בארבע": צבע של שעה וחצי מתחיל עד שתיים וחצי
+            fresh.part = (fresh.part[0], fresh.part[1] - cal.minutes / 60 + 0.01)
         if "when" in sig and "vacancy" not in sig and not fresh and not s.slots and not signals.is_question(text):
             s.waiting = "slot"                                  # "אחרי שבעלי חוזר": לא מנחשים מתי זה, שואלים
             return Plan(scripted=self._when())
         when = self._prefer(fresh)
+        closed, told = bool(fresh) and not self._too_far() and not cal.covers(now, when), s.tries.get("closed")
+        if closed and told and when.day and not (fresh.day or fresh.days or fresh.week_offset):      # כבר שמע שבשישי בערב סגור. "בין שמונה לתשע" הוא ביום אחר
+            when.day, when.name = None, ""
+            closed = not cal.covers(now, when)
+        if closed:
+            s.tries["closed"] = 1
         if self.b.calendar.get("people") and s.people == 1 and not s.tries.get("people"):      # מסעדה, סדנה: בלי זה אי אפשר לדעת איפה יש מקום
             s.tries["people"], s.waiting = 1, "people"
-            return Plan(scripted=self.line("ask_people"))
+            if closed:                                          # קודם אומרים שסגור, ולא אחרי שהוא סיפר כמה יהיו
+                return Plan(scripted=self.line("slot_closed_ask", when=when_phrase(when, now)))
+            return Plan(scripted=self.line("ask_people_room" if _IS_THERE.search(text) else "ask_people_first" if s.turn <= 1 else "ask_people"))
         if ask := self._which_service():                        # תספורת היא חצי שעה וצבע שעה וחצי: בלי זה אי אפשר לדעת איפה יש מקום
             s.tries["service"], s.waiting = s.turn, "service"
             return Plan(scripted=ask)
@@ -601,8 +612,8 @@ class Details:
         said = when_phrase(fresh, now) if fresh and not missed and fresh.hour is None else ""
         if said:                                                # "רק בערב" ← "בערב, אין בעיה. יש לי מחר בשש..."
             return Plan(scripted=f"{self.line('slot_heard', when=said)} {self._options(heard=fresh)}")
-        if missed and not cal.covers(now, fresh):
-            lead = self.line("slot_closed", when=when_phrase(fresh, now))
+        if missed and closed:
+            lead = self.line("slot_open_calm") if told else self.line("slot_closed", when=when_phrase(when, now))
         elif missed and not cal.starts(now, fresh):
             return Plan(scripted=f"{self.line('slot_near', when=when_phrase(fresh, now))} {self._options(heard=When(day=fresh.day))}")
         else:
@@ -660,11 +671,19 @@ class Details:
         p = self.s.pref
         return self.line("slot_free_day" if p and not p.day and (p.hour is not None or p.part) else "slot_free")
 
+    def _as_called(self, said: str, slot: Slot) -> str:
+        """מי שאמר "שישי" ישמע "ביום שישי", גם כשזה מחרתיים."""
+        p, day = self.s.pref, slot.start.date()
+        return said.replace(day_phrase(day, self.now().date()), p.name, 1) if p and p.name and p.day == day else said
+
+    def _slot_said(self, slot: Slot, heard: When | None = None) -> str:
+        return self._as_called(phrase(slot, self.now(), heard), slot)
+
     def _options(self, key: str = "slot_two", heard: When | None = None) -> str:
         s, now = self.s, self.now()
         if len(s.slots) < 2:
-            return self.line("slot_one", a=phrase(s.slots[0], now, heard))
-        a, b = pair(s.slots[0], s.slots[1], now, heard)
+            return self.line("slot_one", a=self._slot_said(s.slots[0], heard))
+        a, b = (self._as_called(x, slot) for x, slot in zip(pair(s.slots[0], s.slots[1], now, heard), s.slots, strict=False))
         return self.line(key, a=a, b=b)
 
     def _collect_slot(self, text: str, sig: set[str]) -> Plan | None:
@@ -706,7 +725,7 @@ class Details:
             return self._offer_slots(text, sig)
         if s.slots and "question" not in sig and not s.tries.get("hold") and _DIARY.search(text) and not s.moving:      # "אני אבדוק את השעות, תודה": שומרים בינתיים, בלי שום סיכון מצידו
             s.tries["hold"], s.slots, hours = s.turn, s.slots[-1:], self.b.calendar.get("cancel_hours")
-            return Plan(scripted=self.line("slot_hold" if hours else "slot_hold_plain", a=phrase(s.slots[0], now), hours=f"{float(hours or 0):g}"))
+            return Plan(scripted=self.line("slot_hold" if hours else "slot_hold_plain", a=self._slot_said(s.slots[0]), hours=f"{float(hours or 0):g}"))
         if s.tries.get("hold") == s.turn - 1 and not sig & {"yes", "buy"} and ("no" in sig or any(k.startswith("obj:") for k in sig) or _DIARY.search(text)):
             return self._ask("callback", self.line("slot_later"))
         if any(k.startswith("obj:") for k in sig):
@@ -719,7 +738,7 @@ class Details:
             return Plan(scripted=self._when())
         if (sig & {"yes", "buy"} or THANKS_ONLY.match(text)) and len(s.slots) > 1:      # "כן" לשתי שעות: לא שואלים שוב "או או", מציעים אחת. עוד "כן" קובע
             s.slots = s.slots[:1]
-            return Plan(scripted=self.line("slot_sure", a=phrase(s.slots[0], now)))
+            return Plan(scripted=self.line("slot_sure", a=self._slot_said(s.slots[0])))
         if "no" in sig or _NO_SLOT.search(text):
             if s.tries.get("before_bye"):                       # כבר נפרד פעם אחת, והזכרנו לו. די
                 return self._goodbye(sig)
@@ -756,7 +775,7 @@ class Details:
         if s.name and s.phone:
             return self._after_details()
         what = f"{self._what()}, " if s.people > 1 else ""      # "שולחן לחמישה, היום בשמונה": אומרים את המספר, כדי שיוכלו לתקן
-        return self._ask("phone" if s.name else "name", self.line("slot_saved_for" if what else "slot_saved", a=f"{what}{phrase(slot, self.now())}"))
+        return self._ask("phone" if s.name else "name", self.line("slot_saved_for" if what else "slot_saved", a=f"{what}{self._slot_said(slot)}"))
 
     def _rebook(self, when: When | None) -> Plan:
         """הלקוח רוצה מועד אחר. הקודם נשאר שמור עד שבוחרים."""

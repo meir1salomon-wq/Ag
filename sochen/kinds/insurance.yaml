@@ -49,3 +49,5 @@ leaving:
   unhappy: אפשר שמנהל הסוכנות יעבור איתך אישית על מה שקרה.
   policy: הביטול נכנס לתוקף ביום שמבקשים, ומקבלים החזר על הימים שנשארו.
 topics: [pay_how, installments, hours, seniority, license]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  license: "כן, לכל הסוכנים אצלנו יש רישיון."

@@ -66,3 +66,7 @@ problems:
       - {id: jump, do: "זה נשמע כמו מצבר ריק. אפשר להניע בכבלים מרכב אחר, ואז לנסוע ישר אלינו.", check: "יש לידך מישהו עם כבלים?", next: escalate}
       - {id: gear, do: "כדאי לוודא שההילוך בפארק, ולנסות שוב עם הרגל על הברקס.", check: "הוא מניע עכשיו?", next: escalate}
 topics: [warranty, insurance, installments, cancel_rules, home_visit, hours, seniority, pay_how]
+examples:                                                # כשהדוגמה הכללית לא מתאימה לענף הזה
+  insurance: "כן, אנחנו עובדים עם כל חברות הביטוח."
+  warranty: "שלושה חודשים על העבודה, ושנה על החלקים."
+  home_visit: "כן, אפשר להזמין גרר, בתוספת תשלום."

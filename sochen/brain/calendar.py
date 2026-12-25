@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from statistics import mode
 
 from ..hebrew.holidays import eve, holiday
 from ..hebrew.numbers import MASC, cardinal, clock, day_part
@@ -46,7 +47,7 @@ def day_phrase(d: date, today: date) -> str:
 
 def phrase(slot: Slot, now: datetime, heard: When | None = None) -> str:
     """"מחר בעשר בבוקר", "ביום ראשון בחמש וחצי אחר הצהריים". מה שהרגע נאמר (``heard``) לא נאמר שוב: "ביום ראשון, אין בעיה. יש בשש"."""
-    hour = f"ב{clock(slot.start.hour, slot.start.minute, with_part=not (heard and heard.part))}"
+    hour = f"ב{clock(slot.start.hour, slot.start.minute, with_part=not (heard and heard.part and not heard.window))}"
     return hour if heard and heard.day == slot.start.date() else f"{day_phrase(slot.start.date(), now.date())} {hour}"
 
 
@@ -55,7 +56,7 @@ def pair(a: Slot, b: Slot, now: datetime, heard: When | None = None) -> tuple[st
     one, two = phrase(a, now, heard), phrase(b, now, heard)
     if a.start.date() != b.start.date():
         return one, two
-    two = phrase(b, now, When(day=b.start.date(), part=heard.part if heard else None))
+    two = phrase(b, now, When(day=b.start.date(), part=heard.part if heard and not heard.window else None))
     part = day_part(a.start.hour)
     if part and part == day_part(b.start.hour) and one.endswith(part):
         one = one[: -len(part)].rstrip()
@@ -78,6 +79,8 @@ def when_phrase(w: When, now: datetime) -> str:
     out = [w.said] if w.said else [w.name or day_phrase(w.day, now.date())] if w.day else ["בשבוע הבא"] if w.week_offset else []
     if w.hour is not None:
         out.append(f"ב{clock(w.hour, w.minute)}")
+    elif w.window:
+        out.append(w.window)
     elif w.part:
         out.append({4: "מוקדם בבוקר", 7: "בבוקר", 12: "בצהריים", 15: "אחר הצהריים", 17: "לקראת ערב", 18: "בערב", 20: "בלילה"}[w.part[0]])
     return " ".join(out)
@@ -89,7 +92,11 @@ def when_due(w: When, now: datetime) -> datetime:
     if w.days and not w.day:
         day = next(d for i in range(1, 8) if (d := now.date() + timedelta(days=i)).weekday() in w.days)
     hour = w.hour if w.hour is not None else (w.part[0] if w.part else 10)
-    due = datetime.combine(day, time(hour, w.minute))
+    if w.window and hour < 8:                                  # "לפני שתיים": משעה שכבר נעים להתקשר בה
+        hour = 9
+    due = datetime.combine(day, time(int(hour), w.minute or (30 if hour % 1 >= 0.5 else 0)))
+    if due <= now and w.window and w.part and day == now.date() and now.hour + 1 < w.part[1]:
+        return (now + timedelta(minutes=30)).replace(second=0, microsecond=0)
     if due <= now:
         due = now + timedelta(hours=2) if w.hour is None and not w.part else due + timedelta(days=1)
     return due.replace(second=0, microsecond=0)
@@ -274,6 +281,16 @@ class Calendar:
             other = when.hour - 12 if when.guess else when.hour + 12
             if not any(a.hour <= when.hour < b.hour for a, b in days) and any(a <= time(other, when.minute) < b for a, b in days):
                 when.hour = other
+        if when and when.window and when.guess and when.part:      # "אחרי שמונה" במסעדה שנפתחת בצהריים, או במספרה שנפתחת בתשע, הוא שמונה בערב
+            a, b = when.part
+            days = [r for name, r in self.hours.items() if not when.day or DAY_NAMES[when.day.weekday()] == name] or list(self.hours.values())
+            opens, closes = mode(x.hour for x, _ in days), mode(x.hour for _, x in days)      # היום הרגיל, ולא יום שישי
+            if b >= 24:                                          # גם כשפתוח בשמונה בבוקר: מה שאחרי שמונה בערב הוא אחרי שמונה בכל מקרה
+                late = a < 12 and (int(a) <= opens or closes > int(a) + 12)
+            else:
+                late = b <= opens + 0.02 and closes > (a or b - 1) + 12
+            if late:
+                when.part = (a + 12 if a else 0, b if b >= 24 else b + 12)
         return when
 
     def covers(self, now: datetime, when: When) -> bool:
@@ -312,6 +329,16 @@ class Calendar:
                 t += timedelta(minutes=self.every)
         return out
 
+    def _instead(self, free: list[Slot], when: When) -> list[Slot]:
+        """"שישי בערב", כשסגור או מלא: הכי קרוב באותו יום, ואותן השעות ביום הכי קרוב אחר."""
+        low, high = when.part or (0, 24)
+        at = {s: s.start.hour + s.start.minute / 60 for s in free}
+        near = sorted(free, key=lambda s: (max(low - at[s], at[s] - high, 0), s.start))
+        same = [s for s in near if s.start.date() == when.day]
+        fits = sorted((s for s in free if When(part=when.part, days=when.days, never=when.never).matches(s.start)),
+                      key=lambda s: (abs((s.start.date() - when.day).days) if when.day else 0, s.start))
+        return sorted(list(dict.fromkeys([*same[:1], *fits[:1], *near]))[:2], key=lambda s: s.start)
+
     def suggest(self, now: datetime, when: When | None = None, exclude: set[str] = frozenset()) -> list[Slot]:
         """שני מועדים שונים זה מזה (יום או חלק יום אחר), קרובים ככל האפשר למה שהלקוח ביקש."""
         free = [s for s in self.free(now) if s.key not in exclude]
@@ -322,10 +349,13 @@ class Calendar:
             if when.hour is not None:      # השעה תפוסה: הכי קרוב באותו יום, ואם אין אז בכל יום
                 same = [s for s in free if not when.day or s.start.date() == when.day] or free
                 target = when.hour * 60 + when.minute
-                return sorted(same, key=lambda s: (abs(s.start.hour * 60 + s.start.minute - target), s.start))[:2]
+                near = sorted(same, key=lambda s: (abs(s.start.hour * 60 + s.start.minute - target), s.start))[:2]
+                return sorted(near, key=lambda s: s.start)
             if when.week_offset:
                 sunday = now.date() + timedelta(days=(6 - now.weekday()) % 7 or 7)
                 exact = [s for s in exact if s.start.date() >= sunday]
+            if when.part and not exact:
+                return self._instead(free, when)
             free = exact or [s for s in free if when.day and s.start.date() >= when.day] or free
         if not free:
             return []

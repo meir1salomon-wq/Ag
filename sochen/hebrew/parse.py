@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 from .holidays import after
 from .names import KNOWN
-from .numbers import MASC, cardinal
+from .numbers import MASC, cardinal, clock
 from .patterns import rx
 
 _DIGIT_WORDS = {
@@ -237,13 +237,15 @@ class When:
     day: date | None = None
     hour: int | None = None
     minute: int = 0
-    part: tuple[int, int] | None = None      # טווח שעות של חלק היום
+    part: tuple[float, float] | None = None  # טווח שעות: של חלק היום, או של החלון שהלקוח אמר
     week_offset: int | None = None
     days: frozenset[int] = frozenset()       # כמה ימים אפשריים: "בסוף השבוע", "שני או חמישי"
     never: frozenset[int] = frozenset()      # ימים שלא באים בחשבון: "כל יום חוץ מרביעי"
     said: str = ""                           # זמן במילים של הלקוח: "בעוד שעתיים", "אחרי החגים", "בסוף השבוע"
     name: str = ""                           # היום כמו שהלקוח קרא לו. מי שאמר "שישי" ישמע "ביום שישי", גם אם זה מחרתיים
     guess: bool = False                      # "בשבע" בלי בוקר או ערב. ניחשנו ערב, ושעות הפתיחה יכולות לומר אחרת
+    window: str = ""                         # חלון שעות במילים: "אחרי חמש", "לפני עשר", "בין שש לשמונה". ``part`` הוא הגבולות שלו
+    out_by: bool = False                     # "אני חייבת לצאת בארבע": עד אז צריך גם לסיים, ולא רק להתחיל
 
     def __bool__(self) -> bool:
         return any(v is not None for v in (self.day, self.hour, self.part, self.week_offset)) or bool(self.days or self.never)
@@ -255,7 +257,7 @@ class When:
             return False
         if self.hour is not None:
             return (dt.hour, dt.minute) == (self.hour, self.minute)
-        if self.part and not (self.part[0] <= dt.hour < self.part[1]):
+        if self.part and not (self.part[0] <= dt.hour + dt.minute / 60 < self.part[1]):
             return False
         return True
 
@@ -349,6 +351,80 @@ _NOWADAYS = re.compile(r"(?<![א-ת])(?:(?:נכון ל|כמו |עד )היום(?!
 _MEAL = re.compile(r"(?<![א-ת])(?:ו|ה|ש)?ארוח(?:ת|ות) ה?(?:בוקר|צהריי?ם|ערב)(?![א-ת])")
 
 
+# "הוא בן 5", "קומה 4", "3 ילדים", "עשר דקות": מספר של משהו, ולא שעה
+_NUM = rf"(?:\d{{1,3}}|{_CLOCK}|שני|שתי|אחד|שלושה|ארבעה|חמישה|שישה|שבעה|תשעה|עשרה)"
+_COUNTED = (r"(?:שקל(?:ים)?|₪|מיליון|מליון|ש\"ח|אחוז(?:ים)?|%|קילו(?:גרם)?|ק\"ג|גרם|מטר(?:ים)?|מ\"ר|ק\"מ|ס\"מ|מגה|ג'יגה|מאות|אלף|אלפים|איש|נפש(?:ות)?|אנשים|נשים|בנ(?:ות|ים)|יחידות|"
+            r"(?:דק|שע|מנ|מכונ|קופס|כוס|קומ|מדרג|פגיש|הזמנ|ליד|חביל|תמונ|שמל|עוג)ות|(?:ימ|שנ|שבוע|חודש|פעמ|סועד|אורח|מבוגר|ילד|תינוק|זוג|חבר|מקומ|חדר|ליל|שיעור|טיפול|מפגש|אימונ|תור|תשלומ|כלב|חתול|גור|רכב|"
+            r"מזגנ|חלונ|עובד|משתמש|פריט|ארגז|סניפ|בקבוק|שיניי|חניכ|תלמיד|אירוע|לקוח|מכשיר|טלפונ|ספר|תיק|כיסא|שולחנ|מוצר|סוג|צבע)(?:ים|ות))")
+_NUMBERED = r"(?:בן|בת|בני|בנות|ב?גיל|מגיל|ב?קומה|ב?דירה|מספר|ב?כניסה|ב?בניין|ב?בית|ב?מידה|ב?כיתה|ב?שבוע|ב?חודש|ב?חדר|דגם|שלב|אייפון|אנחנו|אנו|נהיה|סך (?:הכל|הכול)|סה\"כ|יותר מ|פחות מ|מתוך)"
+_A_COUNT = re.compile(rf"(?<![א-ת]){_NUMBERED}(?: (?:כמעט|בערך|כבר|רק|בסך (?:הכל|הכול)))? ?-?{_NUM}(?: וחצי| ורבע)?(?![א-ת\d:])|"
+                      rf"(?<![א-ת\d:.])(?:כ-?|ל-?|עוד |ב-?)?{_NUM}(?: וחצי| או {_NUM}|-\d{{1,2}})? ?{_COUNTED}(?![א-ת])")
+
+# "רק אחרי חמש", "אני עובדת עד ארבע", "בין שש לשמונה": חלון שעות, ולא שעה אחת
+_AT = rf"(?:ה?שעה |ה-)?(\d{{1,2}}(?::\d{{2}})?|{_CLOCK})(?![א-ת\d:])( וחצי| ורבע)?"
+_SOME = r"(?: [א-ת'\"]+){0,3}?"
+_KIDS = r"(?<![א-ת])(?:ה?ילד(?:ה|ים|ות)?|הקטנ(?:ה|ים)|הקטן|ה(?:בן|בת|בנות|בנים)|התינוק(?:ת)?)(?![א-ת])"
+_WINDOWS = [(kind, re.compile(rf"(?<![א-ת])(?:{pat})(?: ב(?:בוקר|צהריי?ם|ערב|לילה)(?![א-ת])| אחרי? ה?צהריי?ם| אחה\"צ)?")) for kind, pat in (
+    ("between", rf"(?:בין (?:השעות |ה)?|מ-?|משעה |החל מ-?){_AT}(?: ל-?| עד | ועד | ו-?| ?- ?){_AT}|ב-?{_AT} או (?:ב-?)?{_AT}"),
+    ("from", rf"(?:לא (?:(?:יכול(?:ה|ים)?|פנוי(?:ה|ים)?|מסתדר|נוח|טוב|אפשרי|מתאים)(?: לי)? )?(?:לפני|מוקדם מ-?)|הכי מוקדם ב?-?|החל מ-?) ?{_AT}|^(?:אז |כן,? )*מ-?{_AT}(?: בערך)?(?=[\s.!]*$)|(?:רק |(?:פנוי|יכול|זמינ)(?:ה|ים)? (?:רק )?|זמין (?:רק )?|אפשר (?:רק )?|נוח לי (?:רק )?)מ-?(?!ה?בוקר){_AT}|מ-?{_AT}(?: ו(?:הלאה|אילך|מעלה)| בערך והלאה)"),
+    ("before", rf"(?:לא (?:(?:יכול(?:ה|ים)?|פנוי(?:ה|ים)?|מסתדר|נוח|טוב|אפשרי|מתאים)(?: לי)? )?(?:אחרי|יאוחר מ-?|מאוחר מ-?)|הכי מאוחר ב?-?) ?{_AT}"),
+    ("out", rf"(?:(?:חייב|צריכ|מוכרח)(?:ת|ה|ים|ות)?|צריך){_SOME} (?:לצאת|לסיים|לאסוף|להיות(?! (?:אצלכם|שם|אליכם))|לחזור|ללכת|לזוז|להספיק){_SOME} (?:עד |ב-?){_AT}|אוספ(?:ת|ים){_SOME} ב-?{_AT}|"
+            rf"{_KIDS}{_SOME} עד {_AT}"),
+    ("busy", rf"(?:(?:עובד|לומד)(?:ת|ים|ות)?|בעבודה|במשרד|בלימודים|בבסיס|במשמרת|בישיב(?:ה|ות)|בפגיש(?:ה|ות)|תפוס(?:ה|ים)?|עסוק(?:ה|ים)?|לא (?:יכול(?:ה|ים)?|פנוי(?:ה|ים)?|בבית|זמין|זמינ(?:ה|ים))|"
+             rf"יש לי (?:עבודה|ישיבה|ישיבות|משמרת|לימודים|שיעור|פגישה|פגישות|קורס)){_SOME} עד {_AT}|"
+             rf"(?:(?:מסיימ|גומר|משתחרר)(?:ת|ים|ות)|מסיים|גומר|משתחרר|אסיים|אתפנה|אשתחרר|מתפנ(?:ה|ית|ים)|(?:יוצא|חוזר|מגיע)(?:ת|ה|ים|ות)?(?: רק)? (?:הביתה|מה(?:עבודה|משרד|לימודים|בסיס))){_SOME} (?:רק )?ב-?{_AT}"),
+    ("after", rf"אחרי {_AT}"),
+    ("before", rf"(?:לפני|עד) {_AT}"),
+)]
+# "אתם פתוחים עד שמונה?" שואל על שעות הפתיחה, ולא מבקש חלון
+_NOT_MINE = re.compile(r"(?<![א-ת])(?:(?:אתם|אתן|המקום|החנות|המשרד|הסטודיו|הצוות|הטכנאי(?:ם)?|המספרה|המסעדה|המרפאה|המטבח)(?: [א-ת]+){0,2}? )?(?:פתוח|סגור|עובד|פעיל|סוגר|פותח)(?:ים|ה|ות)(?![א-ת])")
+_ROUTINES = [(re.compile(r"(?<![א-ת])(?:לפני|עד) ה?צהריי?ם(?![א-ת])"), (0, 12), "לפני הצהריים"), (re.compile(r"(?<![א-ת])לפני ה?עבודה(?![א-ת])"), (0, 9), "לפני העבודה"),
+             (re.compile(r"(?<![א-ת])אחרי (?:שעות )?ה?עבודה(?![א-ת])"), (17, 22), "אחרי העבודה")]
+
+
+def _hour_said(word: str, tail: str | None) -> float:
+    h, _, m = word.partition(":")
+    return (_HOURS.get(h) or int(h)) + int(m or 0) / 60 + {"וחצי": 0.5, "ורבע": 0.25}.get((tail or "").strip(), 0)
+
+
+def _window(text: str) -> tuple[re.Match, When] | None:
+    """"רק אחרי חמש" הוא חלון מחמש והלאה. מי שעובדת עד חמש תגיע רק חצי שעה אחר כך."""
+    for pat, part, words in _ROUTINES:
+        if m := pat.search(text):
+            return m, When(part=part, window=words)
+    for kind, pat in _WINDOWS:
+        if not (m := pat.search(text)):
+            continue
+        clause = f"{re.split(r'[,.?!]', text[:m.start()])[-1]}{m[0]}{re.split(r'[,.?!]', text[m.end():])[0]}"
+        if _NOT_MINE.search(clause) and not re.search(r"(?<![א-ת])(?:אני|אנחנו|בעלי|אשתי)(?![א-ת])", clause):
+            return m, When()
+        got = [g for g in m.groups() if g is not None]
+        said: list[float] = []
+        for g in got:                                          # כל שעה, ואחריה אולי "וחצי"
+            if g.strip() in ("וחצי", "ורבע"):
+                said[-1] += _hour_said("0", g)
+            else:
+                said.append(_hour_said(g, None))
+        if any(h > 23.9 for h in said):
+            continue
+        day = next((rng for p, rng in _PARTS if re.search(p, text)), None)
+        late = [h + 12 if h < 12 and (day and day[0] >= 12 or not day and (h < 8 or kind == "busy")) else h for h in said]
+        guess = not day and all(h <= 12 for h in said) and kind != "busy"
+        names = [f"{clock(int(h), round(h % 1 * 60), with_part=False)}" for h in late]
+        end = "" if not day else {4: " בבוקר", 7: " בבוקר", 12: " בצהריים", 15: " אחר הצהריים", 17: " בערב", 18: " בערב", 20: " בלילה"}[day[0]]
+        if kind == "between":
+            a, b = late[0], late[1] + 12 if late[1] <= late[0] and late[1] < 12 else late[1]
+            if b <= a:
+                continue
+            return m, When(part=(a, b + 0.01), window=f"ב{names[0]} או ב{names[1]}{end}" if " או " in m[0] else f"בין {names[0]} ל{names[1]}{end}", guess=guess and late == said)
+        h, low, high = late[0], day[0] if day else 0, 12 if day and day[0] < 12 else 24
+        if kind in ("after", "from", "busy"):
+            words = f"מ{names[0]}{end} והלאה" if kind == "from" else f"אחרי {names[0]}{end}"
+            return m, When(part=(h + {"after": 0.01, "from": 0, "busy": 0.5}[kind], max(high, 24 if h >= 12 else high)), window=words, guess=guess)
+        return m, When(part=(low if low < h else 0, h), window=f"לפני {names[0]}{end}", guess=guess, out_by=kind == "out")
+    return None
+
+
 def _not_when(text: str) -> str:
     text = _NOWADAYS.sub(" ", AGO.sub(" ", text))
     return _MEAL.sub(" ", re.sub(_SINCE, " ", text) if len(text.split()) > 2 else text)
@@ -363,7 +439,15 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
         if part := next((rng for pat, rng in _PARTS if re.search(pat, text)), None) if far.hour is None else None:
             far.part = part                                  # "אחרי החגים, בערב"
         return far
+    text = _A_COUNT.sub(" ", text)
     w = When()
+    if span := _window(text):                                    # "אני עובדת עד חמש, אפשר בשש?": שעה מפורשת גוברת על החלון
+        rest = f"{text[:span[0].start()]} {text[span[0].end():]}"
+        exact = find_when(rest, now)
+        if exact.hour is None or not span[1]:
+            w, text, bare = span[1], rest, False
+        else:
+            return exact
     today = now.date()
     no = r"(?<!למה )(?:חוץ מ|מלבד |רק לא |לא (?:יכולה? |פנויה? |נוח לי |מסתדר לי |טוב לי )?)(?:[בל]-?)?"
     never: set[int] = set()
@@ -414,6 +498,8 @@ def find_when(text: str, now: datetime, bare: bool = False) -> When:
             w.day = d if d >= today else date(today.year + 1, d.month, d.day)
         except ValueError:
             pass
+    if w.window:
+        return w
     for pat, rng in _PARTS:
         if re.search(pat, text):
             w.part = rng
