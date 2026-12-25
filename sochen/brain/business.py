@@ -302,6 +302,9 @@ def load(path: str | Path) -> Business:
 
     if len({p.id for p in products if p.id.strip()}) != len(products):
         raise BusinessError(f"בקובץ {file}: לכל מוצר צריך להיות מזהה נפרד ולא ריק.")
+    if not any(p.monthly for p in products):                 # "חד פעמי" אומרים רק כשיש ליד זה משהו שמשלמים כל חודש
+        for p in products:
+            p.per = "" if p.per.strip() == "חד פעמי" else p.per
     goal = str(data.get("goal", "lead"))
     if goal not in GOALS:
         raise BusinessError(f"בקובץ {file}: goal צריך להיות אחד מ: {', '.join(GOALS)}.")
@@ -309,6 +312,8 @@ def load(path: str | Path) -> Business:
         raise BusinessError(f"בקובץ {file}: כשהמטרה היא קביעת פגישה (goal: book) צריך להגדיר calendar.")
     if goal == "book" and not data["calendar"].get("hours"):
         goal = "lead"                                        # עוד לא יודעים מתי פתוח, אז אין מועדים להציע. לוקחים פרטים
+    if goal == "order" and not products:
+        goal = "lead"                                        # ובלי מוצרים אין מה להזמין
 
     first_step = str(data.get("first_step", ""))
     if first_step and first_step not in {p.id for p in products}:

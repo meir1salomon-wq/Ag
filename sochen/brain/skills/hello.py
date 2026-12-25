@@ -255,7 +255,7 @@ class Hello:
     def _in_short(self) -> str:
         """עסק שעוד לא כתב איך הוא מציג את עצמו: מה הוא, איפה, ומה יש אצלו."""
         names = [p.name for p in self.b.products if not p.addon][:3]
-        what = self._what_we_are().removeprefix(self.b.name).strip(" ,")
+        what = self._what_we_are().removeprefix(self.b.name).strip(" ,") or self.b.category      # "מוסך אבי": המילה כבר בשם
         have = f"{', '.join(names[:-1])} ו{names[-1]}" if len(names) > 1 else "".join(names)
         return " ".join(x for x in (self.line("we_are", what=what) if what else "", self.line("we_have", names=have) if have else "") if x)
 

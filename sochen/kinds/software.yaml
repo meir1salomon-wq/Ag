@@ -1,6 +1,6 @@
 label: תוכנה או שירות באינטרנט
 start:
-  category: תוכנה לעסקים
+  category: חברת תוכנה לעסקים
   goal: lead
   modes: [sales, support, retention]
   discovery:
@@ -25,6 +25,7 @@ needs:
 arguments:
   price: תור אחד שלא מתפספס בחודש כבר מכסה את זה.
   trust: אפשר לנסות שבועיים בלי תשלום ובלי כרטיס אשראי.
+  competitor: כדאי לבדוק שם אם התזכורות והתמיכה כלולות במחיר. אצלנו הכול בפנים.
   commitment: אין התחייבות, משלמים חודש בחודשו.
 leaving:
   price: אפשר לעבור למסלול הבסיס ולשמור את כל המידע.

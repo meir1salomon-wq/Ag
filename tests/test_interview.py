@@ -113,3 +113,33 @@ def test_delivery_free_paid_and_none(tmp_path):
         editing.save_values(tmp_path, bid, data)
         b, data = load(tmp_path / bid), editing.values(tmp_path, bid)
         assert b.delivery_fee == fee and said in Call(b).say("אתם עושים משלוחים?")
+
+
+@pytest.mark.parametrize("key", ["bakery", "shop"])
+def test_a_shop_without_products_takes_details(tmp_path, key):
+    """בלי מוצרים אין מה להזמין. לא שואלים "מה לרשום לך", ולא מנחשים מוצר."""
+    b = load(tmp_path / new(tmp_path, key)[0])
+    assert b.goal == "lead"
+    c = Call(b)
+    assert "מוצר" not in c.say("שלום, מה אתם מציעים?")
+    c.talk("אני צריכה משהו למחר", "דנה לוי", "0521234567", "כן")
+    assert not c.llm.calls
+    c.finish()
+    assert c.store.tickets(b.id)[0]["phone"].endswith("521234567")
+
+
+def test_details_given_instead_of_the_service_are_not_a_request(tmp_path):
+    bid, data = new(tmp_path, "hair")
+    data = interview.answer(data, "services", {"products": [{**s, "on": True} for s in kinds()["hair"].services]})
+    editing.save_values(tmp_path, bid, interview.answer(data, "hours", {"calendar.hours": HOURS}))
+    c = Call(load(tmp_path / bid))
+    c.talk("אני צריכה תור למחר", "מחר בעשר", "רונית כהן, 0541234567")
+    assert c.s.name == "רונית כהן" and not c.s.wishes and c.s.waiting == "service"
+    assert "תספורת נשים מחר" in c.talk("תספורת נשים", "כן")
+
+
+def test_one_time_is_said_only_next_to_a_monthly_price(tmp_path):
+    for key, said in (("dental", False), ("studio", True)):
+        bid, data = new(tmp_path, key)
+        editing.save_values(tmp_path, bid, interview.answer(data, "services", {"products": [{**s, "on": True} for s in kinds()[key].services]}))
+        assert ("חד פעמי" in Call(load(tmp_path / bid)).say("היי, כמה זה עולה?")) == said

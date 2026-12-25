@@ -610,6 +610,11 @@ class Details:
         if not self._own() and (when := find_when(text, now)) and not s.tries.get("service_when"):      # "בעשר", כששאלנו מה לקבוע. רושמים את השעה, ושואלים שוב
             s.waiting, s.tries["service_when"] = "service", 1
             return Plan(scripted=self.line("which_when", when=when_phrase(when, now)))
+        if not self._own() and self._given & {"name", "phone"}:      # מסר שם וטלפון במקום. זו לא "בקשה מיוחדת"
+            if s.tries.get("service_given"):
+                return self._offer_slots(next((x for x in reversed(self.said) if find_when(x, now)), ""), set())
+            s.waiting, s.tries["service_given"] = "service", 1
+            return Plan(scripted=f"{self._noted()} {self.line('which_again')}")
         if not self._own() and "no" not in sig and len(tokens(text)) and not find_when(text, now):
             s.topic = s.topic or text.strip(" .!")
             s.wishes.append(text.strip(" .!"))
