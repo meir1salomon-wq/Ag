@@ -23,6 +23,8 @@ _AND_YOU = "וכמה כאלה נשארים היום בלי מענה?", "מי ע�
 _WHICH = re.compile(r"(?:ואתה, מה העסק שלך\?|באיזה עסק אנחנו מדברים\?|איזה עסק יש לך\?(?: אגיד לך [^.?!]*\.)?)")      # כבר יודעים
 
 
+_NEAR = re.compile(r"(?<![א-ת])(?:ליד|מול|מאחורי|קרוב ל|צמוד ל) ?(?:ה)?(?:בית ספר|גן ילדים|[א-ת]+)")
+
 @dataclass
 class Trade:
     """סוג עסק: מתי הטלפון שלו כואב, ומה שואלים לקוח שלו."""
@@ -64,6 +66,7 @@ class Ideas:
 
     def trade(self, text: str) -> Trade | None:
         """העסק שהוזכר. כשהוזכרו כמה, הביטוי הארוך הוא המדויק: "מרפאת שיניים" ולא "מרפאה"."""
+        text = _NEAR.sub(" ", text)                          # "קיוסק ליד בית ספר" הוא קיוסק
         found = [(len(m[0]), -m.start(), i) for i, t in enumerate(self.trades) if (m := t.match.search(text))]
         return self.trades[max(found)[2]] if found else None
 

@@ -47,6 +47,8 @@ _REDO = rx(r"לא ביום|לא שקל|לא בחודש|לא בשבוע|(?:חשב
 _TOO_MUCH = rx(r"חי(?:ה)? בסרט|הגזמת|מופרך|דמיוני|לא הגיוני|הזיה|על מה אתה מדבר|מאיפה הבאת את (?:זה|המספר)")
 
 
+# "חמש שש, אבל רובם סתם שואלים אם מוכן": אלה לא לקוחות שאבדו, וחשבון של כסף כאן רק מרגיז
+HEDGED = rx(r"אבל (?!גם)|רובם|רובן|חלקם|חצי (?:זה|מהם|מהן|ספקים)|לא כל(?:ם|ן)?|אי אפשר|סתם שואלים|קבועים|קבועות|כבר לקוחות|ספקים|בוכה|בוכים|בלי לראות")
 CORRECTS = re.compile(f"{_REDO.pattern}|{_TOO_MUCH.pattern}")
 _TAIL = re.compile(r"^[^?]{0,40}\? *(?=\S)")
 _MINUS = re.compile(r"[,. ]*לא (?:ביום|בחודש|בשבוע|שקל)|^[^?]*\? *")
@@ -72,6 +74,8 @@ def reckon(text: str, last: str, s: State) -> str:
         s.tries["lost_at"] = s.turn
     if ASKS_TOTAL.search(text) and (total := s.tries.get("total")):
         return f"בערך {total:,} ₪ בחודש. ובשנה זה כבר {total * 12:,}. זה מה שהולך לאיבוד, לפי המספרים שלך. {_next(s)}"
+    if HEDGED.search(text) and not CORRECTS.search(text) and not _LOST.search(text) and not _GONE.search(text):
+        return ""
     if _LESS.search(text) and (total := s.tries.get("total")) and total >= 20:
         s.tries["total"] = total = total // 2
         return f"בסדר, מורידים לחצי. נשאר בערך {total:,} ₪ בחודש, ובשנה {total * 12:,}. זה עדיין סכום שחבל לוותר עליו. {_next(s)}"

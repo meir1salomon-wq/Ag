@@ -57,8 +57,49 @@ def spoken_digits(text: str) -> str:
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
+_HUNDREDS = re.compile(r"(?<![א-ת])(ו?(?:" + "|".join(sorted(_DIGIT_WORDS, key=len, reverse=True)) + r")) מאות(?![א-ת])")
+_PHONE = re.compile(r"(?:\+?972|0)(5\d{8}|7\d{8}|[23489]\d{7})")
+
+
+def _runs(text: str) -> list[list[str]]:
+    """רצפים של ספרות שנאמרו. כל מילה אחרת סוגרת את הרצף, כדי ש"לפני אחת" לא יידבק למספר."""
+    text = re.sub(r"(?<![א-ת])ו?מאתיים(?![א-ת])", "שתיים אפס אפס", _HUNDREDS.sub(r"\1 אפס אפס", text))
+    out: list[list[str]] = [[]]
+    for tok in re.findall(r"\+?\d+|[א-ת]+", text):
+        bare = tok[1:] if tok.startswith("ו") and (tok[1:] in _DIGIT_WORDS or tok[1:] in _TENS_WORDS) else tok
+        if tok.lstrip("+").isdigit() or bare in _DIGIT_WORDS or bare in _TENS_WORDS or tok == "עשרה" and out[-1]:
+            out[-1].append(tok)
+        elif out[-1]:
+            out.append([])
+    return [r for r in out if r]
+
+
+def _in_run(run: list[str]) -> str | None:
+    for start, tok in enumerate(run):
+        if tok != "אפס" and not re.match(r"\+?972|0", tok):
+            continue
+        rest = " ".join(run[start:])
+        # "אפס חמישים ארבע" הוא 054, אף שנאמר חמישים. האורך מכריע
+        for way in (rest, re.sub(r"^אפס חמישים (?!ו)", "אפס חמש ", rest)):
+            digits = way.replace(" ", "") if re.fullmatch(r"[\d+ ]+", way) else spoken_digits(way).replace(" ", "")
+            if m := _PHONE.fullmatch(digits):
+                return "0" + m.group(1)
+    return None
+
+
 def find_phone(text: str) -> str | None:
-    """מספר טלפון ישראלי, בספרות או במילים, בכל חלוקה לקבוצות."""
+    """מספר טלפון ישראלי, בספרות או במילים, בכל חלוקה לקבוצות. אם תיקן את עצמו, האחרון קובע."""
+    runs = _runs(text)
+    if found := [p for p in map(_in_run, runs) if p]:
+        return found[-1]
+    if re.search(r"(?:לפני (?:זה|הכול|כן)|בהתחלה)[^א-ת]*(?:יש )?אפס", text) and (p := next((p for p in (_in_run(["אפס", *r]) for r in runs) if p), None)):
+        return p                                             # "חמישים וארבע, תשע שמונה... לפני זה אפס"
+    said = [spoken_digits(" ".join(r)).replace(" ", "") for r in runs]
+    for a, b in zip(said, said[1:]):                         # "שש שש שלוש... רגע לא, שש שש שתיים", או המשך אחרי הפרעה
+        k = next((k for k in range(len(b), 0, -1) if a.endswith(b[:k])), 0)
+        for whole in (a + b[k:], a[:3] + b if len(b) == 7 else ""):
+            if a.startswith("05") and _PHONE.fullmatch(whole):
+                return whole
     for candidate in (re.sub(r"(?<=\d)[\s\-.,]+(?=\d)", "", text), spoken_digits(text).replace(" ", "")):
         m = re.search(r"(?<!\d)(?:\+?972|0)(5\d{8}|7\d{8}|[23489]\d{7})(?!\d)", candidate)
         if m:
@@ -574,8 +615,8 @@ def number_words(text: str) -> list[float]:
                 close()
             w = w[1:]
         if w == "חצי" or w == "וחצי":
-            if active:
-                group += 0.5
+            if active:                                       # "אלפיים וחצי" זה 2,500, "שניים וחצי" זה 2.5
+                group += 500 if tok == "וחצי" and total >= 1000 and not group else 0.5
             continue
         if w in ("מאות",) and active:
             group = group * 100 if group < 10 else group
