@@ -43,15 +43,24 @@ _RHETORICAL = rx(r"(?:תגיד[יו]?(?: לי)? )?(?:מה|איך|ככה) (?:את
 _WHATS_WITH = rx(r"מה (?:קורה|המצב|נסגר|קרה|יש) עם ה([א-ת]+)(?: ה[א-ת]+)?(?: שלי| שלנו| אצלי| אצלנו)?(?![א-ת])")
 _URGENT = rx(r"לא (?:יכולה?|יכולים|אוכל) לחכות|(?:זה|לי|לנו) (?:מאוד |ממש |ממש ממש )?דחוף|דחוף (?:לי|לנו|מאוד)|(?:צריכה?|חייבת?|צריכים) את זה (?:היום|עכשיו|דחוף|מהר)|(?:אני )?עובדת? מהבית|(?:יותר מדי|המון) זמן(?![א-ת])")
 _UNCLEAR = rx(r"לא (?:מבינה?|ברור)|(?:מה|על מה) (?:זה|ה)|לא יודעת? (?:מה|על מה|למה)")
-_ABOUT = {"billing": "בירור חיוב", "return": "החזרה או החלפה", "status": "לקוח שואל אם זה מוכן", "again": "חזר עם בעיה אחרי טיפול אצלנו", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
+_HELPERS = roots("נותן מצליח מצליחה יכול יכולה רוצה")      # "לא נותן לי להתחבר" ו"קשה לי להתחבר" הם אותה תקלה
+_DENIES = re.compile(r"(?<![א-ת])(?:לא|אין|בלי|בקושי|מסרבת?|הפסיקה?|מתקשה|קשה)((?: [א-ת]+){1,4})")
+_OTHERS = rx(r"(?<![א-ת])ה?קודמ?(?:ת|ים)?(?![א-ת])|אצל(?!כם)|(?:ספק|חברה|מקום) אחרת?")
+_SOME_PROBLEM = rx(r"(?<![א-ת])ה?(?:בעיה|בעיות|תקלה|תקלות|עזרה|תמיכה)(?![א-ת])")
+_ABOUT = {"billing": "בירור חיוב", "late_order": "הזמנה שעוד לא הגיעה", "faulty": "משהו שקנה אצלנו לא תקין", "claim": "מקרה ביטוח. לחזור כמה שיותר מהר", "return": "החזרה או החלפה", "status": "לקוח שואל אם זה מוכן", "again": "חזר עם בעיה אחרי טיפול אצלנו", "request": "בקשה של לקוח קיים", "complaint": "תלונה של לקוח", "no_show": "חיכה, ואף אחד לא הגיע", "upgrade": "לקוח רוצה לשדרג",
           "go_on": "לקוח רוצה להמשיך למנוי", "gift": "רוצה לקנות מתנה", "group": "קבוצה גדולה. לתאם מועד", "account": "לבדוק בחשבון של הלקוח", "price": "לקוח קיים מבקש לבדוק את המחיר שלו", "lost_item": "שכח אצלנו משהו"}
 
 
 class Support:
     def _find_problem(self, text: str) -> Problem | None:
         words, best, score = roots(text), None, 0
+        denied = roots(" ".join(m[1] for m in _DENIES.finditer(text)))      # מה שאחרי ה"לא": "לא מניע" הוא לא "ריח מהמנוע"
         for p in self.b.problems:
-            sc = sum(len(t) for m in p.match if (t := roots(m)) and t <= words)
+            sc = 0
+            for m in p.match:
+                before, no, after = m.partition("לא ") if re.search(r"(?<![א-ת])לא ", m) else (m, "", "")
+                if (t := roots(m)) and roots(before) <= words and (not no or (roots(after) - _HELPERS or roots(after)) <= denied):
+                    sc += len(t)
             if sc > score:
                 best, score = p, sc
         return best
@@ -215,8 +224,11 @@ class Support:
         if "billing" in sig and not problem and not signals.IF.search(text):       # חיובים הסוכן לא רואה, אז אין טעם לתחקר
             return self._escalate(None, "billing")
         s.unclear += 1
-        if s.unclear > 2 or not self.b.problems:
+        described = "problem" in sig and len(text.split()) >= 4 and not (_SOME_PROBLEM.search(text) or _OTHERS.search(text))      # כבר סיפר מה קורה, ואין לנו צעדים לזה
+        if s.unclear > 2 or not self.b.problems or described:
             return self._escalate(problem)
+        if "question" not in sig and not self._moment(sig):
+            return Plan(scripted=f"{self.line('support_start')} {self.line('support_what')}")
         n = self._stage_note("identify", "support")
         n.do.append("תקלות מוכרות: " + ", ".join(p.name for p in self.b.problems) + ".")
         return self._llm(n, text, sig, ask=self.line("support_what"))
@@ -260,7 +272,7 @@ class Support:
             self.act("ticket", problem=problem.id if problem else None)
             tried = [problem.steps[i].action for i in s.visited if problem.steps[i].do] if problem else []
             said = f"הלקוח סיפר: \"{s.topic}\". " if s.topic else ""
-            self.store.open_ticket(self.b.id, {"complaint": "complaint", "no_show": "complaint", "upgrade": "callback", "go_on": "callback", "gift": "callback", "group": "callback"}.get(about, "support"),
+            self.store.open_ticket(self.b.id, {"complaint": "complaint", "no_show": "complaint", "late_order": "complaint", "faulty": "complaint", "upgrade": "callback", "go_on": "callback", "gift": "callback", "group": "callback"}.get(about, "support"),
                                    problem.name if problem else _ABOUT.get(about, "פנייה לתמיכה"),
                                    f"{said}{'כבר ניסינו: ' + ' '.join(f'({i}) {t}' for i, t in enumerate(tried, 1)) if tried else ''}".strip(), self.call_id, self.now(), s.name, s.phone)
         text = self.fill(problem.escalate) if problem and problem.escalate else self.line(f"support_{about or 'escalate'}")

@@ -24,14 +24,17 @@ from . import examples, manners, sense, signals, stories
 from .business import Business, Product, _num, fill
 from .catalog import mentions
 from .calendar import Calendar, Slot, hours_answer, is_open, next_open, phrase, when_phrase
+from .discovery import WRONG
 from .guard import unwritten, written
 from .knowledge import _DIGIT, Knowledge, roots, stem, tokens
 from .plan import Note, Plan
 from .playbook import LINES, STAGES
 from .said import ordinary
+from .skills.aftersale import AfterSale
 from .skills.advice import Advice
 from .skills.company import Company, how_many
 from .skills.details import AND_SO, THANKS_ONLY, Details
+from .skills.fixing import Fixing, fixes
 from .skills.heart import Heart
 from .skills.hello import Hello
 from .skills.line import Line, about_line
@@ -71,6 +74,8 @@ _RISK = rx(r"(?:אפשר|מותר|בטוח|כדאי|מסוכן|בסדר) (?:לי
            r"(?:זה|הוא|היא) (?:יכולה?|עלולה?) (?:לחכות|להתפוצץ|להידלק|להחמיר|להתקלקל|להישבר)|(?:זה|הוא|היא) מסוכנ?ת?(?![א-ת])")
 # "זה רשום אצלכם 160 ואני צריכה 180"
 _NOT_LISTED = rx(r"(?:רשום|כתוב|מופיע|מצוין)(?: [א-ת]+){0,4} \d+[א-ת ,]{0,12}?(?: ו| אבל |, )(?:אני |אנחנו )?(?:צריכה?|רוצה|צריכים|רוצים|מחפשת?)(?: [א-ת]+){0,2} \d+")
+_FROM_US = rx(r"קניתי|קנינו|הזמנתי|הזמנו|קיבלתי|קיבלנו|אצלכם|מכם|ממכם|שלכם")
+_GAVE_UP = rx(r"(?<![א-ת])(?:לא מצליחה?|לא מצליחים|לא מוכנה?|מסרבת?|בקושי|קשה לי|קשה לנו|שכחתי|שכחנו|איבדתי|נעלמה?|נעלמו|נחסם|נחסמתי|נחסמה)(?![א-ת])")
 _CLINIC = rx(r"מרפא[הת]|רופא[הת]?|שיניים|שיננית|פיזיותרפיה|פיזיותרפיסטי?ת?|וטרינרי?ת?|קליניקה|רפואי?ת?|כירופרקטי?ק?ה?|אוסטאופתי?ה?")
 _WALK_IN = rx(r"(?:לבוא|להגיע|להיכנס|לקפוץ|מקבלים|אבוא|נבוא|נגיע|נקפוץ|אפשר|חייבים|צריך|חובה)(?: [א-ת]+){0,3}? (?:בלי|ללא) (?:להזמין|הזמנה|לקבוע|תור|לתאם|תיאום|קביעה)(?! (?:ו|א))|(?:חייבים|צריך|חובה|מוכרחים) (?:להזמין|לקבוע|לתאם)(?: מקום| תור| שולחן)?(?: מראש)?\s*\?")
 _IF_NOT_GOOD = rx(r"(?:ומה|מה|ו) ?(?:קורה )?אם (?:[א-ת]+ ){0,2}?לא (?:[א-ת]+ ){0,2}?(?:יתאים|מתאים|תתאים|מתאימה|אוהב|אוהבת|אהבתי|אוהבים|נוח|נוחה|טוב|טובה|מרוצה|מרוצים|אסתדר|נסתדר|ימצא חן|ירגיש)(?![א-ת])|"
@@ -157,7 +162,7 @@ _DO_YOU = rx(r"(?<![א-ת])(?:אתם|יש לכם|יש אצלכם)(?![א-ת])")  
 _LEGAL = rx(r"(?<![א-ת])(?:עורכי? דין|עורך דין|עורכת דין|עו[\"״]ד|תביעה|תביעות)(?![א-ת])")
 
 
-class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
+class Director(AfterSale, Fixing, Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Line, Details, Visits, Company, Notes, Outbound, Sales, Retention, Money, Support, Service):
     def __init__(self, business: Business, store: Any, call_id: str, direction: str = "inbound", mode: str = "auto",
                  now=datetime.now, seed: int | None = None):
         self.b, self.store, self.call_id, self.direction, self.now = business, store, call_id, direction, now
@@ -175,6 +180,7 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
         noun = (re.findall(r"[א-ת]+", str(business.calendar.get("what", ""))) or [""])[0] if business.goal == "book" else ""
         self._ours = rx(rf"{noun[:-1]}(?:{noun[-1]}|{noun[-1].translate(_FINALS)}(?:ות|ים))|הזמנה") if noun and not signals.BOOKED.search(f"יש לי {noun}") else None
         self.clinic = bool(_CLINIC.search(f"{business.name} {business.category}"))      # מי שכואב לו מתקשר לשם בשביל תור, ולא בשביל שיחה
+        self.fixes = fixes(business, self.clinic)
         self.rng = random.Random(seed if seed is not None else call_id)
         self.s = State(mode="" if mode == "auto" else mode)
         if direction == "outbound" and not self.s.mode:
@@ -375,10 +381,13 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
         plain = self._ours.sub(lambda m: re.sub(r"[א-ת]+$", lambda w: re.match(r"[ובלהמש]*?(?=[א-ת]{4})", w[0])[0] + "תור", m[0]), text) if self._ours else text
         sig = signals.detect(_LEGAL.sub("ייעוץ", plain) if self._legal else plain)
         if self.b.problems and "support" in self.b.modes and not sig & {"price_question", "discount", "buy", "promo", "what_offer", "obj:competitor", "cancel"} and not signals.IF.search(text) \
-                and any(len(m.split()) > 1 and self._means(text, m) for p in self.b.problems for m in p.match):
+                and (any(len(m.split()) > 1 and self._means(text, m) for p in self.b.problems for m in p.match)
+                     or "question" not in sig and not self.s.waiting and not self._needs(text) and not find_when(text, self.now()) and self._find_problem(text) and (WRONG.search(text) or _GAVE_UP.search(text))):
             sig.add("problem")                               # "האוטו לא מניע": העסק כתב את זה אצל התקלות שלו
         if _QUOTED.search(text) and any(n >= 20 for n in number_words(text)) and not sig & {"existing", "billing", "cancel"} and not find_phone(text):
             sig = sig - {"price_question", "existing", "obj:price", "obj:competitor"} | {"obj:cheaper"}      # "אתם יקרים, המוסך השני אמר לי 400": זה דבר אחד, ולא שתי התנגדויות
+        if self.fixes and "return_item" in sig and not _FROM_US.search(text):
+            sig = sig - {"return_item"}                      # "צריך להחליף שקע": זה תיקון, ולא החלפה של מה שקנה
         if _HOW_IT_WORKS.search(text):
             sig = sig - {"obj:not_interested", "obj:no_need", "no", "firm_no"} | {"question"}
         if self.b.goal == "book" and _CAN_I.match(re.split(r"[,.] ", plain)[-1]) and "visit_have" not in sig and find_when(text, self.now()) and self.s.tries.get("hours") != self.s.turn - 1:      # "אפשר מחר?"
@@ -819,11 +828,12 @@ class Director(Hello, Heart, Advice, Orders, PriceList, Range, Usual, Safety, Li
     def _route(self, sig: set[str], text: str) -> None:
         """סוג השיחה נקבע ממה שהלקוח אומר, ויכול להשתנות באמצע."""
         s, m = self.s, self.b.modes
-        interested = bool(sig & {"buy", "item", "price_question", "what_offer", "discount", "best_value", "advice"} or any(k.startswith("obj:") for k in sig)
+        broken = bool(self._describes(text, sig)) and not ("support" in m and self._find_problem(text))      # מה שמתקנים אצלנו, ואין לו צעדים בטלפון
+        interested = broken or bool(sig & {"buy", "item", "price_question", "what_offer", "discount", "best_value", "advice"} or any(k.startswith("obj:") for k in sig)
                           or "when" in sig and self.b.goal == "book"
                           or self._wants(text) or self._needs(text) or self.b.goal != "book" and self._meant(text) or not s.client and self._pays_now(text))
         s.client = s.client or bool(sig & {"existing", "billing"}) and "obj:competitor" not in sig
-        trouble = "support" in m and "obj:competitor" not in sig and (sig & {"problem", "billing"} and (self.b.problems or sig & {"billing", "existing"}))
+        trouble = "support" in m and not broken and "obj:competitor" not in sig and (sig & {"problem", "billing"} and (self.b.problems or sig & {"billing", "existing"}))
         # מתעניין שמתאר תקלה אצל הספק הנוכחי שלו הוא עדיין מתעניין
         # "ואם אני רוצה החזר באמצע?" שואל מי ששוקל לקנות, ולא מי שחויב בטעות
         what_if = "billing" in sig and (signals.IF.search(text) or s.mode == "sales" and "question" in sig and re.search("אפשר|יש לכם|נותנים", text))

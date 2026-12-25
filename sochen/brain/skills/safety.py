@@ -30,6 +30,14 @@ _THING = "(?:הבית|הדירה|המטבח|החדר|הבניין|הרכב|הא�
 _FIRE = rx(rf"(?:יש|פרצה|פורצת|התחילה|התפשטה|רואה|רואים) (?:[א-ת]+ ){{0,2}}?(?:שריפה|דליקה|להבות)|(?:יש|רואה|רואים|יוצאת|יצאה) (?:לי |לנו |פה |כאן |שם )?אש(?![א-ת])|"
            rf"(?:עולה|עלה|עלתה) באש|{_THING} (?:שלי |שלנו )?(?:בוער|בוערת|נשרף עכשיו|נשרפת עכשיו)")
 _SMOKE = rx(r"(?:עולה|יוצא|יש|מלא|נכנס|מעלה|מוציא|מוציאה|הרבה) (?:(?!גלאי|פינת|מכונת)[א-ת]+ ){0,3}?עשן(?! (?:סיגריות|של סיגריות))|(?:מעשן|מעשנת) (?:מהמנוע|מהשקע|מהנתב)")
+# "יש ריח של שרוף מהשקע", "יוצאים ניצוצות מהלוח"
+_SPARKS = rx(r"(?:ריח (?:[א-ת]+ )?(?:של )?(?:שרוף|חרוך|שריפה)|ניצוצות|ניצוץ|פיצפוצים|מפצפצת?|השחירה?|שחור)(?: [א-ת]+){0,4}? ?(?:מ|ב|על |ליד )?(?:ה)?(?:שקע|שקעים|לוח ה?חשמל|ארון ה?חשמל|תקע|מפסק|חוט|חוטי|חיווט)|"
+             r"(?:מהשקע|השקע|מהתקע|לוח החשמל|ארון החשמל|הלוח חשמל|הארון חשמל|המפסק)(?: [א-ת]+){0,4}? (?:ריח (?:של )?(?:שרוף|חרוך|שריפה)|ניצוצות|ניצוץ|מפצפצת?|השחירה?|שחור|מסריח)")
+# סימנים שבהם לא מחכים לתור גם עם חיה (לפי הרשימה של איגוד הווטרינרים האמריקאי, AVMA)
+_VETS = rx(r"וטרינר")
+_PET_NOW = rx(r"(?:בלע|בלעה) (?:לי |לנו )?משהו|(?:בלע|בלעה|אכל|אכלה|לקק|ליקק|ליקקה|לעס|לעסה) (?:[א-ת]+ ){0,3}?(?:רעל|שוקולד|ענבים|צימוקים|כדור|כדורים|תרופה|תרופות|אקמול|סוללה|עצם|גרב|אקונומיקה|חומר ניקוי|מסטיק)|(?<![א-ת])(?:הורעלה?|הרעלה|נדרסה?|דרסו)(?![א-ת])|"
+              r"(?:לא|בקושי) (?:נושמת?|מצליחה? לנשום|מגיבה?|זזה?(?! יותר מדי))(?![א-ת])|קשה (?:לו|לה) לנשום|קוצר נשימה|נחנקת?|(?<![א-ת])מפרכסת?(?![א-ת])|פרכוס|התעלפה?|איבדה? (?:את ה)?הכרה|(?:הכיש|נשך|נשכה) (?:[א-ת]+ ){0,2}?נחש|נחש (?:הכיש|נשך)|"
+              r"(?:דימום|מדממת?|דם) (?:[א-ת]+ ){0,3}?(?:לא (?:נעצר|מפסיק|נגמר)|בלי הפסקה|המון|הרבה)|(?:בטן|הבטן) (?:[א-ת]+ ){0,3}?(?:נפוחה|התנפחה|קשה)|נפלה? מ(?:ה)?(?:חלון|מרפסת|קומה|גג)")
 _SERVICE = re.compile(r"(?<![א-ת])(?:ל?תיקון|ל?איתור|לתקן|לאתר|מתקנים|מאתרים|מטפלים|לטפל|ב?בדיקת?|בודקים|גלאי)(?: [א-ת]+){0,2} $")      # "אתם מתקנים דליפת גז?" הוא מי שמחפש שירות
 
 
@@ -78,6 +86,10 @@ class Safety:
         """המשפט האחד שאסור לטעות בו."""
         key = "despair" if _DESPAIR.search(text) else "life" if _life_now(text) else next((k for k, p in (("gas", _GAS), ("fire", _FIRE), ("smoke", _SMOKE)) if _burning(p, text)), "")
         own = self._own_emergency(text)
+        if not key and _burning(_SPARKS, text):
+            return self._sparks()
+        if not key and _VETS.search(f"{self.b.name} {self.b.category}") and _burning(_PET_NOW, text) and not (_CONTEXT.search(text) or "price_question" in sig):
+            return self._pet_now(text, own)
         if not key and not own:
             return self._after_danger(text, sig) if self.s.tries.get("danger", -1) == self.s.turn - 1 else None
         self.s.tries |= {"danger": self.s.turn, **({"despair": 1} if key == "despair" else {})}
@@ -88,6 +100,30 @@ class Safety:
             number = self.line("emergency_number") if key and not re.search("102|מאה ושתיים", own) else ""
             return Plan(scripted=" ".join(f"{self.line('emergency_own')} {self.fill(own)} {number}".split()), open=True, again=True)
         return Plan(scripted=" ".join(f"{self.line(f'emergency_{key}')} {self.fill(own) if key == 'life' else ''}".split()), open=True, again=True)
+
+    def _alarm(self, text: str, title: str) -> None:
+        if not self.s.did("emergency"):
+            self.act("emergency")
+            self.store.open_ticket(self.b.id, "callback", title, text[:200], self.call_id, self.now(), self.s.name, self.s.phone)
+
+    def _sparks(self) -> Plan:
+        """ריח שרוף או ניצוצות מהחשמל. קודם שלא ייגע ושיתנתק, ואצל מי שזה המקצוע שלו ממשיכים משם לתיקון."""
+        s, said = self.s, self.line("emergency_electric")
+        self._alarm(self.said[-1], "ריח שרוף או ניצוצות מהחשמל. דחוף")
+        if not (self.fixes and "sales" in self.b.modes) or s.waiting:
+            return Plan(scripted=said, open=True, again=True)
+        s.mode, s.stage, s.topic, s.tries["told_why"], s.tries["poor"] = "sales", "discover", s.topic or self.said[-1][:200], 1, 1
+        q = self._discovery(self.said[-1])
+        return Plan(scripted=said, ask=self.fill(q)) if q else self._ask("name" if not s.name else "phone", said)
+
+    def _pet_now(self, text: str, own: str) -> Plan:
+        """הכלב בלע רעל. לא תור למחר: שיגיעו עכשיו, ושהצוות ידע."""
+        s = self.s
+        self._alarm(text, "מקרה דחוף. חיה בסכנה")
+        what = self.fill(own or self.know.answer("מה עושים אם זה דחוף? יש קבלת חירום?"))
+        said = " ".join(x for x in (self.line("pet_now"), what or self.line("pet_now_go"), self.line("pet_now_not")) if x)
+        s.tries["danger"], s.client = s.turn, True
+        return Plan(scripted=said, open=True, again=True) if s.name and s.phone else self._ask("name" if not s.name else "phone", said)
 
     def _after_danger(self, text: str, sig: set[str]) -> Plan | None:
         """המשפט שאחרי: "יצאנו", "כיביתי, זה בסדר". לא מוכרים, ולא שואלים "עוד משהו?"."""

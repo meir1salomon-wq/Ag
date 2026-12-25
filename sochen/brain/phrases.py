@@ -11,7 +11,9 @@ from ..hebrew.sentences import split_sentences
 from ..hebrew.speech import to_speech
 from ..tts import TAKES, Phrase
 from .business import Business, _num, fill
+from .discovery import joined, parts
 from .playbook import LINES, OBJECTIONS
+from .skills.fixing import fixes
 
 _WHEN = re.compile(r"\d{1,2}[:.]\d\d|\d{1,2}[./]\d{1,2}|(?<![א-ת])ב?יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי)|(?<![א-ת])בשעה ")
 
@@ -45,10 +47,25 @@ def _often(key: str) -> bool:
     return key.startswith(_OFTEN) and not key.startswith(_SELDOM)
 
 
+def _needless(b: Business) -> set[str]:
+    """מה שאומרים רק אצל סוג אחד של עסק: "אוי, מסכן" אצל וטרינר, ותאונה אצל סוכן ביטוח."""
+    said, out = f"{b.name} {b.category}", set()
+    if not re.search("וטרינר", said):
+        out |= {"trouble_pet", "pet_now", "pet_now_go", "pet_now_not"}
+    if "ביטוח" not in said:
+        out |= {"sorry_claim", "support_claim"}
+    if not fixes(b, clinic=False):
+        out |= {"trouble_thing", "recommend_check"}
+        if not re.search("מרפא|רופא|קליניקה|פיזיו", said):
+            out |= {"trouble_body", "see_it"}
+    return out
+
+
 def _templates(b: Business) -> Iterator[tuple[str, int]]:
     """כל המשפטים, ולכל אחד כמה פעמים להקליט אותו: מה שנאמר בכל שיחה ואין לו הרבה ניסוחים, יותר."""
+    needless = _needless(b)
     for k in sorted(LINES, key=lambda k: not _often(k)):
-        if b.goal != "order" and k.startswith((*_ORDERS, "how_order")) or k in _BY_GOAL and not k.endswith(f"_{b.goal}"):
+        if b.goal != "order" and k.startswith((*_ORDERS, "how_order")) or k in _BY_GOAL and not k.endswith(f"_{b.goal}") or k in needless:
             continue
         v = b.lines.get(k) or LINES[k]
         options = [v] if isinstance(v, str) else v
@@ -56,7 +73,8 @@ def _templates(b: Business) -> Iterator[tuple[str, int]]:
         yield from ((x, takes) for x in options)
     leads = b.lines.get("discovery_lead") or LINES["discovery_lead"]
     yield from ((f"{lead} {q}", 2) for q in b.discovery[:1] for lead in leads)         # משפט אחד, אז גם מקריאים אותו כמשפט אחד
-    rest = [b.pitch, *b.discovery, *(say for _, say in b.needs), *(a for _, a in b.faq)]
+    halves = [joined([bit], opens) for q in b.discovery if len(bits := parts(q)) > 1 for bit in bits for opens in (False, True)]      # "ומתי זה התחיל?", כשחצי מהשאלה כבר נענה
+    rest = [b.pitch, *b.discovery, *halves, *(say for _, say in b.needs), *(a for _, a in b.faq)]
     rest += [x for p in b.problems for st in p.steps for x in (*st.parts, *(st.hint(i) for i in range(len(st.parts))))]
     rest += [x for o in b.offers for x in (o.say, o.more) if x]
     for kind, o in OBJECTIONS.items():

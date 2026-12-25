@@ -10,7 +10,7 @@ from ...hebrew.patterns import rx
 from ...hebrew.places import PLACE
 from ...hebrew.turns import is_hello
 from .. import signals
-from ..discovery import TROUBLE
+from ..discovery import TROUBLE, WRONG
 from ..calendar import Slot, confirm_phrase, day_phrase, next_open, pair, phrase, when_due, when_phrase
 from ..knowledge import stem, tokens
 from ..plan import Note, Plan
@@ -80,6 +80,8 @@ class Details:
         key = f"ask_{what}"
         if what in ("name", "phone") and self.s.did("cancel"):
             key += "_cancel"
+        elif what == "name" and self.s.tries.get("old_order"):
+            key += "_order"
         elif what == "name" and (self.s.other or "gift" in self.s.themes):
             key += "_other"
         return self.line(key)
@@ -606,7 +608,7 @@ class Details:
     def _said_why(self) -> bool:
         """כבר סיפר מה קרה: "יש לי נורה אדומה בלוח המחוונים". לא שואלים אותו איזה טיפול זה, זה בדיוק מה שהוא לא יודע."""
         s = self.s
-        return bool(s.tries.get("risk") or s.about or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or TROUBLE.search(s.topic)))
+        return bool(s.tries.get("risk") or s.about or s.tries.get("told_why") and any(WRONG.search(x) for x in self.said) or s.topic and (signals.detect(s.topic) & {"problem", "life:pain"} or TROUBLE.search(s.topic)))
 
     def _collect_service(self, text: str, sig: set[str]) -> Plan | None:
         """לאיזה טיפול לקבוע. מה שלא מוכר נרשם במילים של הלקוח, ולא מעכב את הקביעה."""

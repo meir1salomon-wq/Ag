@@ -237,6 +237,9 @@ class Sales:
         told = "question" not in sig and (need or self._moment(sig) or len(text.split()) >= 6)
         if s.asks_in_row >= 2 and (s.learned or need or s.tries.get("follow")):
             return None                                     # שאלנו פעמיים ברצף ויש עם מה לעבוד. עכשיו תורנו לתת משהו
+        how = self._describes(text, sig)
+        if how:
+            s.tries["told_why"] = 1
         q = self._discovery(text)
         if not q and s.other and not s.tries.get("follow"):   # "אני מחפשת משהו לבת שלי": שאלה אחת עליה, ואז ההמלצה
             s.tries["follow"] = 1
@@ -244,6 +247,11 @@ class Sales:
             return Plan(scripted=say, ask=more) if more else None
         if not q:
             return None
+        if how:
+            fresh = [x for x in need if x not in s.used_needs][:1]
+            s.used_needs += fresh
+            say = " ".join(x for x in (self._poor_you(how, text, sig), *map(self.fill, fresh or [self._on_this(text)])) if x)
+            return Plan(scripted=say, ask=self.fill(q)) if say else Plan(scripted=self.fill(q))
         first = told and not s.tries.get("follow") and s.asks_in_row < 2
         say, more = self._story(text, sig)
         opening = not say and not more and not need and not self._moment(sig) and "question" not in sig and self._names_us(manners.matter(text))      # "היי, אני מחפשת מזרן": אין מה להגיב, רק לשאול
@@ -404,7 +412,7 @@ class Sales:
         all_said = " . ".join(said)
         told = set(tokens(all_said)) - set(tokens(f"{question} {self.b.category}")) - COMMON
         known = {"which", "why"} if told & (self._told_apart | set(tokens(s.about))) else set()
-        if self._needs(all_said) or s.moments or _TOLD_WHY.search(all_said):
+        if self._needs(all_said) or s.moments or s.tries.get("told_why") or _TOLD_WHY.search(all_said):
             known.add("why")
         return still_open(question, said, self.now(), self._things, known)
 
@@ -478,7 +486,8 @@ class Sales:
         self.s.used_needs += need
         told = need or self._told(product.details)            # שאל קודם "מה זה כולל?", ושמע. ומי ששמע איך זה עוזר לו לא צריך באותה נשימה גם את הפרטים
         extra = self._addon()
-        parts = [*need, self.line("recommend_first" if product.id == self.b.first_step else "recommend", product=product.name, price=price), extra or ("" if told else product.benefit or product.details)]
+        how = "recommend_check" if product is self._checkup() else "recommend_first" if product.id == self.b.first_step else "recommend"
+        parts = [*need, self.line(how, product=product.name, price=price), extra or ("" if told else product.benefit or product.details)]
         return self.fill(" ".join(x if x.rstrip()[-1] in ".!?" else f"{x.rstrip()}." for x in parts if x))
 
     def _addon(self) -> str:
@@ -497,9 +506,11 @@ class Sales:
     def _recommend(self, text: str, sig: set[str]) -> Plan:
         """המודל מגיב במשפט אחד למה שהלקוח סיפר, וההמלצה עצמה נאמרת בדיוק כמו שהעסק הגדיר."""
         s = self.s
+        if not s.pitched and (how := self._describes(text, sig)):
+            return self._look_at_it(text, sig, how)
         s.stage = "match"
         s.pitched += 1
-        product = self._fit()
+        product = self._checkup() or self._fit()
         if s.pitched > 1 or not product:
             return self._toward(text, sig)
         s.focus = product.id

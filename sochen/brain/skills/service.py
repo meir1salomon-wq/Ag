@@ -49,7 +49,7 @@ class Service:
     def _client_call(self, text: str, sig: set[str]) -> Plan | None:
         if sig & {"cancel", "bye", "want_human", "visit_cancel", "visit_move"}:
             return None
-        return self._came_undone(text, sig) or self._complain(text, sig) or self._nobody_came(text, sig) or self._better(text, sig) or self._choose(text, sig) or self._errand(text, sig)
+        return self._after_sale(text, sig) or self._came_undone(text, sig) or self._complain(text, sig) or self._nobody_came(text, sig) or self._better(text, sig) or self._choose(text, sig) or self._errand(text, sig)
 
     # ---- משהו אצלנו לא היה בסדר
 
