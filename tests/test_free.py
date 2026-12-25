@@ -48,6 +48,24 @@ async def test_the_real_call_that_failed():
     assert not c.requests["reply"]                           # וכולן נענו בלי לחכות למודל
 
 
+async def test_a_lead_is_taken_without_the_model():
+    c = talk()
+    assert "מה השם" in await say(c, "טוב, שכנעת אותי. מה הצעד הבא?")
+    assert "יוסי" in await say(c, "יוסי כהן")
+    assert "נכון?" in await say(c, "0541234567")
+    assert "תודה, יוסי" in await say(c, "כן")
+    assert c.state.phone == "0541234567" and c.state.phone_confirmed and not c.requests["reply"]
+
+
+async def test_what_was_written_ahead_is_said_as_written():
+    assert (await say(talk(), "מה הבירה של אוסטרליה?")).startswith("קנברה.")
+
+
+async def test_a_question_about_him_is_answered_at_once():
+    assert "שבת" in await say(talk(), "אתה עונה גם בשבת?")
+    assert "זמר" in await say(talk(), "מי זה אריק איינשטיין?") and "הפיזיקאי" in await say(talk(), "מי היה איינשטיין?")
+
+
 async def test_two_questions_at_once_get_two_answers():
     said = await say(talk(), "תציג את עצמך, מי אתה? ולמה שאני אסגור איתך את העסקה?")
     assert "אני דניאל" in said and "כי " in said
@@ -79,7 +97,7 @@ async def test_when_the_ready_answers_run_out_the_model_goes_on():
     assert len(set(said)) == 4 and "הטלפון שלך" in said[-1] and c.requests["reply"]
 
 
-@pytest.mark.parametrize("text", ["מה אתה חושב על פוליטיקה?", "אני אוהב לדבר לאט", "למה השמיים כחולים?", "הטיול היה גרוע", "אין לי זמן עכשיו", "הספק שלי איטי"])
+@pytest.mark.parametrize("text", ["מה אתה חושב על פוליטיקה?", "אני אוהב לדבר לאט", "למה השמיים כחולים?", "הטיול היה גרוע", "הספק שלי איטי", "לילה טוב", "בשבת הייתי אצל ההורים", "אני בלחץ מהעבודה"])
 def test_ordinary_talk_goes_to_the_model(text):
     assert not Ideas.load(DANIEL / "hints.yaml").aloud(text, {})
 

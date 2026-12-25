@@ -282,7 +282,10 @@ class FreeConversation(Conversation):
                 if shop and shop.life in told:
                     s.trade, s.tries["life"] = shop.name, 1
                 self._asked_for = ask
+                self._after(told)                            # "מה השם?": התשובה הבאה היא השם
                 return Plan(scripted=self.polish(told))
+            if _ASKS.search(text) and (not _TO_ME.search(text) or _KNOW.search(text)) and (known := everyday(text)):      # תשובה שכתובה מראש נאמרת כמו שהיא. מודל קטן רק יקלקל אותה
+                return Plan(scripted=self.polish(f"{known.rstrip('.')}."))
         if (plan := self._write_down(text, sig)) or s.acting or s.waiting or s.trade or "?" in text or _ASKS.search(text) or _ACT.search(text):
             return plan
         if (trade := self.ideas.trade(text)) and (len(text.split()) <= 2 or _BUSINESS.search(text) or _OWNER.search(text)) and len(text.split()) <= 16 and not _OTHERS.search(text):
@@ -308,7 +311,7 @@ class FreeConversation(Conversation):
             if yes and len(text.split()) <= 4:
                 if not s.name:                               # על "ואיך קוראים לך" המודל נוטה לענות את השם של עצמו
                     return Plan(scripted="מעולה, רשום. ואיך קוראים לך?")
-                return Plan(note=f"המספר נכון ונרשם. שמו {s.name}. להודות לו בשמו, ולומר שמישהו מהצוות יחזור אליו")
+                return Plan(scripted=self._booked())
         s.waiting = "phone" if waiting == "phone_ok" and s.waiting == "phone_ok" else s.waiting
         d._details(text, sig)
         if s.phone and s.phone != before:
@@ -321,8 +324,13 @@ class FreeConversation(Conversation):
                 return Plan(scripted=d.line("ask_phone_missing"))
         if s.name and (waiting == "name" or waiting == "phone" and not named):
             s.waiting = None if s.phone else "phone"
-            return Plan(note=f"קוראים לו {s.name}. " + ("להודות לו בשמו, ולומר שמישהו מהצוות יחזור אליו" if s.phone else "לבקש ממנו את מספר הטלפון"))
+            if len(text.split()) > 6:                        # אמר עוד משהו חוץ מהשם, ומגיעה לו תשובה גם על זה
+                return Plan(note=f"קוראים לו {s.name}. " + ("להודות לו בשמו, ולומר שמישהו מהצוות יחזור אליו" if s.phone else "לבקש ממנו את מספר הטלפון"))
+            return Plan(scripted=self._booked() if s.phone else f"נעים מאוד, {s.name.split()[0]}. ולאיזה מספר לחזור אליך?")
         return None
+
+    def _booked(self) -> str:
+        return f"תודה, {self.state.name.split()[0]}, הכול רשום. מישהו מהצוות יחזור אליך, ואתם סוגרים את הפרטים. יש עוד משהו שמעניין אותך בינתיים?"
 
     def _after(self, reply: str) -> None:
         """אם המודל ביקש שם או טלפון, התשובה הבאה היא כנראה זה."""

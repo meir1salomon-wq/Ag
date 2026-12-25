@@ -13,8 +13,10 @@ from pathlib import Path
 import yaml
 
 from ..hebrew.patterns import rx
+from .wiki import answers
 
 
+_ABOUT_HIM = rx(r"אתה|את(?= [א-ת]+ת(?![א-ת]))|אותך|איתך|אצלך|עליך|ממך|שלך|הקלטות|פרטיות|מי (?:ילמד|מלמד|יסביר|שומע)|ואם אני רוצה|ומה (?:אם|עם|בלילה|בשבת)")
 _THERE = "בדיוק שם אני נכנס.", "את השיחות האלה אני לוקח ממך.", "בשביל זה אני פה."
 _AND_YOU = "וכמה כאלה נשארים היום בלי מענה?", "מי עונה אצלך היום, כשהידיים תפוסות?", "ומה קורה היום עם מי שלא נענה?"
 _WHICH = re.compile(r"(?:ואתה, מה העסק שלך\?|באיזה עסק אנחנו מדברים\?|איזה עסק יש לך\?(?: אגיד לך [^.?!]*\.)?)")      # כבר יודעים
@@ -36,6 +38,7 @@ class Moment:
     aloud: bool = False            # "say" במקום "idea": נאמר כמו שהוא. בדיחה שמנסחים מחדש היא כבר לא בדיחה
     after: list[str] = field(default_factory=list)      # כשכל המשפטים המוכנים כבר נאמרו, המודל מקבל רעיון וממשיך לבד
     alone: str = ""                # מה מוסיפים לתגובה קצרה כשלא נאמר עוד כלום
+    asked: bool = False            # נאמר כמו שהוא רק בתשובה לשאלה עליו. "בשבת הייתי אצל ההורים" זה לא "אתה עובד בשבת?"
     link: str = ""                 # ומה מחבר בינה לבין התשובה הזאת
     brief: bool = False            # תגובה קצרה ("צודק, אני איטי"), שאחריה עונים גם על שאר מה שנאמר
     outside: bool = False          # רק מחוץ למשחק תפקידים: "כמה זה עולה" בתוכו שואל על הפיצה
@@ -49,8 +52,12 @@ class Ideas:
     def load(cls, file: Path) -> Ideas:
         raw = (yaml.safe_load(file.read_text(encoding="utf-8")) if file.exists() else None) or {}
 
+        for m in [*(raw.get("moments") or [])]:             # רעיון שהוא כולו משפט אחד במרכאות נאמר כמו שהוא, והמודל ממשיך ממנו אם שאלו שוב
+            if "say" not in m and all(re.fullmatch(r'"[^"]+"', str(i).strip()) for i in m["idea"]):
+                m["say"], m["asked"] = [str(i).strip().strip('"') for i in m["idea"]], True
+
         def moments(key: str) -> list[Moment]:
-            return [Moment(rx(m["match"], re.I), [str(i) for i in m.get("say") or m["idea"]], "say" in m, m.get("idea", []) if "say" in m else [], m.get("alone", ""), m.get("link", ""), bool(m.get("brief")), m.get("when") == "self")
+            return [Moment(rx(m["match"], re.I), [str(i) for i in m.get("say") or m["idea"]], "say" in m, m.get("idea", []) if "say" in m else [], m.get("alone", ""), bool(m.get("asked")), m.get("link", ""), bool(m.get("brief")), m.get("when") == "self")
                     for m in raw.get(key) or []]
         return cls([Trade(t["name"], rx(t["match"], re.I), t["life"], t["asks"]) for t in raw.get("trades") or []], moments("moments"), moments("topics"))
 
@@ -67,7 +74,7 @@ class Ideas:
         out: list[str] = []
         tail = ""
         for m in [*self.moments, *self.topics]:
-            if not m.aloud or not m.match.search(text) or out and m.brief:
+            if not m.aloud or m.asked and not _ABOUT_HIM.search(text) or not m.match.search(text) or out and m.brief:
                 continue
             if told := self._told(m, used, life, known):
                 if out and m.link and not used.get("link"):
@@ -82,7 +89,7 @@ class Ideas:
     def lines(self) -> list[str]:
         """כל מה שנאמר כמו שהוא, כדי להקריא אותו מראש."""
         said = [p for m in [*self.moments, *self.topics] if m.aloud for i in [*m.ideas, m.alone, m.link] for p in i.split("$life. ") if p]
-        return [*said, *_THERE, *_AND_YOU, *(f"{t.life}." for t in self.trades)]
+        return [*said, *(f"{a}." for a in answers()), *_THERE, *_AND_YOU, *(f"{t.life}." for t in self.trades)]
 
     def meet(self, trade: Trade, turn: int) -> str:
         """הוא סיפר איזה עסק יש לו. מראים לו מיד שמכירים את היום שלו, ושואלים דבר אחד."""

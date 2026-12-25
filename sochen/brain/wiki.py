@@ -255,6 +255,11 @@ def _everyday() -> list[tuple[list[set[str]], str]]:
     return out
 
 
+def answers() -> list[str]:
+    """כל התשובות שנכתבו מראש, כדי להקריא אותן מראש."""
+    return [text.rstrip(".") for _, text in _everyday()]
+
+
 def everyday(question: str) -> str:
     """עובדה מהרשימה הכתובה, אם השאלה היא באמת עליה: כל מילות התוכן של אחד הניסוחים, וכמעט בלי מילים אחרות."""
     asked = {stem(w) for w in question_words(question)}
