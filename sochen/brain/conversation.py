@@ -577,12 +577,9 @@ class Conversation:
         self.store.fill_contact(self.id, s.name, s.phone)
         summary = {"summary": self._plain_summary(), "interest": s.topic, "next_step": ""}
         if self.llm is not None and summarize and s.turn >= 2 and (not self.economy or self.requests["reply"]) and not (s.did("payment_link") or s.did("order_withdrawn")):
-            talk = "\n".join(f"{'לקוח' if m['role'] == 'user' else 'נציג'}: {m['content']}" for m in self.history)
-            ask = ("לפניך תמלול שיחת טלפון. לסכם אותה לבעל העסק, רק לפי מה שנאמר, בלי להמציא.\n"
-                   "summary: עד שני משפטים, מה הלקוח רצה ומה סוכם. interest: במה הוא מתעניין. next_step: מה צריך לעשות עכשיו, או ריק.\n\n" + talk)
             try:
                 self.requests["summary"] += 1
-                made = await self.llm.json([{"role": "user", "content": ask}], SUMMARY_SCHEMA, 260)
+                made = await self.llm.json(self._summary_request(), SUMMARY_SCHEMA, 260)
                 summary |= {k: v for k, v in made.items() if v}
             except LLMError as e:
                 log.warning("סיכום אוטומטי נכשל: %s", e)
@@ -593,6 +590,10 @@ class Conversation:
                                mode=s.mode, stage=s.stage, outcome=s.outcome, gender=s.gender, name=s.name, phone=s.phone,
                                summary=summary["summary"], state=_json.dumps(state | {"next_step": summary["next_step"]}, ensure_ascii=False))
         return summary | {"outcome": s.outcome}
+
+    def _summary_request(self) -> list[dict]:
+        talk = "\n".join(f"{'לקוח' if m['role'] == 'user' else 'נציג'}: {m['content']}" for m in self.history)
+        return [{"role": "user", "content": f"לפניך תמלול שיחת טלפון. {_SUMMARY}\n\n{talk}"}]
 
     def _plain_summary(self) -> str:
         """סיכום בלי המודל: מה הלקוח אמר, ומה סוכם. השם והטלפון נשמרים בנפרד."""
@@ -612,6 +613,8 @@ class Conversation:
         return " ".join(bits) or "הלקוח לא אמר מה הוא צריך."
 
 
+_SUMMARY = ("לסכם אותה לבעל העסק, רק לפי מה שנאמר, בלי להמציא.\n"
+            "summary: עד שני משפטים, מה הלקוח רצה ומה סוכם. interest: במה הוא מתעניין. next_step: מה צריך לעשות עכשיו, או ריק.")
 _DONE = {"visit_moved": "העביר את המועד שלו.", "visit_cancelled": "ביטל את המועד שקבע.", "cancel": "ביקש לבטל, והבקשה נרשמה.", "payment_link": "אישר את ההזמנה, ומחכה לקישור לתשלום.",
          "order_withdrawn": "ביטל את ההזמנה.",
          "send_info": "ביקש פרטים בהודעה.", "ticket": "נפתחה פנייה לטיפול.", "solved": "התקלה נפתרה בשיחה.",

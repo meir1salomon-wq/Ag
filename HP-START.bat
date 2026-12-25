@@ -1,5 +1,5 @@
 @echo off
-rem The full program, in light mode. No graphics card and no language model needed.
+rem The full program. The language model runs on the processor, no graphics card needed.
 cd /d "%~dp0"
 if not exist "start.bat" (
   echo Extract ALL files from the ZIP before starting.

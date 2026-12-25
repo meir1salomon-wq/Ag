@@ -21,12 +21,13 @@ _WEEK = {"ראשון": "09:00-20:00", "שני": "09:00-20:00", "שלישי": "09
 
 @dataclass
 class Llm:
-    kind: str = "ollama"                     # ollama, openai לכל שרת תואם (llama.cpp, LM Studio, vLLM), או none: המצב הקל, בלי מודל שפה
+    kind: str = "ollama"                     # builtin: המנוע הפנימי, שרץ על המעבד בלי כרטיס מסך. ollama, openai לכל שרת תואם (llama.cpp, LM Studio, vLLM), או none: המצב הקל, בלי מודל שפה
     url: str = "http://127.0.0.1:11434"
     model: str = "gemma4:12b"
     temperature: float = 0.6
     context: int = 8192
     api_key: str = ""
+    threads: int = 0                         # builtin: על כמה ליבות לחשב. 0 = לפי המחשב
     economy: bool = True                     # המודל קורא ומסכם רק כשצריך. false: אחרי כל תור, ובכל שיחה
 
 
@@ -136,8 +137,8 @@ def load_config(home: str | Path) -> Config:
             raise ConfigError(f"בקובץ {cfg.file}: לקו טלפון מספר {i + 1} חסרה כתובת שרת (server).")
         cfg.phone.append(_section(LineConfig, {"name": f"קו {i + 1}", **line}, "phone", cfg.file))
         cfg.phone[-1].numbers = {str(k): str(v) for k, v in cfg.phone[-1].numbers.items()}
-    if cfg.llm.kind not in ("ollama", "openai", "none"):
-        raise ConfigError(f"בקובץ {cfg.file}: llm.kind צריך להיות ollama, openai או none.")
+    if cfg.llm.kind not in ("builtin", "ollama", "openai", "none"):
+        raise ConfigError(f"בקובץ {cfg.file}: llm.kind צריך להיות builtin, ollama, openai או none.")
     if cfg.server.host not in ("127.0.0.1", "localhost", "::1") and not cfg.server.password:
         raise ConfigError(f"בקובץ {cfg.file}: כשהשרת פתוח למחשבים אחרים (server.host) חובה להגדיר server.password. "
                           "יש שם הקלטות ופרטים של לקוחות.")

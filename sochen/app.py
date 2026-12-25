@@ -14,11 +14,14 @@ from typing import Any
 from .brain.business import Business, BusinessError, load
 from .brain.calendar import is_open
 from .brain.conversation import Conversation
+from .brain.free import FreeConversation, talk_prompt
 from .brain.llm import LLM
+from .brain.phrases import ready_lines
 from .brain.rehearse import rehearsed
 from .brain.prompt import system_prompt
 from .brain.said import said
 from .config import Config
+from .engine import Engine, LocalLLM
 from .phone.line import Call, CallFailed, Line
 from .phone.sip import SipError, israeli
 from .phone.transport import PhoneTransport
@@ -121,13 +124,18 @@ class App:
     async def _wake(self) -> None:
         if self.cfg.llm.kind == "ollama" and isinstance(self.llm, LLM):
             await ollama_start(self.cfg.llm.url)                # אחרי הפעלה מחדש של המחשב הוא לא תמיד עולה לבד
+        if isinstance(self.llm, LocalLLM):
+            if await self.llm.start():
+                self.publish("status")
+            else:
+                self.problems["llm"] = self.llm.engine.problem
         await self._study()
 
     async def _study(self, b: Business | None = None) -> None:
         """בזמן פנוי המודל קורא את המידע של העסק שעונה לטלפון. בלי כרטיס מסך זה לוקח חצי דקה, ועדיף שלא על חשבון הלקוח הראשון."""
         b = b or next((self.businesses[c.business] for c in self.cfg.phone if c.business in self.businesses), None) or next(iter(self.businesses.values()), None)
         if b and not self.live and hasattr(self.llm, "read"):
-            await self.llm.read(system_prompt(b))
+            await self.llm.read(talk_prompt(b) if b.free else system_prompt(b))
 
     async def _load_models(self) -> None:
         self.loading, self.problems = True, {}
@@ -164,8 +172,12 @@ class App:
 
     async def try_out(self) -> Speed:
         """טוען את המודלים שהותקנו, ומודד שיחה קצרה."""
+        if isinstance(self.llm, LocalLLM):
+            await self.llm.close()
         self.llm = self._make_llm()
         await self._load_models()
+        if isinstance(self.llm, LocalLLM) and not await self.llm.start():
+            raise RuntimeError(self.llm.engine.problem)
         if self.problems:
             raise RuntimeError(" ".join(self.problems.values()))
         ok, detail = await self.brain()
@@ -182,6 +194,8 @@ class App:
         c = self.cfg.llm
         if c.kind == "none":
             return None
+        if c.kind == "builtin":
+            return LocalLLM(Engine(self.cfg.path(c.model), c.context, c.threads), c.temperature, c.economy)
         return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key, economy=c.economy)
 
     def _make_stt(self) -> Any:
@@ -214,6 +228,9 @@ class App:
         self.mouth.on_call = lambda: bool(self.live)
         for b in list(self.businesses.values()):
             taken = {heads: self.store.taken(b.id, heads=heads) for heads in (True, False)}
+            if b.free and self.llm:
+                made = await self.mouth.prepare(ready_lines(b), b.agent.voice, b.agent.speed)
+                continue
             phrases = await asyncio.to_thread(rehearsed, b, lambda _, heads=True, taken=taken: taken[heads], stop=lambda: bool(self.live))
             made = await self.mouth.prepare(phrases, b.agent.voice, b.agent.speed)
             if made:
@@ -255,7 +272,8 @@ class App:
     # ------------------------------------------------------------ שיחות
 
     def conversation(self, bid: str, **kw: Any) -> Conversation:
-        return Conversation(self.business(bid), self.llm, self.store, **kw)
+        b = self.business(bid)
+        return (FreeConversation if b.free and self.llm else Conversation)(b, self.llm, self.store, **kw)
 
     def check_voice(self) -> None:
         if self.loading:
@@ -349,7 +367,7 @@ class App:
             raise Refused("עכשיו מחוץ לשעות שבהן מותר להתקשר ללקוחות.")
         self.check_voice()
         line = self.line_for(bid)
-        business = self.business(bid)
+        self.business(bid)
         self._dialing += 1
         self.publish("dialing", phone=phone, business=bid)
         try:
@@ -364,7 +382,7 @@ class App:
             return {"outcome": outcome, "answered": False}
         finally:
             self._dialing -= 1
-        conv = Conversation(business, self.llm, self.store, direction="outbound", phone=phone, channel="phone", name=name, reason=reason)
+        conv = self.conversation(bid, direction="outbound", phone=phone, channel="phone", name=name, reason=reason)
         return await self._on_phone(conv, call) | {"answered": True}
 
     # ------------------------------------------------------------ עבודת רקע

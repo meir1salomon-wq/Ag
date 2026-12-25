@@ -136,7 +136,7 @@ def create(core: App) -> FastAPI:
         ok, detail = await core.brain()
         b = core.businesses.values()
         return {"loading": core.loading, "problems": core.problems | ({} if ok else {"llm": detail}), "live": len(core.live), "limit": cfg.calls.limit,
-                "model": cfg.llm.model if core.llm else "", "password": bool(cfg.server.password), "voices": core.mouth.engine.voices() if core.mouth and hasattr(core.mouth, "engine") else [],
+                "model": Path(cfg.llm.model).stem if core.llm else "", "password": bool(cfg.server.password), "voices": core.mouth.engine.voices() if core.mouth and hasattr(core.mouth, "engine") else [],
                 "businesses": [{"id": x.id, "name": x.name, "category": x.category, "agent": x.agent.name, "gender": x.agent.gender, "goal": x.goal, "modes": x.modes} for x in b],
                 "broken": core.broken, "setup": bool(core.setup.running or core.setup.missing() or not ok and cfg.llm.kind == "ollama"),
                 "lines": [{"name": x.cfg.name, "connected": x.registered, "problem": x.problem, "business": x.cfg.business, "user": x.cfg.user,

@@ -150,7 +150,7 @@ def test_status(web):
     core, c = web
     ready(c)
     s = c.get("/api/status").json()
-    assert not s["problems"] and {b["id"] for b in s["businesses"]} == {"studio-liba", "galnet"} and s["lines"] == []
+    assert not s["problems"] and {b["id"] for b in s["businesses"]} == {"daniel", "studio-liba", "galnet"} and s["lines"] == []
     core.llm.ok = False
     assert "לא עונה" in c.get("/api/status").json()["problems"]["llm"]
 
@@ -161,7 +161,7 @@ def test_broken_business_is_reported_and_the_rest_work(home):
     _, c = site(home)
     with c:
         s = c.get("/api/status").json()
-        assert "bad" in s["broken"] and len(s["businesses"]) == 2
+        assert "bad" in s["broken"] and len(s["businesses"]) == 3
         assert c.get("/api/businesses/bad").json()["text"] == "name: ["
 
 

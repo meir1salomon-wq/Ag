@@ -49,7 +49,7 @@ def _often(key: str) -> bool:
 
 def _needless(b: Business) -> set[str]:
     """מה שאומרים רק אצל סוג אחד של עסק: "אוי, מסכן" אצל וטרינר, ותאונה אצל סוכן ביטוח."""
-    said, out = f"{b.name} {b.category}", set()
+    said, out = f"{b.name} {b.category}", set() if b.free else {"filler_free", "free_lost"}
     if not re.search("וטרינר", said):
         out |= {"trouble_pet", "pet_now", "pet_now_go", "pet_now_not"}
     if "ביטוח" not in said:
@@ -87,13 +87,31 @@ def _templates(b: Business) -> Iterator[tuple[str, int]]:
     yield from ((x, 1) for x in rest)
 
 
+# בשיחה חופשית המודל מדבר, ואלה המשפטים היחידים שהם תמיד אותם משפטים
+_FREE = ("greeting_inbound", "notice_inbound", "notice_late", "filler_free", "filler_question", "nod", "wait_short", "wait_long", "still_there", "silence_goodbye", "not_heard",
+         "free_lost", "fallback_trouble", "ask_phone_missing", "ask_phone_again", "fix_phone", "card_details", "hold", "opt_out")
+
+
+def ready_lines(b: Business) -> list[Phrase]:
+    """מה להקריא מראש לסוכן שמדבר חופשי: פתיחה, מילות גישור, "שומעים אותי?"."""
+    def lines() -> Iterator[tuple[str, int]]:
+        for k in _FREE:
+            v = b.lines.get(k) or LINES[k]
+            yield from ((x, 2 if k.startswith(("filler", "nod")) else 1) for x in ([v] if isinstance(v, str) else v))
+    return _phrases(b, lines())
+
+
 def predictable(b: Business) -> list[Phrase]:
     """מה להקריא מראש. משפט שיש בו ערך שעוד לא ידוע, כמו מועד או שם, לא נכלל."""
+    return _phrases(b, _templates(b))
+
+
+def _phrases(b: Business, templates: Iterator[tuple[str, int]]) -> list[Phrase]:
     cheap = b.cheapest
     known = {"business": b.name, "agent": b.agent.name, "reason": b.outbound_reason or "", "notice": "",
              "cheapest": f"{cheap.name} ב-{_num(cheap.price)} ₪" if cheap and cheap.price else (cheap.at if cheap else "האפשרות הבסיסית")}
     seen: dict[tuple[str, str | None], Phrase] = {}
-    for t, takes in _templates(b):
+    for t, takes in templates:
         for who in (None, FEM, MASC):
             for part in split_sentences(" ".join(fill(t, b.agent.gender, who, **known).split())) if t else ():
                 speech = to_speech(part, who, b.pronounce)

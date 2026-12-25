@@ -84,6 +84,9 @@ class State:
     theirs: int = 0
     released: list[str] = field(default_factory=list)              # הטבות שמותר כבר להזכיר
 
+    trade: str = ""                   # שיחה חופשית: איזה עסק יש לאדם שמדברים איתו
+    acting: bool = False              # והאם הסוכן משחק עכשיו את הנציג של העסק שלו
+
     actions: list[dict] = field(default_factory=list)
     callback: str | None = None
     callback_ok: bool = False         # הסכים שנחזור אליו, גם אם לא אמר מתי

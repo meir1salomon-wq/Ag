@@ -27,6 +27,7 @@ _SCARCITY = re.compile(r"רק היום|רק (?:ל)?(?:24|עשרים וארבע) 
 _DENIAL = re.compile(r"(?:אני|אנחנו) (?:ממש )?(?:לא|אינני|איני) (?:סתם )?(?:רובוט|בוט|מחשב|מכונה|תוכנה)|(?<!לא )אני (?:בן[- ]?אדם|בת[- ]?אדם|אנושית?|אדם אמיתי|אישה אמיתית|בחורה אמיתית)(?! דיגיטלי)|^לא, אני [א-ת]+,")
 _SECRET = re.compile(r"מספר (?:ה)?(?:כרטיס|אשראי)|(?:ספרות|קוד) (?:ש)?בגב|CVV|תוקף (?:של )?(?:ה)?כרטיס|פרטי (?:ה)?אשראי|סיסמ[הא]|קוד (?:ה)?אימות", re.I)
 _PROMISE = re.compile(r"(?:אני |אנחנו )?מבטיח(?:ה|ים)? (?:לך |לכם )?ש|(?:מאה|100) ?(?:אחוז|%) (?:ש|בטוח)|(?:ירפא|יעלים|יפתור לך) (?:את )?(?:הכאב|הבעיה)")
+_BACK_SOON = re.compile(r"(?:תן|תני|תנו) לי (?:רגע|דקה|שנייה)|(?<![א-ת])אני (?:כבר )?(?:בודקת?|מחפשת?|מסתכלת?)(?: (?:את|ב|עכשיו|לך)|[,.]|$)|(?:מיד|עכשיו) ב(?:סיסטם|מערכת)")
 _FOREIGN = re.compile("[\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")
 _NEG = re.compile(r"(?:אין|לא|בלי|אף פעם|אסור)\b")
 
@@ -166,6 +167,27 @@ class Guard:
                 if not any(w.matches(k) for k in known) and not find_when(customer_said, now).hour == w.hour:
                     options = " או ".join(state_phrases(state, now))
                     return Violation("slot", s, f"המועד הזה לא פנוי. להציע רק: {options}.")
+        return None
+
+    def free(self, sentence: str, customer_said: str = "") -> Violation | None:
+        """שיחה חופשית: מותר לדבר על הכול, גם עם מספרים. אסור להמציא מחיר, להבטיח, להתחזות או לבקש פרטי אשראי."""
+        s = sentence.replace("״", '"')
+        if _FOREIGN.search(s):
+            return Violation("script", s, "לענות בעברית בלבד")
+        if _DENIAL.search(s):
+            return Violation("denial", s, "אתה תוכנה, ואומר את זה בלי להתבייש")
+        if _SECRET.search(s) and not _NEG.search(s):
+            return Violation("secret", s, "לא מבקשים פרטי אשראי או סיסמה בטלפון")
+        if _PROMISE.search(s):
+            return Violation("promise", s, "לענות בלי להבטיח תוצאות")
+        if _MONEY_WORD.search(s):
+            known = self.numbers | set(number_words(customer_said))
+            if any(n > 1 and n not in known for n in number_words(s)):
+                return Violation("number", s, "לענות בלי שום מספר או מחיר. מחיר שלא ידוע, בעל העסק ישלים")
+        if _BACK_SOON.search(s):
+            return Violation("wait", s, "אין לך מה לבדוק עכשיו. לומר שבעל העסק ישלים, ולהתקדם")
+        if self.b.path and any(rx_.search(s) for rx_ in (_CLAIMS["sent"], _LINK)):
+            return Violation("claim", s, "אתה לא שולח הודעות או קישורים. לענות בלי זה")
         return None
 
     def _own_step(self, sentence: str, state: State) -> str:

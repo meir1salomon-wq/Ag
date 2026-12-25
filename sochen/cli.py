@@ -158,6 +158,8 @@ def doctor(cfg: Config) -> int:
         await core._load_models()
         for key, name in (("stt", "התמלול"), ("voice", "הקול")):
             check(key not in core.problems, core.problems.get(key) or f"{name} עובד{f' על {core.stt.device}' if key == 'stt' else ''}")
+        if hasattr(core.llm, "start"):
+            await core.llm.start()
         ok, detail = await core.brain()
         check(ok, "מצב קל, בלי מודל שפה" if core.llm is None else f"המודל {cfg.llm.model} זמין" if ok else detail)
         for line in cfg.phone:
@@ -182,6 +184,7 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
     """שיחה בכתב מהמסוף, לבדיקה מהירה של עסק. לא נשמרת בלוח הבקרה."""
     from .app import App, Refused
     from .brain.conversation import Conversation
+    from .brain.free import FreeConversation
     from .store import Store
 
     async def go() -> int:
@@ -191,7 +194,10 @@ def chat(cfg: Config, business: str = "", outbound: bool = False) -> int:
         except Refused as e:
             _say(str(e))
             return 1
-        conv = Conversation(b, core.llm, Store(), direction="outbound" if outbound else "inbound", channel="chat")
+        if hasattr(core.llm, "start") and not await core.llm.start():
+            _say(core.llm.engine.problem)
+            return 1
+        conv = (FreeConversation if b.free and core.llm else Conversation)(b, core.llm, Store(), direction="outbound" if outbound else "inbound", channel="chat")
         _say(f"{b.agent.name}: {conv.opening().text}")
         while not conv.ended:
             try:
@@ -278,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", metavar="פקודה")
     s = sub.add_parser("setup", help="התקנת המודלים והתאמה למחשב")
-    s.add_argument("--model", default="", help="מודל אחר מהספרייה של Ollama")
+    s.add_argument("--model", default="", help="e2b או e4b למנוע הפנימי, או שם של מודל מהספרייה של Ollama")
     s.add_argument("--yes", action="store_true", help="בלי לשאול")
     sub.add_parser("doctor", help="בדיקה שהכול עובד, ומה לתקן")
     c = sub.add_parser("chat", help="שיחה בכתב עם הסוכן, כאן בחלון")

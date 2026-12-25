@@ -51,6 +51,14 @@ VOICE = Source("notmax123/BlueV3-onnx", "e9fbcd90b01e0f265c176ce00533bb14fc32994
 READING = Source("notmax123/RenikudPlus", "679c56ca449d41873fb8ff7711ddf7563d28198f", ("model_int8.onnx",), 0.3, "model_int8.onnx")
 
 
+# מודל השפה למנוע הפנימי. Gemma 4 של גוגל, בגרסה שאומנה מראש לעבוד מכווצת
+_QAT = "unsloth/gemma-4-{}-it-qat-GGUF"
+BRAINS = {k: Source(_QAT.format(n), rev, (f"gemma-4-{n}-it-qat-UD-Q4_K_XL.gguf",), size, f"gemma-4-{n}-it-qat-UD-Q4_K_XL.gguf") for k, n, rev, size in (
+    ("e2b", "E2B", "66a399f68ddd113b06dff02fca9523e55465d11d", 2.6), ("e4b", "E4B", "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265", 4.2))}
+BRAIN_FOLDER = "models/brain"
+FAST = 13.0                        # כמה חלקי מילה בשנייה המודל הקטן צריך לכתוב כדי שהגדול, שכותב בחצי מהקצב, עוד יספיק לדבר ברצף
+
+
 class SetupError(RuntimeError):
     """תקלה בהתקנה, בניסוח שאפשר להבין ולפעול לפיו."""
 
@@ -73,6 +81,7 @@ class Speed:
     speak: float = 0.0
     heard: str = ""                # מה הסוכן שמע כשהוא הקשיב לעצמו
     clear: bool = True             # האם מה ששמע דומה למה שנאמר
+    rate: float = 0.0              # חלקי מילה בשנייה. דיבור רציף צריך בערך שישה
     light: bool = False            # המצב הקל: כמעט כל משפט הוקלט מראש, אז מחכים רק להקשבה
 
     @property
@@ -88,6 +97,8 @@ class Speed:
     def verdict(self) -> str:
         if self.total <= 1.3:
             return "זה מהיר. כדאי לנסות עכשיו שיחה אמיתית, גם מהטלפון."
+        if self.total <= 3.2 and self.rate:
+            return "טוב. יש רגע של מחשבה לפני תשובה, כמו אצל בן אדם."
         if self.total <= 2.5:
             return "סביר. תהיה השהיה קטנה לפני כל תשובה." if self.light else "סביר. תהיה השהיה קטנה לפני תשובות שלא הוכנו מראש."
         return "איטי לשיחת טלפון. בצ'אט זה עובד טוב, ולשיחות קוליות כדאי מחשב עם כרטיס מסך של NVIDIA או מק חדש."
@@ -282,7 +293,7 @@ stt:                            # התמלול
   precision: {precision}
 
 calls:
-  limit: 2                      # כמה שיחות במקביל. כל שיחה נוספת מאטה את התשובות
+  limit: {limit}                      # כמה שיחות במקביל. כל שיחה נוספת מאטה את התשובות
 
 # קו טלפון. מסירים את הסולמיות וממלאים את מה שקיבלתם מהספק. ההסבר: docs/phone.md
 # phone:
@@ -295,13 +306,17 @@ calls:
 
 
 _BRAIN = "  kind: ollama\n  url: http://127.0.0.1:11434\n  model: {}"
+_INSIDE = "  kind: builtin                 # המנוע הפנימי, על המעבד. מודל אחר: sochen setup --model e2b או e4b\n  model: {}"
 _LIGHT = "  kind: none                    # המצב הקל, בלי מודל שפה. להוספת מודל: sochen setup --model gemma4:e4b"
 
 
 def write_config(cfg: Config, model: str, device: str, precision: str) -> None:
     """קובץ הגדרות חדש, או עדכון של הקיים בלי לגעת במה שהמשתמש שינה והוסיף. ``model`` ריק הוא המצב הקל."""
     if not cfg.file.exists():
-        cfg.file.write_text(_TEMPLATE.format(brain=_BRAIN.format(model) if model else _LIGHT, device=device, precision=precision), encoding="utf-8")
+        inside = cfg.llm.kind == "builtin"
+        brain = (_INSIDE if inside else _BRAIN).format(model) if model else _LIGHT
+        cfg.calls.limit = 1 if inside else 2                 # על המעבד המודל מדבר עם אדם אחד בכל פעם
+        cfg.file.write_text(_TEMPLATE.format(brain=brain, device=device, precision=precision, limit=cfg.calls.limit), encoding="utf-8")
         return
     from ruamel.yaml import YAML
     y = YAML()
@@ -329,6 +344,7 @@ _TEST = "שלום, אני מתעניינת בשיעור ניסיון. כמה ז�
 async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
     """שיחה קטנה של הסוכן עם עצמו: הוא אומר משפט, מקשיב לו, ועונה עליו. ככה רואים שהכול עובד יחד."""
     from .audio.pcm import RATE, resample
+    from .brain.free import talk_prompt
     from .brain.prompt import system_prompt
 
     out = Speed(light=llm is None)
@@ -344,15 +360,18 @@ async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
         await mouth.say(f"בדקתי, וזה מסתדר. מתחילים ב-{time.localtime().tm_min + 61} שקלים.", mouth.engine.voices()[0])
         out.speak = round(time.perf_counter() - t, 2)
     if llm:
-        talk = [{"role": "system", "content": system_prompt(business)}, {"role": "user", "content": _TEST}]
+        system = talk_prompt(business) if business.free else system_prompt(business)
+        await llm.read(system)
+        talk = [{"role": "system", "content": system}, {"role": "user", "content": _TEST}]
         await llm.warm(talk)
         talk += [{"role": "assistant", "content": "שיעור ניסיון עולה 60 שקלים. מתי נוח לך?"}, {"role": "user", "content": "אחרי העבודה. זה מתאים לכאבי גב?"}]
-        t, text = time.perf_counter(), ""
+        t, text, count, first = time.perf_counter(), "", 0, 0.0
         async for piece in llm.stream(talk, max_tokens=60):
-            text += piece
-            if re.search(r"[א-ת]{2}[^.?!]{12,}[.?!,]", text):         # המשפט הראשון כבר יכול להישמע
-                break
-        out.think = round(time.perf_counter() - t, 2)
+            text, count, first = text + piece, count + 1, first or time.perf_counter()
+            if not out.think and re.search(r"[א-ת]{2}[^.?!]{12,}[.?!,]", text):         # המשפט הראשון כבר יכול להישמע
+                out.think = round(time.perf_counter() - t, 2)
+        out.think = out.think or round(time.perf_counter() - t, 2)
+        out.rate = round((count - 1) / max(0.01, time.perf_counter() - first), 1) if count > 8 else 0.0
     return out
 
 
@@ -391,12 +410,15 @@ class Setup:
     def missing(self) -> list[str]:
         """אילו קבצים עוד לא ירדו. המודל של Ollama נבדק בנפרד, מול Ollama עצמו."""
         need = (("ears", self.folder("ears"), EARS), ("voice", self.folder("voice"), VOICE), ("voice", self.folder("voice") / "reading", READING))
-        return list(dict.fromkeys(sid for sid, folder, src in need if not (folder / src.proof).exists()))
+        out = [sid for sid, folder, src in need if not (folder / src.proof).exists()]
+        if self.cfg.llm.kind == "builtin" and not self.cfg.path(self.cfg.llm.model).is_file():
+            out.append("brain")
+        return list(dict.fromkeys(out))
 
     def snapshot(self) -> dict:
         return {"running": self.running, "error": self.error, "steps": [asdict(s) for s in self.steps],
                 "machine": self.machine.line() if self.machine else "", "problem": self.machine.problem if self.machine else "",
-                "why": self.choice.why if self.choice else "", "model": next(iter(self.models), "") if self.choice else "",
+                "why": self.choice.why if self.choice else "", "model": next(iter(self.models), "") or (f"Gemma 4 {self.choice.brain.upper()}" if self.choice.brain else "") if self.choice else "",
                 "size": round(EARS.size + VOICE.size + READING.size + self.choice.size, 1) if self.choice else 0, "free": round(self.machine.free, 1) if self.machine else 0,
                 "speed": asdict(self.speed) | {"total": self.speed.total, "wait": self.speed.wait, "verdict": self.speed.verdict} if self.speed else None}
 
@@ -464,7 +486,13 @@ class Setup:
 
     async def _brain(self, step: Step) -> None:
         llm = self.cfg.llm
-        if self.model:
+        keeps = self.cfg.file.exists() and llm.kind != "none"  # מי שכבר בחר מודל, הבחירה שלו נשארת
+        inside = self.model if self.model in BRAINS else "" if self.model or keeps and llm.kind != "builtin" else self.choice.brain
+        if keeps and llm.kind == "builtin" and not self.model:
+            inside = next((k for k, src in BRAINS.items() if src.proof in llm.model), inside)
+        if inside:
+            await self._inside(inside, step)
+        elif self.model:
             llm.kind = "ollama"
         elif not self.models and not (self.cfg.file.exists() and llm.kind != "none"):      # מי שכבר בחר מודל, הבחירה שלו נשארת
             llm.kind = "none"
@@ -484,10 +512,29 @@ class Setup:
             c.device, c.precision = self.choice.stt_device, self.choice.stt_precision
         write_config(self.cfg, "" if llm.kind == "none" else llm.model, c.device, c.precision)
 
+    async def _inside(self, key: str, step: Step) -> None:
+        """מוריד מודל למנוע הפנימי ובוחר בו."""
+        src, llm = BRAINS[key], self.cfg.llm
+        step.note = f"Gemma 4 {key.upper()}"
+        self.tell()
+        await download(src, self.cfg.path(BRAIN_FOLDER), step, self._tick, self.hub)
+        llm.kind, llm.model = "builtin", f"{BRAIN_FOLDER}/{src.proof}"
+
     async def _check(self, step: Step, check: Callable[[], Any]) -> None:
         step.note = "טוען את המודלים"
         self.tell()
         self.speed = await check()
+        small = self.cfg.llm.kind == "builtin" and BRAINS["e2b"].proof in self.cfg.llm.model
+        if small and self.choice.bigger and not self.model and self.speed.rate >= FAST and self.machine.free > BRAINS["e4b"].size + 3:
+            step.note = "המחשב מהיר, אז מוריד גם את המודל החכם יותר"
+            self.tell()
+            before, was = self.cfg.llm.model, self.speed
+            await self._inside(self.choice.bigger, step)
+            self.speed = await check()
+            if self.speed.rate < 5.5 or self.speed.total > 3.4:      # בכל זאת כבד מדי. חוזרים לקטן
+                self.cfg.llm.model = before
+                self.speed = await check() or was
+            write_config(self.cfg, self.cfg.llm.model, self.cfg.stt.device, self.cfg.stt.precision)
         if self.speed.total > 2.5 and self.choice.smaller and not self.model and self.speed.think > 1.2 and self.cfg.llm.kind == "ollama":
             step.note = f"המודל {self.cfg.llm.model} איטי במחשב הזה, אז עוברים לקטן יותר"
             self.tell()

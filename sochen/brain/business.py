@@ -178,6 +178,11 @@ class Business:
     # ---- נגזרות
 
     @property
+    def free(self) -> bool:
+        """שיחה חופשית: מודל השפה מנהל אותה לבדו, לפי talk.txt. בלי הקובץ הזה הקוד מנהל והמודל עוזר."""
+        return bool(self.path and (self.path / "talk.txt").is_file())
+
+    @property
     def cheapest(self) -> Product | None:
         priced = [p for p in self.products if p.price is not None and not p.addon]
         return min(priced, key=lambda p: p.price) if priced else None

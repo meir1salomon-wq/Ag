@@ -168,10 +168,17 @@ def test_ollama_is_started_when_it_sleeps(tmp_path, fake, monkeypatch):
     (Machine("windows", 16, 32, "RTX 4090", 24), "gemma4:26b", "cuda"), (Machine("windows", 8, 32, "RTX 3060", 12), "gemma4:12b", "cuda"),
     (Machine("linux", 8, 16, "RTX 4060", 8), "gemma4:e4b", "cuda"), (Machine("mac", 10, 16, apple=True), "gemma4:12b", "auto"),
     (Machine("mac", 12, 48, apple=True), "gemma4:26b", "auto"), (Machine("windows", 8, 16), "", "cpu"),
-    (Machine("windows", 8, 16, "GTX 1050", 4), "", "cpu")])
+    (Machine("windows", 8, 16, "GTX 1050", 4), "", "cpu"), (Machine("windows", 2, 4), "", "cpu")])
 def test_model_fits_the_machine(machine, model, device):
     c = choose(machine)
     assert next(iter(c.models), "") == model and c.stt_device == device and c.why
+
+
+def test_without_a_graphics_card_the_model_runs_on_the_processor():
+    """8 ג'יגה מספיקים למודל הקטן. הגדול נבדק רק כשיש 16, ורק אם המחשב הוכיח שהוא מהיר. ב-4 ג'יגה אין מקום לאף אחד."""
+    got = [(c.brain, c.bigger) for c in (choose(Machine("windows", 4, ram)) for ram in (3.9, 7.7, 15.8))]
+    assert got == [("", ""), ("e2b", ""), ("e2b", "e4b")] and "חכם" in choose(Machine("windows", 4, 8)).why
+    assert not choose(Machine("windows", 16, 32, "RTX 4090", 24)).brain
 
 
 def test_this_machine_is_recognised(tmp_path):
@@ -205,11 +212,11 @@ def test_whole_installation(tmp_path, fake, monkeypatch):
 
 
 def test_a_weak_machine_needs_no_language_model(tmp_path, fake, monkeypatch):
-    """בלי כרטיס מסך: לא יורד מודל שפה, Ollama לא מותקנת, והתמלול מכווץ פעם אחת."""
+    """מעט זיכרון: לא יורד מודל שפה, Ollama לא מותקנת, והתמלול מכווץ פעם אחת."""
     done = []
     monkeypatch.setattr(setup, "shrink", lambda a, b: done.append((a.name, b.name)))
     monkeypatch.setattr(setup, "ollama_ready", None)
-    weak = Machine("windows", 4, 8, free=100)
+    weak = Machine("windows", 4, 4, free=100)
 
     async def check():
         return Speed(0.8, 0, 0.9, "שלום", True, light=True)
@@ -223,6 +230,36 @@ def test_a_weak_machine_needs_no_language_model(tmp_path, fake, monkeypatch):
     s, _ = full(tmp_path, fake, monkeypatch, check, machine=weak, model="gemma4:e4b")
     c = load_config(tmp_path)
     assert not s.error and Fake.models == ["gemma4:e4b"] and (c.llm.kind, c.llm.model) == ("ollama", "gemma4:e4b")
+
+
+def test_the_model_for_a_plain_computer(tmp_path, fake, monkeypatch):
+    """בלי כרטיס מסך: יורד המודל הקטן למנוע הפנימי. מחשב מהיר מקבל גם את הגדול, ואם הוא בכל זאת כבד חוזרים."""
+    monkeypatch.setattr(setup, "shrink", lambda a, b: None)
+    monkeypatch.setattr(setup, "ollama_ready", None)
+    monkeypatch.setitem(FILES, "small.gguf", b"s" * 100)
+    monkeypatch.setitem(FILES, "big.gguf", b"b" * 200)
+    monkeypatch.setattr(setup, "BRAINS", {k: Source(f"org/{k}", "a", (f,), 0.01, f) for k, f in (("e2b", "small.gguf"), ("e4b", "big.gguf"))})
+
+    def go(home, ram, *speeds, **kw):
+        speeds = list(speeds)
+
+        async def check():
+            return speeds.pop(0)
+        s, _ = full(home, fake, monkeypatch, check, machine=Machine("windows", 4, ram, free=100), **kw)
+        assert not s.error and not Fake.models and not speeds
+        c = load_config(home)
+        assert c.llm.kind == "builtin" and c.path(c.llm.model).is_file() and c.calls.limit == 1 and "brain" not in s.missing()
+        return c.llm.model.rsplit("/", 1)[1], s
+    slow, fast = Speed(0.9, 1.4, 0.6, rate=8), Speed(0.5, 0.8, 0.3, rate=18)
+    model, s = go(tmp_path / "a", 8, fast)
+    assert model == "small.gguf" and "E2B" in s.snapshot()["model"]
+    assert go(tmp_path / "b", 16, slow)[0] == "small.gguf" and "רגע של מחשבה" in slow.verdict
+    assert go(tmp_path / "c", 16, fast, Speed(0.5, 1.5, 0.3, rate=9))[0] == "big.gguf"
+    assert go(tmp_path / "d", 16, fast, Speed(0.5, 3.5, 0.3, rate=4), fast)[0] == "small.gguf"
+    assert go(tmp_path / "e", 8, slow, model="e4b")[0] == "big.gguf"
+    assert go(tmp_path / "e", 8, slow)[0] == "big.gguf"         # התקנה חוזרת לא משנה את מה שנבחר
+    (tmp_path / "e/models/brain/big.gguf").unlink()
+    assert Setup(load_config(tmp_path / "e")).missing() == ["brain"]
 
 
 def test_slow_machine_gets_the_smaller_model(tmp_path, fake, monkeypatch):
