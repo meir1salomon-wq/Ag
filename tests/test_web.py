@@ -261,7 +261,7 @@ def test_edit_business(web):
     assert core.business("galnet").agent.name == "רון" and c.get("/api/businesses/galnet").json()["knowledge"] == "פתוח גם בחגים.\n"
     r = c.put("/api/businesses/galnet", json={"text": "name: ["})
     assert r.status_code == 422 and r.json()["error"] and core.business("galnet").agent.name == "רון"
-    assert c.post("/api/businesses", json={"id": "new-one", "name": "חדש"}).json() == {"id": "new-one"}
+    assert c.post("/api/businesses", json={"id": "new-one", "name": "חדש", "kind": "hair"}).json() == {"id": "new-one"}
     assert "new-one" in core.businesses and c.get("/api/businesses/..%2F..").status_code in (404, 422)
 
 

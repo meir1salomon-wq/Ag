@@ -163,7 +163,7 @@ class Company:
         if not n:
             if first := self._known_answer(text, sig) if "question" in sig else self._noted() if self._given else "":      # שאל משהו או מסר שם, ועדיין צריך לדעת כמה
                 return Plan(scripted=f"{first} {self.line('and_people')}")
-            if "question" in sig or s.tries.get("people", 0) > 1:
+            if "question" in sig or s.tries.get("people", 0) > 1 and "תודה" not in text:
                 s.waiting = None
                 return None
             s.tries["people"] = s.tries.get("people", 0) + 1

@@ -1,0 +1,16 @@
+label: משהו אחר
+start:
+  goal: lead
+  modes: [sales, support]
+  discovery:
+    - מה {אתה מחפש|את מחפשת|חשוב לך שיהיה}?
+pitch: אנחנו עסק משפחתי שעושה את זה כבר עשר שנים. מתחילים בשיחה קצרה, מבינים מה צריך, ונותנים הצעת מחיר.
+area: תל אביב
+address: ברחוב הרצל, ליד הכיכר.
+services: []
+asks:
+  - {q: "איך זה עובד? איך מתחילים? מה התהליך?", eg: "מתחילים בשיחה קצרה, מבינים מה צריך, ומקבלים הצעת מחיר תוך יום."}
+arguments:
+  price: המחיר סופי, ומקבלים אותו בכתב לפני שמתחילים.
+  trust: אנחנו בתחום כבר עשר שנים, ורוב הלקוחות מגיעים בהמלצה.
+topics: [cancel_rules, pay_how, installments, parking, warranty, invoice, seniority, access]

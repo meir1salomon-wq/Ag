@@ -1,0 +1,45 @@
+"""סוגי עסקים מוכנים: מה לקוחות שואלים במספרה, ומה צריך לדעת כדי לענות להם.
+
+כל קובץ yaml כאן הוא סוג אחד. רק מה שתחת ``start`` נכנס לעסק החדש, וזה מה שנכון לכל עסק כזה: מה לברר עם הלקוח, ואיך קוראים לתור.
+כל השאר הוא שאלות לבעל העסק ודוגמאות לתשובה (server/interview.py). הסוכן אומר רק מה שבעל העסק ענה.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import cache
+from importlib import resources
+from typing import Any
+
+import yaml
+
+
+@dataclass(frozen=True)
+class Kind:
+    id: str
+    label: str
+    start: dict[str, Any]                                    # נכנס לקובץ העסק כמו שהוא
+    pitch: str = ""                                          # מכאן והלאה: דוגמאות בלבד
+    area: str = ""
+    address: str = ""
+    travel: bool = False                                     # הם מגיעים ללקוח, או עובדים מרחוק. אין לאן לבוא
+    shipping: str = ""                                       # שולחים הביתה: דוגמה לתשובה "לאן, ותוך כמה זמן"
+    capacity: dict[str, Any] = field(default_factory=dict)
+    services: list[dict] = field(default_factory=list)
+    asks: list[dict] = field(default_factory=list)           # q: איך לקוחות שואלים, eg: תשובה לדוגמה
+    needs: list[dict] = field(default_factory=list)
+    arguments: dict[str, str] = field(default_factory=dict)
+    leaving: dict[str, str] = field(default_factory=dict)    # הטבות לדוגמה למי שרוצה לעזוב
+    problems: list[dict] = field(default_factory=list)       # תקלות שאפשר לפתור בטלפון, עם הצעדים
+    topics: list[str] = field(default_factory=list)          # אילו שאלות מתוך topics.yaml נפוצות כאן, לפי הסדר
+
+
+@cache
+def kinds() -> dict[str, Kind]:
+    """כל הסוגים, לפי הא"ב, ו"משהו אחר" בסוף."""
+    found = [Kind(id=f.name[:-5], **yaml.safe_load(f.read_text(encoding="utf-8"))) for f in resources.files(__package__).iterdir() if f.name.endswith(".yaml")]
+    return {k.id: k for k in sorted(found, key=lambda k: (k.id == "other", k.label))}
+
+
+def kind(key: str) -> Kind:
+    return kinds().get(key) or kinds()["other"]

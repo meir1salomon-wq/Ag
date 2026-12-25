@@ -37,6 +37,10 @@ _ORDERS = ("order_", "ask_address", "ask_street", "ask_city", "shipping_", "link
            "pay_by_link", "pay_usually", "ships_", "collect_yes", "not_today", "stock_checked")
 
 
+# יש ניסוח לכל סוג של עסק, ואומרים רק את שלו
+_BY_GOAL = [f"{kind}_{goal}" for kind in ("advance", "thanked", "how") for goal in ("book", "lead", "order")]
+
+
 def _often(key: str) -> bool:
     return key.startswith(_OFTEN) and not key.startswith(_SELDOM)
 
@@ -44,7 +48,7 @@ def _often(key: str) -> bool:
 def _templates(b: Business) -> Iterator[tuple[str, int]]:
     """כל המשפטים, ולכל אחד כמה פעמים להקליט אותו: מה שנאמר בכל שיחה ואין לו הרבה ניסוחים, יותר."""
     for k in sorted(LINES, key=lambda k: not _often(k)):
-        if b.goal != "order" and k.startswith(_ORDERS):
+        if b.goal != "order" and k.startswith((*_ORDERS, "how_order")) or k in _BY_GOAL and not k.endswith(f"_{b.goal}"):
             continue
         v = b.lines.get(k) or LINES[k]
         options = [v] if isinstance(v, str) else v

@@ -24,8 +24,9 @@ from ..app import App, Refused
 from ..brain.business import BusinessError
 from ..brain.llm import LLMError
 from ..config import Config
+from ..kinds import kinds
 from ..phone.sip import israeli
-from . import editing
+from . import editing, interview
 
 log = logging.getLogger("sochen.web")
 STATIC = Path(__file__).parent / "static"
@@ -211,7 +212,7 @@ def create(core: App) -> FastAPI:
             question = " ".join(str(body.get("question") or gap["question"]).split())
             editing.add_faq(core.business(gap["business"]).path, question, answer)
             core.reload()
-            core.spawn(core._prepare())
+            core.prepare_soon()
         core.store.close_gap(gid)
         call = core.store.call(gap["call_id"]) or {}
         if answer and body.get("call_back") and call.get("phone"):
@@ -242,7 +243,7 @@ def create(core: App) -> FastAPI:
             raise HTTPException(422, "צריך למלא גם שאלה וגם תשובה.")
         editing.add_faq(core.business(str(body.get("business", ""))).path, question, answer)
         core.reload()
-        core.spawn(core._prepare())
+        core.prepare_soon()
         return {"ok": True}
 
     @web.get("/api/live")
@@ -332,13 +333,35 @@ def create(core: App) -> FastAPI:
             editing.save(cfg.businesses, bid, str(body.get("text", "")))
         core.reload()
         core.publish("status")
-        core.spawn(core._prepare())
+        core.prepare_soon()
         return {"ok": True}
+
+    @web.get("/api/kinds")
+    async def business_kinds():
+        return {"kinds": [{"id": k.id, "label": k.label} for k in kinds().values()]}
+
+    @web.get("/api/businesses/{bid}/interview")
+    async def interview_cards(bid: str):
+        """מה לקוחות שואלים אצל עסק כזה, ועל מה הסוכן כבר יודע לענות."""
+        return {"cards": await asyncio.to_thread(interview.cards, core.business(bid), editing.values(cfg.businesses, bid))}
+
+    @web.post("/api/businesses/{bid}/interview")
+    async def interview_answer(bid: str, request: Request):
+        """תשובה אחת נשמרת מיד. ``value`` ריק: אצלנו זה לא רלוונטי."""
+        body = await request.json()
+        core.business(bid)                                   # קובץ שבור מתקנים קודם
+        data = interview.answer(editing.values(cfg.businesses, bid), str(body.get("card", "")), body.get("value") if isinstance(body.get("value"), dict) else None)
+        editing.save_values(cfg.businesses, bid, data)
+        core.reload()
+        core.publish("status")
+        core.prepare_soon()
+        return await interview_cards(bid)
 
     @web.post("/api/businesses")
     async def new_business(request: Request):
         body = await request.json()
-        bid = editing.create(cfg.businesses, str(body.get("id", "")).strip().lower(), str(body.get("name", "")).strip(), str(body.get("copy", "")))
+        name, copy, sort, category = (str(body.get(k, "")).strip() for k in ("name", "copy", "kind", "category"))
+        bid = editing.create(cfg.businesses, str(body.get("id", "")).strip().lower(), name, copy, sort, category)
         core.reload()
         core.publish("status")
         return {"id": bid}

@@ -14,44 +14,26 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from ..brain.business import BusinessError, load
+from ..kinds import Kind, kind
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
 
 _NEW = """\
 name: {name}
-category: סוג העסק, למשל מספרה או חברת מיזוג
-area: העיר או האזור
-goal: lead                      # book = לקבוע פגישה | lead = להשאיר פרטים | order = לסגור הזמנה
+kind: {kind}
+category: {category}
+goal: {goal}                      # book = לקבוע פגישה | lead = להשאיר פרטים | order = לקבל הזמנה
+modes: [{modes}]                  # מה הסוכן עושה: sales = מכירה, support = פתרון תקלות, retention = שימור לקוחות
 
-agent:
-  name: נועה
-  gender: נקבה
-  voice: noa
+# מה שלא כתוב כאן, הסוכן מברר ולא ממציא. הכי קל להשלים במסך "העסק", בלשונית "שאלות".
+# ההסבר על כל שדה: docs/business.md
 
-about: שניים או שלושה משפטים על העסק. מה עושים, למי, ומה מיוחד.
-pitch: מה שהסוכן יאמר, מילה במילה, כששואלים "אז מה אתם מציעים?"
-
-products:
-  - id: first
-    name: שם השירות או המוצר
-    price: 100
-    per: חד פעמי
-    fits: מי שזה מתאים לו
-
-discovery:                      # שאלות שהסוכן שואל כדי להבין את הלקוח
-  - מה מביא אותך אלינו?
-
-policies:
-  - כלל חשוב, למשל מדיניות ביטולים.
-
-faq:
-  - q: איפה אתם נמצאים?
-    a: הכתובת שלכם.
-
+{rest}
 compliance:
-  recording: true
+  recording: true               # להודיע בתחילת השיחה שהיא מוקלטת
   keep_days: 730
 """
+_LATIN = dict(zip("אבגדהוזחטיכךלמםנןסעפףצץקרשת", "a b g d h o z h t i k k l m m n n s a p f ts ts k r sh t".split(), strict=True))
 
 
 def _file(root: Path, bid: str) -> Path:
@@ -166,17 +148,36 @@ def _check(bid: str, text: str, real: Path) -> None:
             raise BusinessError(f"יש בקובץ ערך לא מתאים: {e}") from e
 
 
-def create(root: Path, bid: str, name: str, copy: str = "") -> str:
-    f = _file(root, bid)
-    if f.parent.exists():
-        raise BusinessError(f"כבר יש עסק בשם '{bid}'.")
+def create(root: Path, bid: str, name: str, copy: str = "", sort: str = "", category: str = "") -> str:
+    """עסק חדש. בלי ``bid`` נבחר שם תיקייה לפי שם העסק. ``sort``: סוג העסק, מתוך sochen/kinds."""
     if not name:
         raise BusinessError("צריך לתת לעסק שם.")
-    text = re.sub(r"(?m)^name:.*$", lambda _: f"name: {_quote(name)}", read(root, copy), count=1) if copy else _NEW.replace("{name}", _quote(name))
+    f = _file(root, bid := bid or _folder(root, name))
+    if f.parent.exists():
+        raise BusinessError(f"כבר יש עסק בשם '{bid}'.")
+    text = re.sub(r"(?m)^name:.*$", lambda _: f"name: {_quote(name)}", read(root, copy), count=1) if copy else _draft(name, kind(sort), category)
     _check(bid, text, f)
     f.parent.mkdir(parents=True)
     f.write_text(text, encoding="utf-8")
     return bid
+
+
+def _draft(name: str, k: Kind, category: str = "") -> str:
+    """קובץ לעסק חדש: רק מה שנכון לכל עסק כזה. שום מחיר, שעה או הבטחה, כי את אלה הסוכן היה אומר ללקוח."""
+    start = dict(k.start)
+    if not (category := category.strip() or start.get("category", "")):
+        raise BusinessError("צריך לכתוב במה העסק עוסק, למשל חברת מיזוג.")
+    goal, modes = start.pop("goal"), start.pop("modes", ["sales", "support", "retention"])
+    rest = "\n".join(yaml.safe_dump({x: v}, allow_unicode=True, sort_keys=False, width=10_000) for x, v in start.items() if x != "category")
+    return _NEW.format(name=_quote(name), kind=k.id, category=_quote(category), goal=goal, modes=", ".join(modes), rest=rest)
+
+
+def _folder(root: Path, name: str) -> str:
+    """"סטודיו ליבה" הוא התיקייה "stodio-liba". בעל העסק לא צריך להמציא שם באנגלית."""
+    plain = "".join(_LATIN.get(c, c) for c in name.lower())
+    base = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:32].strip("-")
+    base = base if _ID.fullmatch(base) else "business"
+    return next(x for x in (base, *(f"{base}-{i}" for i in range(2, 999))) if not (root / x).exists())
 
 
 def _quote(text: str) -> str:

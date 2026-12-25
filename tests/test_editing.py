@@ -68,7 +68,7 @@ def test_teaching_a_business_without_questions(root):
 
 
 def test_new_business(root):
-    assert editing.create(root, "gan-shosh", "הגן של שוש: 3+") == "gan-shosh"
+    assert editing.create(root, "gan-shosh", "הגן של שוש: 3+", sort="courses") == "gan-shosh"
     assert load(root / "gan-shosh").name == "הגן של שוש: 3+"
     editing.create(root, "copy-1", "עותק", copy="galnet")
     assert load(root / "copy-1").name == "עותק" and len(load(root / "copy-1").problems) == len(load(root / "galnet").problems)

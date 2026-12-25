@@ -52,7 +52,7 @@ class Product:
     def spoken(self) -> str:
         """המוצר והמחיר, כמו שאומרים אותם בשיחה."""
         if self.price is None:
-            return f"{self.name}, המחיר לפי הצעת מחיר"
+            return f"{self.name} זה {self.per if self.per.startswith('לפי') else 'לפי הצעת מחיר'}"
         return self.say.rstrip(".") or (f"{self.name} זה בלי תשלום" if self.free else f"{self.name} זה {_num(self.price)} ₪{f' {self.per}' if self.per else ''}")
 
     @property
@@ -172,6 +172,7 @@ class Business:
     webhook: str = ""             # כתובת שמקבלת את תוצאת כל שיחה, לחיבור ל-CRM או לאוטומציה
     modes: list[str] = field(default_factory=lambda: ["sales", "support", "retention"])
     knowledge: str = ""
+    kind: str = ""                # סוג העסק, מתוך sochen/kinds. לפיו יודעים מה עוד לשאול את בעל העסק
     path: Path | None = None
 
     # ---- נגזרות
@@ -212,7 +213,8 @@ def _require(data: dict, key: str, path: Path) -> Any:
 
 _KEYS = {
     "": {"name", "category", "area", "goal", "delivery_fee", "agent", "about", "outbound_reason", "products", "discovery", "needs", "policies", "faq", "arguments",
-         "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook"},
+         "retention", "support", "calendar", "handoff", "compliance", "pronounce", "emergencies", "modes", "pitch", "first_step", "lines", "webhook",
+         "kind", "skip"},
     "agent": {"name", "gender", "voice", "style", "speed", "guess_gender"},
     "products": {"id", "name", "price", "per", "units", "unit", "benefit", "fits", "match", "details", "addon", "say", "minutes"},
     "faq": {"q", "a"}, "offers": {"id", "say", "reasons", "more"}, "needs": {"match", "say"},
@@ -305,6 +307,8 @@ def load(path: str | Path) -> Business:
         raise BusinessError(f"בקובץ {file}: goal צריך להיות אחד מ: {', '.join(GOALS)}.")
     if goal == "book" and not data.get("calendar"):
         raise BusinessError(f"בקובץ {file}: כשהמטרה היא קביעת פגישה (goal: book) צריך להגדיר calendar.")
+    if goal == "book" and not data["calendar"].get("hours"):
+        goal = "lead"                                        # עוד לא יודעים מתי פתוח, אז אין מועדים להציע. לוקחים פרטים
 
     first_step = str(data.get("first_step", ""))
     if first_step and first_step not in {p.id for p in products}:
@@ -331,7 +335,7 @@ def load(path: str | Path) -> Business:
         outbound_reason=str(data.get("outbound_reason", "")), pitch=str(data.get("pitch", "")).strip(), first_step=first_step,
         lines={str(k): [str(x) for x in (v if isinstance(v, list) else [v])] for k, v in (data.get("lines") or {}).items()},
         pronounce={str(k): str(v) for k, v in (data.get("pronounce") or {}).items()},
-        emergencies=str(data.get("emergencies", "")), webhook=str(data.get("webhook") or ""), modes=[str(m) for m in data.get("modes") or ["sales", "support", "retention"]],
+        emergencies=str(data.get("emergencies", "")), webhook=str(data.get("webhook") or ""), kind=str(data.get("kind") or ""), modes=[str(m) for m in data.get("modes") or ["sales", "support", "retention"]],
         knowledge=knowledge, path=file.parent)
 
 

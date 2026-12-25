@@ -60,7 +60,7 @@ class Visits:
         if s.tries.get("cancel_which") == s.turn - 1 and "question" in sig and not signals.is_echo_question(text) and not self._known_answer(text, sig):
             s.tries["cancel_which"] = s.turn                     # "מה זה משנה?"
             return Plan(scripted=self.line("cancel_which_why"))
-        if not self.b.calendar.get("hours") or "membership" in sig or s.did("cancel"):
+        if self.b.goal != "book" or "membership" in sig or s.did("cancel"):
             return False
         if len(text.split()) <= 10 and _THE_VISIT.search(text) and (s.tries.get("cancel_which") == s.turn - 1 or s.mode == "retention" and s.tries.get("cancel_why") == s.turn - 1):
             return True
@@ -95,7 +95,7 @@ class Visits:
                 return Plan(scripted=self.line("visit_phone"))
             found = self.store.next_booking(self.b.id, s.phone, self.now())
             if not found:
-                return self._visit_lost(sure=not self.b.calendar.get("hours"))       # העסק לא מנהל כאן יומן, אז אין מה לחפש
+                return self._visit_lost(sure=self.b.goal != "book")       # העסק לא מנהל כאן יומן, אז אין מה לחפש
             if s.phone != self.caller and found["name"] and not s.tries.get("visit_name"):
                 s.waiting, s.tries["visit_name"] = "visit_name", 1
                 return Plan(scripted=self.line("visit_name"))

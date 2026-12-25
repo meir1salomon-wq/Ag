@@ -30,7 +30,7 @@ _ASKS_FOR = rx(r"(?:אפשר|רוצה|רוצים|נשמח|אשמח|מעדיפה?
 class Notes:
     def _own(self) -> Product | None:
         """הטיפול שקובעים לו תור בשמו, כשלעסק יש כמה: "ניקוי אצל שיננית". מה שהלקוח ביקש, או מה שהמלצנו עליו."""
-        return next((p for p in self.b.products if p.minutes and p.id == (self.s.service or self.s.focus)), None)
+        return next((p for p in self.b.products if p.minutes and p.id == (self.s.service or self.s.recommended)), None)
 
     def _service(self, text: str) -> Product | None:
         """על איזה מהטיפולים הלקוח מדבר. רק כשזה ברור: "טיפול" לבד הוא גם הקטן וגם הגדול."""

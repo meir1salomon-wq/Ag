@@ -89,8 +89,17 @@ _ASIDE = re.compile(r"(?<![א-ת])(?:(?<=כמה )(?:זמן|שנים|חודשים
 
 _SUCH_AS = re.compile(r"(?<![א-ת])(?:כמו|למשל|נגיד|לדוגמה),? (?!ש)([א-ת].*)$")
 _HOW_MUCH = rx(r"(?:^|[,.] ?)(?:אז |אוקיי,? |רגע,? |סליחה,? )*(?:כמה|מתי|איך|איפה|מאיפה|לאן|איזה|איזו|אילו|תוך כמה|עד כמה|עד מתי|ממתי|למה|מי|מה (?:ה?מחיר|ה?עלות|מחיר|עלות|הזמן|שעות|השעות))(?![א-ת])")
+_ASKING = rx(r"(?:^|[ ,])(כמה זמן|תוך כמה|כמה|מתי|איך|איפה|לאן|למה|מי)(?![א-ת])")
+_SAME_ASK = {"תוך כמה": "כמה זמן"}
+_NOT = re.compile(r"(?<![א-ת])(?:לא|אין|בלי)(?![א-ת])")
 _YES_FIRST = re.compile(r"^(?:כן|לא|ברור|בטח|בהחלט)[,.] (?!אבל|רק|ו)")
 _WHAT_IS = re.compile(r"(?:^|[^א-ת])מה ז(?:ה|את|ו|אומרת) (?!כולל|עולה|אומר|נותן|בדיוק|בעצם)[א-ת]+\s*\??\s*$")
+
+
+def _shape(question: str) -> tuple:
+    """"מתי מגיעים?" ו"איך מגיעים?" הן אותן מילים ושתי שאלות, וגם "הנתב שלי?" ו"מה זה נתב?"."""
+    m = _ASKING.search(question)
+    return _SAME_ASK.get(m[1], m[1]) if m else "", bool(_NOT.search(question)), bool(_WHAT_IS.search(question))
 
 
 def suited(question: str, answer: str) -> str:
@@ -115,6 +124,11 @@ class Knowledge:
     def answer(self, question: str, rules: bool = True) -> str:
         """התשובה המוכנה של העסק, רק אם זו בבירור אותה שאלה."""
         return self.match(question, rules)[1]
+
+    def exact(self, question: str) -> str:
+        """התשובה למי ששאל בדיוק את מה שבעל העסק כתב, מילה במילה. כאן אין מה לנחש, והתשובה נאמרת כמו שהיא, עם ה"כן" שלה."""
+        asked = set(tokens(question))
+        return next((a for _, _, a, asks in self.faq if asked and asked == set(tokens(asks)) and _shape(question) == _shape(asks)), "")
 
     def match(self, question: str, rules: bool = True) -> tuple[str, str]:
         """(השאלה כמו שהעסק כתב אותה, התשובה): רוב המשקל של מילות הלקוח מופיע בה, ולהפך."""

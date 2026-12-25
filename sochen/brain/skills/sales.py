@@ -38,6 +38,7 @@ _ORDER = ("not_interested", "settled", "gone", "pressure", "bad_experience", "ti
 _HOW_MANY = rx(r"כמה (?:אנשים|נפשות|אתם|תהיו|סועדים|אורחים|משתתפים)(?![א-ת])")
 _NOTHING = rx(r"^(?:(?:כן|לא|אה+|אוקיי|אוקי|טוב|בסדר|נו|מממ*|אממ*|הבנתי|סבבה|הלו)[\s,.!?]*)+$")      # מילה שלא עונה על "כמה" או על "מה"
 _OPEN_Q = rx(r"(?:^|, )(?:ו|אז |ורק |רק )?(?:ל|ב|מ)?(?:כמה|מה|איך|איפה|מתי|איזה|איזו|מי)(?![א-ת])")
+_WAS = rx(r"(?<![א-ת])(?:היה|הייתה|היו)(?![א-ת])|\.\.|…")      # "וואו, זה היה מטורף..." הוא סיפור
 _YES_NO = rx(r"^(?:אה+[, ]*)?(?:כן|לא|אין|יש)(?![א-ת])(?! (?:יודעת?|בטוחה?))")
 _N = r"(?:שני|שתי|שניים|שתיים|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש|שישה|שש|שבעה|שבע|שמונה|תשעה|תשע|עשרה|עשר|\d+)"
 _PEOPLE = rx(rf"(?:אנחנו|אנו|נהיה|נבוא|היינו) (?:רק |בערך |כבר )?(?:זוג|שנינו|שתינו|{_N})(?![א-ת])|(?<![א-ת])(?:זוג|לבד|משפחה של)(?![א-ת])|(?<![א-ת]){_N} (?:אנשים|נפשות|ילדים|סועדים|אורחים|שותפים|מבוגרים)|רק אני(?![א-ת])")
@@ -153,6 +154,11 @@ class Sales:
             s.tries["pitch"] = 1
             lead = self.line("outbound_about") if self.direction == "outbound" and s.turn <= 2 else ""
             return Plan(lead=lead, scripted=self.fill(self.b.pitch), ask=self._next_question(text))
+        if "what_offer" in sig and not self.b.pitch and not s.tries.get("pitch") and not sig & {"price_question", "whats_in"} and (short := self._in_short()):
+            s.tries["pitch"] = 1
+            return Plan(scripted=short, ask=self._next_question(text))
+        if self.b.goal == "lead" and "question" not in sig and s.waiting is None and (noted := self._time_by_phone(text, sig)):      # "אני צריכה תור למחר", אצל מי שחוזר ללקוח
+            return self._close(text, sig | {"leave_details"}, noted)
         if "item" in sig and "buy" not in sig and (plan := self._present(text, sig)):
             return plan
         if self.b.goal == "order" and not (s.pitched or s.recommended or s.basket) and "question" not in sig and len(text.split()) >= 4 and self._meant(text) \
@@ -164,7 +170,7 @@ class Sales:
         if "buy" in sig:
             return self._close(text, sig)
         if s.stage in ("match", "close") and "question" not in sig:
-            if sig & {"yes", "mood:happy", "sounds_ok"}:
+            if sig & {"yes", "sounds_ok"} or "mood:happy" in sig and len(text.split()) <= 6 and not _WAS.search(text):
                 return self._close(text, sig)
             if "no" in sig:
                 s.refusals += 1
@@ -626,10 +632,13 @@ class Sales:
             return Plan(scripted=self.fill(self._pick(f"asked_{kind}", o["asked"]), argument=arg), beat=0.4)
         if asks and not arg and (told := self._usual(text, sig)):      # "יש לכם המלצות?", ולעסק אין תשובה כתובה לאמון
             return self._answered(told, text)
+        if asks and not arg and step.get("bare") and not nth and not many:      # "ואיך אני יודעת שאתם טובים?", כשבעל העסק עוד לא כתב מה לומר על זה
+            self.store.add_gap(self.b.id, text, self.call_id, self.now())
+            return Plan(scripted=self._said(kind, nth), beat=0.4)
         if kind in ("not_for_me", "trust") and not nth and "question" not in sig and (need := next((x for x in self._needs(text) if x not in s.used_needs), "")):
             s.used_needs.append(need)                         # "אני מפחדת מרופאי שיניים": העסק כתב בדיוק מה לומר למי שמפחד
             return Plan(scripted=f"{self.line('fear_heard')} {self.fill(need)}", ask=self._next_question(text), beat=0.5)
-        ready = step.get("say") and (arg or not step.get("needs_argument"))
+        ready = step.get("say") and (arg or step.get("bare") or not step.get("needs_argument"))
         short = len(text.split()) <= (14 if kind in ("consult", "think", "time", "send_info", "later") else 10) or kind == "commitment" and signals.IF_I_LEAVE.search(text)      # "מה קורה אם אני מבטלת באמצע החודש?" היא שאלה אחת, גם כשהיא ארוכה
         if ready and not many and not asks and short and not sig & {"mood:angry", "mood:sad"}:
             # התנגדות נקייה: התשובה כבר כתובה היטב, ונאמרת בלי להמתין למודל. רגע של שתיקה לפניה, כמו מי ששקל את הדברים

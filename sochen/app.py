@@ -67,6 +67,7 @@ class App:
         self._watchers: set[asyncio.Queue] = set()
         self._tasks: set[asyncio.Task] = set()
         self._dialing = 0
+        self._soon: asyncio.Task | None = None
         self.reload()
 
     # ------------------------------------------------------------ עלייה וירידה
@@ -193,8 +194,15 @@ class App:
             raise Missing("הקול עוד לא הותקן. מתקינים אותו במסך ההתקנה.")
         return Mouth(Blue(folder, self.cfg.voice.steps, gpu=self.cfg.voice.gpu), self.cfg.data / "voice")
 
-    async def _prepare(self) -> None:
+    def prepare_soon(self) -> None:
+        """אחרי שמירה. מי שעונה על עשר שאלות ברצף לא צריך עשר הכנות, אלא אחת, כשהוא מסיים."""
+        if self._soon:
+            self._soon.cancel()
+        self._soon = self.spawn(self._prepare(after=5.0))
+
+    async def _prepare(self, after: float = 0.0) -> None:
         """מקריא מראש את המשפטים הצפויים של כל עסק, כדי שיישמעו מיד."""
+        await asyncio.sleep(after)
         if not self.mouth or not hasattr(self.mouth, "prepare"):
             return
         for b in list(self.businesses.values()):
