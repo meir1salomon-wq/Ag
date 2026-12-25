@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 from ...hebrew.numbers import spell_digits
 from ...hebrew.parse import When, find_phone, find_when, number_words, partial_digits
@@ -56,6 +57,9 @@ _WHEN_CAN_I = rx(r"מתי|מה (?:יש|פנוי|נשאר|האפשרויות)|(?:
 _IS_THERE = rx(r"יש (?:(?:לכם|אצלכם|לך|עוד|אולי|במקרה|בכלל) )*(?:מקום|מקומות|משהו|שולחן|שולחנות|תור|תורים|פנוי)|פנוי")
 _SET_IT = rx(r"(?<![א-ת])(?:ת?קבעי?|ת?קבעו|תרשמ[יו]?|תרשום|תשימ[יו]?|תשים|תעביר[יו]?|נקבע|לקבוע)(?![א-ת])")      # "תקבע לי לשבוע הבא", אחרי שכבר נרשם מועד
 _THIS_EVENING = rx(r"(?<![א-ת])ה(?:ערב|לילה)(?![א-ת])")
+# "יש משהו מוקדם יותר?", "מה הכי מוקדם שיש?", אחרי שהצענו שעות
+ANY_SOONER = rx(r"(?:יותר|הכי) (?:מוקדם|מהר|קרוב)|(?:מוקדם|קרוב) יותר|לפני כן|קודם(?: לכן)?\s*[?.!]*$")
+ANY_LATER = rx(r"(?:יותר|הכי) מאוחר|מאוחר יותר|אחר כך\s*[?.!]*$")
 _FIRST = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:ראשונה?|מוקדמת?|קרובה?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מוקדם")
 _SECOND = rx(r"(?<![א-ת])ה(?:אפשרות ה|שעה ה|מועד ה)?(?:שני(?:יה|ה|יי?ה)?|אחרונה?|מאוחרת?)(?![א-ת])|(?:כמה ש)?(?:יותר|הכי) מאוחר")
 _NO_SLOT = rx(r"לא (?:מתאימה?|נוחה?|יכולה?|טובה?|מסתדרת?)|אף אחד|אף אחת")
@@ -810,6 +814,8 @@ class Details:
         if self._given and s.slots and not find_when(text, now) and not (len(s.slots) == 1 and s.name and s.phone):      # מסר פרטים לפני שבחר שעה. שומרים, וחוזרים לשעות
             return Plan(scripted=f"{self._noted()} {self._options('slot_which')}")
         when = self.calendar().likely(find_when(text, now, bare=True))
+        if s.slots and not (when and (when.day or when.hour is not None)) and signals.is_question(text) and (sooner := bool(ANY_SOONER.search(text))) != bool(ANY_LATER.search(text)):
+            return self._sooner_or_later(sooner, now)
         chosen: Slot | None = None
         if when:
             if when.day == now.date() and s.slots and _THIS_EVENING.search(text) and not any(x.start.date() == when.day for x in s.slots):
@@ -883,6 +889,20 @@ class Details:
         if s.tries["slot"] > 4:
             return self._ask("callback", self.line("slot_later"))
         return Plan(scripted=self._options("slot_which") if s.slots else self._when(), sense=self._unclear(sig))
+
+    def _sooner_or_later(self, sooner: bool, now: datetime) -> Plan:
+        """"יש משהו מוקדם יותר?": מה שבאמת פנוי לפני מה שהצענו, ואם אין, אומרים שזה הכי מוקדם שיש."""
+        s, first, last = self.s, self.s.slots[0].start, self.s.slots[-1].start
+        free = [x for x in self.calendar().free(now) if x.key not in s.declined_slots]
+        found = [x for x in free if x.start < first] if sooner else [x for x in free if x.start > last]
+        if not sooner:                                          # "מאוחר יותר" הוא באותו יום, ורק אם אין אז ביום אחר
+            found = [x for x in free if x.start.date() == first.date() and first + timedelta(hours=1) <= x.start != last] or found
+        if not found:
+            s.slots = s.slots[:1] if sooner else s.slots[-1:]
+            return Plan(scripted=self.line("slot_soonest" if sooner else "slot_latest", a=self._slot_said(s.slots[0])))
+        gap = [x for x in found if x.start - found[0].start >= timedelta(hours=1)]
+        s.slots = [found[0], *gap[:1]]
+        return Plan(scripted=f"{self.line('slot_open_calm')} {self._options()}")
 
     def _book(self, slot: Slot) -> Plan:
         s, cal = self.s, self.calendar()

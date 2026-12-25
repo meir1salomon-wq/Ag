@@ -36,7 +36,7 @@ from .said import ordinary
 from .skills.aftersale import AfterSale
 from .skills.advice import Advice
 from .skills.company import Company, how_many
-from .skills.details import ENDS, AND_SO, OTHER_TIMES, THANKS_ONLY, Details
+from .skills.details import AND_SO, ANY_LATER, ANY_SOONER, ENDS, OTHER_TIMES, THANKS_ONLY, Details
 from .skills.facts import Facts, fact
 from .skills.fixing import Fixing, fixes
 from .skills.heart import Heart
@@ -45,13 +45,13 @@ from .skills.line import Line, about_line
 from .skills.notes import Notes
 from .skills.money import Money
 from .skills.outbound import Outbound
-from .skills.pricelist import PriceList, priced_thing
+from .skills.pricelist import COST, PriceList, priced_thing
 from .skills.range import Range
 from .skills.retention import Retention
 from .skills.safety import Safety
 from .skills.service import Service
 from .skills.orders import Orders, fulfilment, instead
-from .skills.sales import COST, Sales
+from .skills.sales import Sales
 from .skills.support import Support
 from .skills.usual import Usual, topic_of
 from .skills.visits import Visits
@@ -156,6 +156,8 @@ _WILL_WAIT = rx(r"(?<![א-ת])(?:מחכה|אחכה|ממתינה?|אמתין)(?![
                r"מתי (?:תחזרו|תחזור|תחזרי|תדע[וי]?|אדע|נדע|אקבל|זה יהיה|תהיה)")
 _GO_ON = rx(r"^(?:כן|בטח|ברור|יש|האמת שכן|כן האמת)[\s.,!]*$")
 _YEARLY = rx(r"(?:ל|ב)(?:כל ה?)?שנה(?: שלמה| שלימה)?(?![א-ת])|(?:כל|לאורך|במשך) (?:כל )?ה?(?:שנה|תקופה|תקופת)(?![א-ת])|12 חודשים")      # "כמה זה יעלה לי לשנה?"
+# "מתי אפשר להביא אותו?": ההצעה של השעות היא התשובה
+_WHEN_TO_COME = rx(r"(?<![א-ת])(?:מתי|לאיזה יום|באיזה יום|באיזו שעה|באיזה שעה)(?: [א-ת]+){0,2} (?:אפשר|יכולה?|יכולים|נוכל|אוכל|כדאי|תוכלו|מקבלים|פנוי|פנויים|יש)(?![א-ת])")
 _EVERY_PRICE = rx(r"כל ה?(?:מחירים|מסלולים|חבילות|אפשרויות)(?![א-ת])|מחירון|(?:מחיר|מחירים|עולה|עולים)(?! כולל)(?: (?!כולל)[א-ת]+){0,3} (?:ל|את )?כל (?:דבר|אחד|אחת|מה)(?![א-ת])")
 _SIZE = rx(r"(?<![א-ת])(?:[הבל]|של ה)?(חבילה|מסלול|מנוי|תוכנית|תכנית|אופציה|אפשרות)(?: של[א-ת]+)? (?:הכי |היותר )?(?:ה?((?:בסיסי|רגיל|קטנ|קטן|פשוט|זול)(?:ה|ת|ית)?)|ה?(?:גדול|מתקדמ|מתקדם|יקר|מהיר|חזק|מלא|פרימיום)(?:ה|ת)?)(?![א-ת])")
 _DAY_PART = re.compile(r"(?:לפנות בוקר|לפנות ערב|אחרי? ה?צהריי?ם|אחה\"צ|ב?ה?(?:בוקר|צהריי?ם|ערב|לילה))")
@@ -558,7 +560,8 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         plan.scripted = one_opener(plan.scripted)
         if plan.ask and self.s.asks_in_row >= 2 and plan.scripted and not plan.ask.rstrip().endswith("?") and not sig & {"question", "price_question"}:
             plan.scripted, plan.ask = f"{plan.scripted} {plan.ask}", ""      # זו כבר לא שאלה. "הבנתי בדיוק מה צריך." לבד משאיר אותו תלוי באוויר
-        if plan.ask and self.s.asks_in_row >= 2:             # שתי שאלות ברצף, ואז נקודה. מי ששואל בסוף כל משפט נשמע כמו טופס
+        bare = plan.scripted and len(plan.scripted.split()) <= 3 and not plan.lead and not plan.note      # "אוקיי, הבנתי." ושתיקה: הוא לא יודע מה עכשיו
+        if plan.ask and self.s.asks_in_row >= 2 and not (bare and self.s.asks_in_row < 5):             # שתי שאלות ברצף, ואז נקודה. מי ששואל בסוף כל משפט נשמע כמו טופס
             plan.later, plan.ask, plan.open = plan.ask, "", True
         plan.filler = plan.filler or self._filler(sig)
         self._react(plan, sig)
@@ -572,7 +575,7 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
         for part in (x.strip(" ,.") for x in parts):
             sig = self._detect(part)
             if len(part.split()) < 2 or not signals.is_question(part) or signals.is_echo_question(part) or sig & {"buy", "when", "vacancy", "leave_details", "what_now"} \
-                    or _ANY_ROOM.search(part) or OTHER_TIMES.search(part) or _SUITS_YOU.search(part) or find_when(part, self.now()):
+                    or _ANY_ROOM.search(part) or OTHER_TIMES.search(part) or any(x.search(part) for x in (_WHEN_TO_COME, ANY_SOONER, ANY_LATER)) and (self.s.slots or self.s.booked) or _SUITS_YOU.search(part) or find_when(part, self.now()):
                 continue
             if "price_question" in sig and "₪" in f"{plan.lead} {plan.scripted}":
                 return
@@ -1627,10 +1630,16 @@ class Director(AfterSale, Fixing, Facts, Hello, Heart, Advice, Orders, PriceList
                 return self._price_again(exact[:1]) if len(exact) == 1 and exact[0] in told else ", ו".join(p.spoken for p in exact[:3]) + "."
             called = priced_thing(text)[1]                   # "כמה עולה המגבר?": כך קוראים לזה הלקוחות, והעסק כתב את זה ליד המוצר
             hits = [one] if called and (one := self._thing_now(called) or self._meant(called)) and one.price is not None else \
-                sorted(self._named(text) or about or [p for p in priced if not p.addon] or priced, key=lambda p: p.price)[:2]
+                sorted(self._named(text) or about or self._spoke_of(priced) or [p for p in priced if not p.addon] or priced, key=lambda p: p.price)[:2]
             if hits and all(p in told for p in hits):
                 return self._price_again(hits)
         return ", ו".join(p.spoken for p in hits) + "." if hits else ""
+
+    def _spoke_of(self, priced: list[Product]) -> list[Product]:
+        """"אני צריך טיפול לרכב", ואחרי שאלה או שתיים "כמה זה עולה?": המחיר של הטיפולים, ולא של שני הדברים הכי זולים במחירון."""
+        said = set(tokens(" ".join(self.said[:-1])))
+        hits = [p for p in priced if not p.addon and said & set(tokens(p.name))]
+        return hits if len(hits) < 3 else []
 
     def _being_booked(self) -> str:
         """מה קובעים עכשיו. מי שבא עם כאב, ולא נקב בשם של טיפול, מתחיל במה שהעסק מתחיל בו."""

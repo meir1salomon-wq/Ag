@@ -108,9 +108,9 @@ class Usual:
             return ""
         if "price_question" in sig:                          # "כמה עולה החניה?" נענית ב"יש חניה חינם", ולא במחירון
             said = self._wrote(topic, what, text) or self._somewhere(topic, what, text)
-            if _NO_SUCH.search(said) or said and topic.trade and not self._named(text, sure=True):
+            if _NO_SUCH.search(said) or said and topic.trade and not self._named(text, sure=True) and not self._some_of(text):
                 return self._once(self.fill(said), text)
-            if topic.key not in _HAS_A_PRICE or self._named(text, sure=True):
+            if topic.key not in _HAS_A_PRICE or self._named(text, sure=True) or self._some_of(text):
                 return ""
         if topic.key == "hours" and (told := hours_answer(b.calendar, text, self.now())):
             return self._once(told, text)

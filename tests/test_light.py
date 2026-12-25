@@ -360,3 +360,70 @@ def test_what_if_i_cannot_come_is_about_the_cancellation_rules(light, text):
     c = light()
     c.say("כמה עולה שיעור?")
     assert "12 שעות" in c.say(text)
+
+
+# ------------------------------------------------------------ מחיר של מילה אחת
+
+
+@pytest.mark.parametrize(("kind", "text", "both"), [("hair", "כמה עולה תספורת?", ("80", "180")), ("events", "כמה עולה אירוע?", ("190", "320"))])
+def test_a_word_that_names_several_things_gets_the_prices_of_all_of_them(kind, text, both):
+    import calls_kit
+
+    c = calls_kit.Call(calls_kit.business(kind), "x")
+    c.c.llm = None
+    said = c.say(text)
+    assert all(f"{x} ₪" in said for x in both) and "60 ₪" not in said              # 60 ₪ זה לילד, ואיש לא דיבר על ילד
+
+
+def test_when_can_i_bring_it_is_answered_by_the_hours_alone():
+    import calls_kit
+
+    c = calls_kit.Call(calls_kit.business("garage"), "x")
+    c.c.llm = None
+    c.say("שלום, אני צריך טיפול לרכב")
+    c.say("מאזדה 3, שנת 2019")
+    assert "490 ₪" in c.say("כמה זה עולה?")                                        # המחיר של הטיפולים, ולא של אבחון תקלה
+    said = c.say("מתי אפשר להביא אותו?")
+    assert c.s.slots and "אברר" not in said and "אבדוק" not in said
+
+
+# ------------------------------------------------------------ מה שהתגלה בשיחות בקול
+
+
+def test_anything_sooner_is_really_sooner(light):
+    c = light()
+    c.say("אני רוצה לקבוע שיעור ניסיון")
+    first = c.s.slots[0].start
+    said = c.say("מה הכי מוקדם שיש?")
+    assert c.s.slots[0].start < first and "אבדוק" not in said and "לברר" not in said
+    while c.s.slots[0].start < first:
+        first = c.s.slots[0].start
+        said = c.say("יש משהו מוקדם יותר?")
+    assert "הכי מוקדם" in said and c.s.waiting == "slot"
+    c.say("כן")
+    assert c.s.booked.start == first
+
+
+def test_anything_later_is_the_same_day_and_later(light):
+    c = light()
+    c.say("אני רוצה לקבוע שיעור ניסיון")
+    first = c.s.slots[0].start
+    c.say("אפשר יותר מאוחר?")
+    assert c.s.slots[0].start > first and c.s.slots[0].start.date() == first.date()
+
+
+def test_a_bare_word_of_understanding_is_never_the_whole_reply():
+    import calls_kit
+
+    c = calls_kit.Call(calls_kit.business("home"), "x")
+    c.c.llm = None
+    c.say("היי")
+    c.say("המזגן שלי מטפטף")
+    assert len(c.say("חולון").split()) > 3
+
+
+@pytest.mark.parametrize(("text", "card"), [("052 3345 45 6789 789", False), ("0523 3454 5678 9789", False), ("4580 1234 5678 9012", True), ("המספר הוא 4580123456789012", True)])
+def test_a_phone_number_said_slowly_is_not_a_credit_card(light, text, card):
+    c = light()
+    c.say("אני רוצה לקבוע שיעור ניסיון")
+    assert ("אשראי" in c.say(text)) is card

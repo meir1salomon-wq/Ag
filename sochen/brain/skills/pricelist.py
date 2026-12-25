@@ -54,6 +54,7 @@ def priced_thing(text: str) -> tuple[str, str]:
 
 
 _IS_FREE = rx(r"חינם|(?:ללא|בלי) (?:עלות|תשלום)")
+COST = rx(r"(?<![א-ת])ה?(?:מחיר(?:ים)?|עול(?:ה|ים|ות)|עלות|תעריף)(?![א-ת])")
 _COSTS = rx(r"(?:עולה|יעלה|עולים) (?:לי |לנו )?(?:כסף|משהו)|(?:צריכה?|צריכים) לשלם|משלמים|בתשלום(?![א-ת])")
 # "אז זה בחינם?", "וזה עולה כסף?": בלי שום דבר אחר שעליו הוא שואל
 _JUST_THIS = rx(r"^(?:(?:אז|אוקיי|רגע|סליחה|תגיד[יו]?|ו)[ ,]*)*(?:כל )?(?:זה|הכול|זאת)?(?: בעצם| באמת| לגמרי| גם)* ?(?:ב?חינם|(?:ללא|בלי) (?:עלות|תשלום)|(?:עולה|יעלה) (?:לי |לנו )?(?:כסף|משהו)|(?:צריכה?|צריכים) לשלם(?: משהו| על זה)?|משלמים(?: על זה)?|בתשלום)(?: או מה| או לא)?\s*[?.!]*$")
@@ -186,9 +187,24 @@ class PriceList:
         """מה שהעסק כתב על המחיר מחוץ למחירון: "כמה עולה טסט?" כשכתוב "אתם עושים טסט? כן, 180 ₪". תשובה בלי מחיר היא לא תשובה לזה."""
         for question in (text, priced_thing(text)[1]):
             answer = self.know.answer(question) if question else ""
+            if answer and self._listed_better(question, answer):
+                continue
             if answer and (_MONEY.search(answer) or any(_MONEY.search(q) or "כמה" in q for q, a in self.b.faq if a == answer)):
                 return self.fill(_YES_FIRST.sub("", answer))
         return ""
+
+    def _some_of(self, asked: str) -> bool:
+        """"תספורת", "אירוע": מילה שמופיעה בשם של כמה דברים במחירון."""
+        thing = set(tokens(COST.sub(" ", asked)))
+        return bool(thing) and sum(thing <= set(tokens(p.name)) for p in self.b.products if p.price is not None) > 1
+
+    def _listed_better(self, asked: str, answer: str) -> bool:
+        """"כמה עולה תספורת?": במחירון יש תספורת נשים ותספורת גברים, ומה שנכתב על "תספורת לילד" הוא על מישהו אחר."""
+        if not self._some_of(asked):
+            return False
+        thing = set(tokens(COST.sub(" ", asked)))
+        costs = [x for q, a in self.b.faq if a == answer for x in q.split("?") if COST.search(x)]
+        return not any(set(tokens(COST.sub(" ", x))) <= thing for x in costs)
 
     def _leftover(self, what: str, m) -> list[str]:
         """מה עוד נאמר חוץ משם המוצר: ב"אייפון 15 יד שנייה" נשאר "יד שנייה", וב"ניקוי אבן" לא נשאר כלום אם כתוב שהניקוי כולל הסרת אבן."""
