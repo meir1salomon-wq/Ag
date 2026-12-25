@@ -79,6 +79,8 @@ class Mouth:
         have = [k for i in range(TAKES) if self._has(k := f"{key}-{i}")]
         if not have:
             return None
+        if len(have) == 1:
+            return self._load(have[0])
         turn = self._turns.get(key, random.randrange(len(have)))
         self._turns[key] = turn + 1
         return self._load(have[turn % len(have)])
@@ -122,7 +124,8 @@ class Mouth:
             self._live -= 1
         if keep:
             self._remember(f"{key}-0", audio)
-            self._disk.submit(self._write, f"{key}-0", audio)
+            if self.folder:
+                self._disk.submit(self._write, f"{key}-0", audio)
         return audio
 
     def _write(self, key: str, audio: np.ndarray) -> None:

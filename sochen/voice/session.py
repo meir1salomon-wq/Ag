@@ -56,8 +56,8 @@ class Transport(Protocol):
 class Tempo:
     """קצב השיחה, בשניות. ערכים נמוכים עונים מהר יותר אבל עלולים להתפרץ."""
     peek: float = 0.19            # שקט שאחריו מתחילים לתמלל, עוד לפני שהוחלט שהלקוח סיים
-    notice: float = 0.25          # קול של הלקוח באמצע דברי הסוכן: אחרי כמה זמן הסוכן מנמיך מעט
-    barge: float = 0.45           # ואחרי כמה הוא נעצר ומקשיב. ההמשך נשמר, למקרה שזה היה רק "אהה"
+    notice: float = 0.096          # קול של הלקוח באמצע דברי הסוכן: אחרי כמה זמן הסוכן מנמיך מעט
+    barge: float = 0.16           # ואחרי כמה הוא נעצר ומקשיב. ההמשך נשמר, למקרה שזה היה רק "אהה"
     barge_opening: float = 1.1    # בפתיחה יש גילוי נאות, אז "הלו?" קצר לא עוצר אותה
     filler: float = 1.1           # שתיקה שאחריה נאמרת מילת גישור, אם עוד אין תשובה
     filler_slow: float = 0.6      # אותו דבר כשהמודל איטי ממילא, ואז אין טעם לחכות
@@ -81,7 +81,14 @@ class VoiceSession:
         self.recorder = Recorder(recording) if recording else None
         self._in = Resampler(transport.rate, RATE)
         self._rest = np.zeros(0, np.float32)
-        self._frames: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
+        self._odd = b""
+        self._frames: asyncio.Queue[np.ndarray | None] = asyncio.Queue(maxsize=round(2 / TICK))
+        self._silent_ticks = 0
+        self._lost_audio = False
+        self._recovering = False
+        self._clean = 0.0
+        self.overruns = 0
+        self._early_reply = False
         self._turn: asyncio.Task | None = None
         self._guess: asyncio.Task | None = None      # תמלול מוקדם של האמירה הנוכחית
         self._parts: list[tuple[asyncio.Task[Heard], float]] = []      # חלקים מאמירה ארוכה שעוד מתומללים, וכמה דיבור יש בכל אחד
@@ -112,11 +119,31 @@ class VoiceSession:
 
     def feed(self, pcm: bytes) -> None:
         """שמע מהלקוח, בכל גודל."""
+        if self.closed or not pcm:
+            return
+        if self._odd:
+            pcm = self._odd + pcm
+        self._odd = pcm[-1:] if len(pcm) % 2 else b""
+        # משאירים רק סוף קצר גם אם קיבלנו בבת אחת כמה שניות של שמע.
+        capacity = round(self._frames.maxsize * TICK * self.out.rate) * 2
+        if len(pcm) > capacity + 1:
+            end = len(pcm) - len(self._odd)
+            pcm = pcm[end - capacity:end]
+            self._overflow()
         x = np.concatenate([self._rest, self._in(from_pcm(pcm))])
         whole = len(x) // FRAME * FRAME
+        if self._frames.qsize() + whole // FRAME > self._frames.maxsize:
+            self._overflow()
         for i in range(0, whole, FRAME):
             self._frames.put_nowait(x[i: i + FRAME])
-        self._rest = x[whole:]
+        self._rest = x[whole:].copy()
+
+    def _overflow(self) -> None:
+        # אסור לחבר חלקי אמירה משני צדי הפער, במיוחד כשעלולה להיעלם שלילה.
+        while not self._frames.empty():
+            self._frames.get_nowait()
+        self._lost_audio = True
+        self.overruns += 1
 
     def digit(self, d: str) -> None:
         """הלקוח הקיש ספרה."""
@@ -126,6 +153,8 @@ class VoiceSession:
     def hangup(self, reason: str = "הלקוח ניתק") -> None:
         if not self.closed:
             self.closed, self.reason = True, reason
+            if self._frames.full():
+                self._frames.get_nowait()
             self._frames.put_nowait(None)
 
     async def run(self) -> dict:
@@ -139,7 +168,10 @@ class VoiceSession:
             if not self.closed and not self.conv.ended:
                 self._turn = asyncio.create_task(self._speak(self.conv.opening()))
             while not self.closed:
-                await self._hear(await self._next_frame())
+                frame = await self._next_frame()
+                if self.closed:
+                    break
+                await self._hear(frame)
                 if self._clock() - started > self.tempo.limit:
                     self.hangup("השיחה הגיעה לאורך המרבי")
         finally:
@@ -170,9 +202,14 @@ class VoiceSession:
         return result | {"wait": wait, "answer_wait": answer, "reason": self.reason}
 
     async def _next_frame(self) -> np.ndarray:
+        # בשקט מוחלט לא אמורים לחלוף 150 מ״ש עבור כל 32 מ״ש בשעון השיחה.
+        if self._silent_ticks:
+            self._silent_ticks -= 1
+            return _SILENCE
         try:
-            frame = await asyncio.wait_for(self._frames.get(), 0.15)
+            frame = await asyncio.wait_for(self._frames.get(), 3 * TICK)
         except TimeoutError:
+            self._silent_ticks = 2
             return _SILENCE              # הקו שותק לגמרי. הזמן ממשיך לרוץ, ואיתו השעונים של השיחה
         return _SILENCE if frame is None else frame
 
@@ -202,7 +239,7 @@ class VoiceSession:
                 break
             if self.ear.quiet >= 0.8:
                 break
-        if self.ear.voiced < 1.8:
+        if self.closed or self._lost_audio or self.ear.voiced < 1.8:
             self.ear.close()
             return
         heard = await self.stt.transcribe(self.ear.audio(), self._hint)
@@ -228,14 +265,29 @@ class VoiceSession:
 
     async def _hear(self, frame: np.ndarray) -> None:
         self._record(frame)
+        if self._lost_audio:
+            self._lost_audio, self._recovering, self._clean = False, True, 0.0
+            self._carry = self._digits = ""
+            self.conv.state.order_turn = 0
+            await self._drop()
+            await self.out.notify("audio_gap", overruns=self.overruns)
+        if self._recovering:
+            self._clean = self._clean + TICK if self.ear.vad(frame) < 0.35 else 0.0
+            if self._clean >= 0.6:
+                self._recovering = False
+                self.ear.close()
+                if not self._busy and not self.player.active and not self.conv.ended:
+                    await self._speak_now(self.conv.not_heard())
+            return
         if self._digits:
             await self._typed()
         ear, player, tempo = self.ear, self.player, self.tempo
         if ear.push(frame):
             self._idle = self._bye = 0.0
             self._over = player.remaining
-            if (self._busy or player.active) and not player.heard():
-                player.pause()                       # התשובה עוד לא נשמעה, והלקוח ממשיך לדבר
+            self._early_reply = bool(self.conv.state.waiting == "order_ok" and (self._busy or player.active))
+            if (self._busy or player.active) and (player.first_at is None or player.first_at >= self._clock()):
+                await self._pause_playback()
             elif player.active and self._echoes:
                 player.duck(0.3)                     # בקו הזה הסוכן שומע את עצמו, אז מנמיכים מיד
         if not ear.open:
@@ -249,7 +301,7 @@ class VoiceSession:
                 if self._own_voice(0.6):
                     await self._drop()
                     return
-                player.pause()
+                await self._pause_playback()
             elif ear.voiced >= tempo.notice and not self._echoes:
                 player.duck(0.55)
         elif talking and ear.quiet > 0.12:
@@ -285,7 +337,7 @@ class VoiceSession:
         if await self._only_sound(text, heard):
             return
         if player.active and player.heard():
-            player.pause()                           # אלה מילים אמיתיות. נעצרים מיד, גם אם הן קצרות
+            await self._pause_playback()
         s = self.conv.state
         story = not s.waiting and invites_story(self.conv.director.last_reply)
         think, speak = pause_after(text, s.waiting, story, ear.rhythm)
@@ -311,6 +363,11 @@ class VoiceSession:
             elif spoken > 0.6:                       # דיברו ולא הבנו מה. שקט או רעש בלי דיבור הם לא חור
                 self._prefix.append("…")
         return not self._parts
+
+    async def _pause_playback(self) -> None:
+        if not self.player.paused:
+            self.player.pause_and_reclaim()
+            await self.out.clear()
 
     def _own_voice(self, seconds: float) -> bool:
         """האם מה שנשמע הוא הסוכן עצמו, שחזר דרך הרמקול."""
@@ -370,12 +427,15 @@ class VoiceSession:
     async def _heard(self, text: str, heard: Heard, speak: float) -> None:
         """הלקוח סיים אמירה. ``speak``: כמה שקט צריך מסוף דבריו לפני שעונים."""
         ear, player = self.ear, self.player
+        if self._early_reply:
+            # גם אם ההקראה הספיקה להסתיים בזמן התמלול, התשובה התחילה לפניה.
+            self.conv.state.order_turn = 0
         self._learn_voice(ear.audio())
         ended = self._clock() - ear.quiet
         self._forget_guess()
         self._prefix, self._hummed = [], False
         ear.close()
-        if self._busy or player.remaining > 0.3:
+        if self._busy or player.paused and player.active or player.remaining > 0.3:
             await self._cut()
         if self._story >= self.tempo.nod and speak > 0.5:
             await self._nod()

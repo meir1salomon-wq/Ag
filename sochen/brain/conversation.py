@@ -70,7 +70,7 @@ class Conversation:
     think_within: float | None = None      # כמה שניות מותר לחכות למודל כשיש מה לומר גם בלעדיו. None = בלי הגבלה
     hurry: Callable[[], bool] = staticmethod(lambda: False)      # האם לסוכן עומדות להיגמר המילים באמצע תשובה
 
-    def __init__(self, business: Business, llm: LLM, store: Any, *, direction: str = "inbound", mode: str = "auto",
+    def __init__(self, business: Business, llm: LLM | None, store: Any, *, direction: str = "inbound", mode: str = "auto",
                  phone: str | None = None, channel: str = "web", now=datetime.now, call_id: str | None = None,
                  seed: int | None = None, name: str = "", reason: str = ""):
         """``name`` ו-``reason``: בשיחה יוצאת, למי מתקשרים ולמה."""
@@ -85,7 +85,7 @@ class Conversation:
         if name:
             self.state.name, self.state.gender = name, name_gender(name)
         self.director.reason = reason
-        self.economy = getattr(llm, "economy", False)
+        self.economy = llm is None or getattr(llm, "economy", False)
         self.requests = {"warm": 0, "intent": 0, "reply": 0, "summary": 0}
         self._system: dict | None = None
         self._sent: list[str] = []           # מה המודל כבר קרא מהשיחה הזאת
@@ -176,6 +176,8 @@ class Conversation:
 
         בחיסכון עושים את זה רק כשצריך: כשהמודל עוד לא קרא את העסק הזה, או כשנאמר הרבה מאז."""
         await asyncio.to_thread(said)
+        if self.llm is None:
+            return
         knows = getattr(self.llm, "knows", None)
         if self.economy and knows and knows(self.system["content"]) and not (self._sent and self.stale):
             self._sent = self._sent or [self.system["content"]]
@@ -222,7 +224,7 @@ class Conversation:
                 self._pending.append(plan.lead)
                 yield self.say(plan.lead, "lead")
             if plan.scripted:
-                if plan.sense and (better := await self._second_look(text)):
+                if self.llm is not None and plan.sense and (better := await self._second_look(text)):
                     plan = better
                     continue
                 said = f"{plan.scripted} {plan.ask}".strip()
@@ -230,6 +232,12 @@ class Conversation:
                 self._record(" ".join(self._pending), "scripted", stage=self.state.stage, mode=self.state.mode)
                 yield self.say(said, "scripted")
                 return
+            if self.llm is None:
+                # Local demo: keep the director's price, next question and action.
+                if not (plan.price or plan.suffix or plan.ask or self._pending):
+                    question = _signals(text) & {"question", "price_question"}
+                    plan.suffix = self.director.line("fallback_unknown" if question else "fallback_statement")
+                break
             try:
                 async with contextlib.aclosing(self._generate(plan, text)) as sentences:
                     async for sentence in sentences:
@@ -249,6 +257,9 @@ class Conversation:
             plan.open = True                     # סיימנו בנקודה, אז התור של הלקוח. אם הוא שותק, ממשיכים מעצמנו
         full = " ".join(self._pending)
         self._observe(full, text)
+        if self.llm is None:
+            self._record(full, "scripted", stage=self.state.stage, mode=self.state.mode)
+            return
         self._record(full, "llm", stage=self.state.stage, mode=self.state.mode, timing=self.llm.last)
 
     async def _second_look(self, text: str) -> Plan | None:
@@ -542,7 +553,7 @@ class Conversation:
             self.store.open_ticket(self.b.id, "question", "להחזיר תשובה ללקוח", s.owed, self.id, self.now(), s.name, s.phone)
         self.store.fill_contact(self.id, s.name, s.phone)
         summary = {"summary": self._plain_summary(), "interest": s.topic, "next_step": ""}
-        if summarize and s.turn >= 2 and (not self.economy or self.requests["reply"]) and not (s.did("payment_link") or s.did("order_withdrawn")):
+        if self.llm is not None and summarize and s.turn >= 2 and (not self.economy or self.requests["reply"]) and not (s.did("payment_link") or s.did("order_withdrawn")):
             talk = "\n".join(f"{'לקוח' if m['role'] == 'user' else 'נציג'}: {m['content']}" for m in self.history)
             ask = ("לפניך תמלול שיחת טלפון. לסכם אותה לבעל העסק, רק לפי מה שנאמר, בלי להמציא.\n"
                    "summary: עד שני משפטים, מה הלקוח רצה ומה סוכם. interest: במה הוא מתעניין. next_step: מה צריך לעשות עכשיו, או ריק.\n\n" + talk)

@@ -45,6 +45,7 @@ class Player:
         self._to16 = Resampler(rate, RATE)
         self._tape: deque[np.ndarray] = deque()
         self._past = np.zeros(RATE * 2, np.float32)
+        self._cursor = 0
         self.answer_at: float | None = None
         self.first_at: float | None = None    # מתי נשמע הצליל הראשון של התשובה הנוכחית
 
@@ -84,12 +85,33 @@ class Player:
             self._gain = 0.0                  # בין משפטים אין מה להנמיך
         self._wake.set()
 
+    def pause_and_reclaim(self) -> None:
+        """הקו מרוקן את התור שלו. מחזירים לנגן דגימות שנשלחו ועדיין לא נשמעו."""
+        self.pause()
+        self._gain = 0.0
+        now = self._clock()
+        pending = max(0, round((self._until - now) * self.rate))
+        for piece in reversed(self._said):
+            if not pending:
+                break
+            take = min(pending, piece.sent)
+            if take and piece.sent == len(piece.audio):
+                self._queue.appendleft(piece)
+            piece.sent -= take
+            pending -= take
+        self._until = self._speech_until = now
+        self._tape.clear()
+        if self.answer_at is not None and self.answer_at >= now:
+            self.answer_at = None
+        if self.first_at is not None and self.first_at >= now:
+            self.first_at = None
+
     def resume(self) -> None:
         if self._paused_at is None:
             self.duck(1.0)
             return
         long, self._paused_at = self._clock() - self._paused_at > 1.5, None
-        if self._queue and self._queue[0].sent and not self._queue[0].aside:
+        if self._queue and self._queue[0].sent > self._queue[0].gap and not self._queue[0].aside:
             self._back_up(self._queue[0], long)
         self._gain = self._target = 1.0
         self._wake.set()
@@ -191,8 +213,8 @@ class Player:
             p = self._queue[0]
             if p not in self._said:
                 self._said.append(p)
-                if not p.aside:
-                    self.first_at = self.first_at or self._until + (size - need) / self.rate
+            if not p.aside and self.first_at is None:
+                self.first_at = self._until + (size - need) / self.rate
             if p.answer and self.answer_at is None and p.sent + need > p.gap:
                 self.answer_at = self._until + (size - need + max(0, p.gap - p.sent)) / self.rate
             speech = speech or not p.aside
@@ -226,8 +248,19 @@ class Player:
             have += len(x)
         out.append(np.zeros(count - have, np.float32))
         frame = np.concatenate(out)
-        self._past = np.concatenate([self._past[count:], frame])
+        # לא מעתיקים שתי שניות של היסטוריה בכל 32 מילישניות.
+        n = len(self._past)
+        chunk = frame[-n:]
+        head = min(n - self._cursor, len(chunk))
+        self._past[self._cursor:self._cursor + head] = chunk[:head]
+        if head < len(chunk):
+            self._past[:len(chunk) - head] = chunk[head:]
+        self._cursor = (self._cursor + len(chunk)) % n
         return frame
 
     def past(self, seconds: float) -> np.ndarray:
-        return self._past[-int(seconds * RATE):]
+        count = min(len(self._past), max(0, int(seconds * RATE)))
+        start = self._cursor - count
+        if start >= 0:
+            return self._past[start:self._cursor]
+        return np.concatenate((self._past[start:], self._past[:self._cursor]))

@@ -32,10 +32,14 @@ class Speaker extends AudioWorkletProcessor {
     this.at = 0;
     this.gain = 1;
     this.fading = false;
+    this.afterClear = [];
     this.meter = [];
     this.port.onmessage = ({ data }) => {
-      if (data === "clear") this.fading = this.queue.length > 0;
-      else this.queue.push(new Int16Array(data));
+      if (data === "clear") {
+        this.afterClear = [];
+        this.fading = this.queue.length > 0;
+        if (!this.fading) this.gain = 1;
+      } else (this.fading ? this.afterClear : this.queue).push(new Int16Array(data));
     };
   }
 
@@ -43,7 +47,8 @@ class Speaker extends AudioWorkletProcessor {
     const out = output[0];
     for (let i = 0; i < out.length; i++) {
       if (this.fading && (this.gain -= 1 / (sampleRate * 0.012)) <= 0) {     // עצירה תוך 12 אלפיות שנייה, בלי נקישה
-        this.queue = [];
+        this.queue = this.afterClear;
+        this.afterClear = [];
         this.at = 0;
         this.gain = 1;
         this.fading = false;

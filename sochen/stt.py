@@ -49,18 +49,34 @@ def _devices(wanted: str) -> list[str]:
     return [wanted, "cpu"]
 
 
+def _short_window(features: np.ndarray) -> np.ndarray:
+    """faster-whisper pads with zeros to 30 s. Only trim that padding, never audio."""
+    if features.ndim != 2 or features.shape[-1] <= 800:
+        return features
+    # 100 frames per second. Leave at least one extra second after longer speech.
+    nonzero = np.flatnonzero(np.any(features != 0, axis=0))
+    end = int(nonzero[-1]) + 1 if nonzero.size else 0
+    length = max(800, ((end + 99) // 100 + 1) * 100)
+    return np.ascontiguousarray(features[:, :length])
+
+
 class Whisper:
     def __init__(self, model: str, device: str = "auto", precision: str = "default", beam: int = 0,
-                 workers: int = 1, threads: int = 0):
+                 workers: int = 1, threads: int = 0, short_turns: bool = False):
         from faster_whisper import WhisperModel
 
+        class ShortWhisper(WhisperModel):
+            def encode(self, features):
+                return super().encode(_short_window(features))
+
+        engine = ShortWhisper if short_turns else WhisperModel
         for self.device in (options := _devices(device)):
             last = self.device == options[-1]
             if self.device == "cuda":
                 _cuda_libs()
             try:
                 kind = precision if self.device == device or len(options) == 1 else "int8" if self.device == "cpu" else "default"
-                self._m = WhisperModel(model, device=self.device, compute_type=kind, num_workers=workers, cpu_threads=threads)
+                self._m = engine(model, device=self.device, compute_type=kind, num_workers=workers, cpu_threads=threads)
                 self.beam = beam or {"cuda": 5, "mps": 3}.get(self.device, 2)
                 if not last:
                     self._transcribe(np.zeros(RATE, np.float32), "")        # ספרייה חסרה מתגלה רק בחישוב הראשון
