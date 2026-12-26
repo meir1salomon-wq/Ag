@@ -27,7 +27,7 @@ from . import cores
 from .config import Config
 from .kinds import kinds
 from .machine import memory
-from .engine import Engine, LocalLLM
+from .engine import Engine, LocalLLM, voice_of
 from .phone.line import Call, CallFailed, Line
 from .phone.sip import SipError, israeli
 from .phone.transport import PhoneTransport
@@ -144,7 +144,7 @@ class App:
         """בזמן פנוי המודל קורא את המידע של העסק שעונה לטלפון. בלי כרטיס מסך זה לוקח חצי דקה, ועדיף שלא על חשבון הלקוח הראשון."""
         b = b or next((self.businesses[c.business] for c in self.cfg.phone if c.business in self.businesses), None) or next(iter(self.businesses.values()), None)
         if b and not self.live and hasattr(self.llm, "read"):
-            await self.llm.read(talk_prompt(b) if b.free else system_prompt(b))
+            await self.llm.read(talk_prompt(b, bool(getattr(self.llm, "voice", None))) if b.free else system_prompt(b))
 
     async def _load_models(self) -> None:
         self.loading, self.problems = True, {}
@@ -204,7 +204,8 @@ class App:
         if c.kind == "none":
             return None
         if c.kind == "builtin":
-            return LocalLLM(Engine(self.cfg.path(c.model), c.context, c.threads), c.temperature, c.economy)
+            model = self.cfg.path(c.model)
+            return LocalLLM(Engine(model, c.context, c.threads, voice_of(model, self.cfg.businesses)), c.temperature, c.economy)
         return LLM(c.url, c.model, c.kind, c.temperature, c.context, api_key=c.api_key, economy=c.economy)
 
     def _make_stt(self) -> Any:

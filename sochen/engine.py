@@ -27,11 +27,19 @@ _HEBREW = r"root ::= [^\u00C0-\u024F\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u304
 log = logging.getLogger("sochen.engine")
 
 
+def voice_of(model: Path, businesses: Path) -> Path | None:
+    """התוספת של העסק שמדבר חופשי, אם היא נעשתה על המודל הזה. על מודל אחר היא סתם רעש."""
+    if "e2b" not in model.name.lower():
+        return None
+    return next(iter(sorted(businesses.glob("*/voice.gguf"))), None)
+
+
 class Engine:
     """מפעיל את תהליך המודל, ומחכה עד שהוא מוכן."""
 
-    def __init__(self, model: Path, context: int = 8192, threads: int = 0):
+    def __init__(self, model: Path, context: int = 8192, threads: int = 0, voice: Path | None = None):
         self.model, self.context, self.threads = model, context, threads or cores.brain()
+        self.voice = voice if voice and voice.is_file() else None      # תוספת קטנה שמלמדת את המודל לדבר כמו הסוכן
         self.port = 0
         self.process: subprocess.Popen | None = None
         self.problem = ""
@@ -55,7 +63,7 @@ class Engine:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
-            settings = json.dumps({"model": str(self.model), "port": port, "context": self.context, "threads": self.threads})
+            settings = json.dumps({"model": str(self.model), "port": port, "context": self.context, "threads": self.threads, "voice": str(self.voice or "")})
             quiet = {"creationflags": 0x08000000} if os.name == "nt" else {}      # בלי חלון. בעדיפות רגילה: בעדיפות נמוכה כל תוכנה ברקע עוצרת אותו
             folder = self.model.parent / "engine.log"
             with folder.open("wb") as out:
@@ -117,11 +125,14 @@ class LocalLLM(LLM):
     def __init__(self, engine: Engine, temperature: float = 0.6, economy: bool = True):
         super().__init__("http://127.0.0.1", engine.model.stem, "openai", temperature, engine.context, economy=economy)
         self.engine = engine
+        self.voice = engine.voice
 
     def _body(self, *a) -> tuple[str, dict]:
         path, body = super()._body(*a)
         if "response_format" not in body:                    # מודל קטן מחליק לפעמים באמצע מילה לערבית או לרוסית. כאן זה פשוט לא אפשרי
             body["grammar"] = _HEBREW
+        if self.voice and (a[3] or not a[5]):               # סיכום ושליפת פרטים הם עבודה של המודל הרגיל, בלי האופי
+            body["lora"] = [{"id": 0, "scale": 0.0}]
         return path, body
 
     async def start(self) -> bool:
@@ -147,7 +158,7 @@ class LocalLLM(LLM):
         """קריאת ההנחיות לוקחת חצי דקה במחשב חלש. עושים את זה פעם אחת, ובהפעלה הבאה טוענים מהדיסק ברגע."""
         if self.knows(system):
             return
-        name = f"{self.engine.model.stem[:24]}-{hashlib.sha256(system.encode()).hexdigest()[:16]}.read"
+        name = f"{self.engine.model.stem[:24]}-{hashlib.sha256((system + str(self.voice.stat().st_size if self.voice else "")).encode()).hexdigest()[:16]}.read"
         file = self.engine.model.parent / name
         if file.exists() and await self._slot("restore", name):
             file.touch()
@@ -182,6 +193,8 @@ def serve(settings: dict) -> None:
     p.cpuparams.n_threads = p.cpuparams_batch.n_threads = settings["threads"]
     p.cpuparams.poll = p.cpuparams_batch.poll = 0            # לא שורפים מעבד בזמן שהאדם מדבר
     p.swa_full, p.cache_ram_mib, p.enable_reasoning = True, 384, 0
+    if settings.get("voice"):                                # התוספת שמלמדת את המודל לדבר כמו הסוכן. בלי אימון הוא כללי וקר
+        p.lora_adapters = [x.CommonAdapterLoraInfo(settings["voice"], 1.0)]
     p.slot_save_path = str(Path(settings["model"]).parent) + os.sep
     server = x.Server(p)
     print("ready", server.listening_address, flush=True)

@@ -202,6 +202,8 @@ _DUNNO = rx(r"לא יודעת?|לא משנה|תמשיכי?|נמשיך|עזובי
 _WEEPS = rx(r"(?:אני )?(?:בוכה|בוכים)|אני לא יכולה? יותר|אני נשבר(?:ת)?|לקח (?:לי )?את (?:כל )?(?:ה)?(?:ילדים|חסכונות|כסף)|(?:הוא|היא) (?:מרביצה?|מכה|מאיימת?)(?: אותי| לי| עליי)?|אין לי (?:כבר )?כוח(?: יותר)?(?=[ ,.!]*$|[,.])")
 _ALLERGY = rx(r"אלרגי(?:ת|ה|ים)?|רגישות ל[א-ת]+|צליאק")
 _BODY = rx(r"פריצת דיסק|(?:אחרי|עברתי|עברה) (?:ה)?ניתוח|(?:אני |אשתי )?(?:בהיריון|בהריון)|סוכרת|לחץ דם|בעיה בלב|פציעה|פצוע(?:ה)?|כואב(?:ת)? לי (?:ה)?(?:גב|ברך|כתף|צוואר)")
+FACT = 0.66              # כשהמודל מאומן: ממתי תשובה על דניאל עצמו נאמרת בדיוק כמו שנכתבה
+EXACT = 0.93             # וממתי גם תשובה אחרת מהמאגר עדיפה על מה שהוא יגיד
 SAME = 0.74              # מעל זה נאמר כמעט מילה במילה מה שכתוב במאגר
 CRAWL = 3.0               # ומתחת לזה גם משפט אחד קצר לוקח יותר מדי, ועדיף משפט כתוב
 SLOW = 8.0                # חלקי מילה בשנייה. מתחת לזה הדיבור משיג את הכתיבה, ונשמעים חורים באמצע התשובה
@@ -235,18 +237,23 @@ class FreeConversation(Conversation):
     @property
     def system(self) -> dict:
         if self._system is None:
-            self._system = {"role": "system", "content": talk_prompt(self.b)}
+            self._system = {"role": "system", "content": talk_prompt(self.b, bool(getattr(self.llm, "voice", None)))}
         return self._system
+
+    @property
+    def fluent(self) -> bool:
+        """המודל למד לדבר כמו דניאל, והמחשב מספיק מהיר. אז הוא מנהל את השיחה, ומהכתוב מראש נשאר רק מה שחייב להיות מדויק."""
+        return bool(self.replies and getattr(self.llm, "voice", None) and not 0 < getattr(self.llm, "rate", 0) < CRAWL)
 
     def _messages(self, note: str = "") -> list[dict]:
         # רק מה שנאמר עכשיו ומשפט אחד לפניו. מודל קטן לא מרוויח משיחה ארוכה, ובמחשב חלש כל תור ישן עולה בהמתנה
-        out = [{"role": m["role"], "content": m["content"] + (f"\n[{m['hint']}]" if m.get("hint") else "")} for m in self.history[-3:]]
+        out = [{"role": m["role"], "content": m["content"] + (f"\n[{m['hint']}]" if m.get("hint") else "")} for m in self.history[-5 if self.fluent else -3:]]
         if self._unanswered and out and out[-1]["role"] == "user":
             out[-1]["content"] = self._unanswered                 # "שאלתי אותך משהו": עונים על מה שהוא שאל אז
         out = [{**m, "content": f"[{'אישה' if self.state.gender == FEM else 'גבר'}] {m['content']}"} if m["role"] == "user" else m for m in out]
-        if note and out and out[-1]["role"] == "user":
+        if note and out and out[-1]["role"] == "user" and not self.fluent:
             out[-1]["content"] += f"\n[{note}]"
-        if out and out[0]["role"] == "assistant":
+        if out and out[0]["role"] == "assistant" and not self.fluent:
             out.insert(0, {"role": "user", "content": "הלו?"})
         return [self.system, *out]
 
@@ -401,7 +408,7 @@ class FreeConversation(Conversation):
         if gone and (self._topic and self._topic[0].do == "ready" or _FORGOT_NUMBER.search(text)) and not self.state.phone and not self.state.tries.get("wait"):
             self._topic = next(((x, 0.8) for x in self.replies.core if x.do == "ready"), self._topic) if self.replies else self._topic
             self.state.tries["wait"], gone = 1, False        # "אתה לא לוקח ממני טלפון? ביי": הוא רצה להשאיר, ולא לקחנו
-        self.last_plan = plan = Plan(scripted=self._farewell(), end=True) if gone else (self._deal(text, sig) if self.replies and _FORGOT_NUMBER.search(text) and not self.state.phone and not self.state.waiting and not self.state.acting else None) or (None if masked else self._shop_now(text) or self._company(text, sig, last)) or self._must(text, sig, masked) or Plan()
+        self.last_plan = plan = Plan(scripted=self._farewell(), end=True) if gone else (self._deal(text, sig) if self.replies and _FORGOT_NUMBER.search(text) and not self.state.phone and not self.state.waiting and not self.state.acting else None) or (self._plain(text, sig, masked, last) if self.fluent and not self.state.acting else (None if masked else self._shop_now(text) or self._company(text, sig, last)) or self._must(text, sig, masked)) or Plan()
         if "bye" in sig and "?" not in text and len(text.split()) <= (9 if not plan.scripted else 3) and not self.transfer:
             plan = self.last_plan = Plan(scripted=self._farewell(), end=True)
         plan.filler = plan.filler or self.director.line("filler_question" if "question" in sig else "filler_free")
@@ -425,7 +432,7 @@ class FreeConversation(Conversation):
             yield self.say(told, "scripted")
             return
         n = self.state.tries.get("honest", 0)
-        if not plan.note and n < len(HONEST) and self.replies and self._question(text) and not _OPINION.search(text) and (_PRODUCT.search(text) or _ABILITY.search(text) or _NO_GUESS.search(text) or "mood:angry" in sig):
+        if not plan.note and n < len(HONEST) and self.replies and not self.fluent and self._question(text) and not _OPINION.search(text) and (_PRODUCT.search(text) or _ABILITY.search(text) or _NO_GUESS.search(text) or "mood:angry" in sig):
             self.state.tries["honest"] = n + 1               # על המוצר, או מול מי שכועס, מודל קטן ממציא. משפט ישר אחד עדיף
             told = self.polish(HONEST[n])
             self._pending.append(told)
@@ -433,7 +440,7 @@ class FreeConversation(Conversation):
             self._after(told)
             yield self.say(told, "scripted")
             return
-        if self.replies and self.state.turn <= 2 and not self.state.trade and not self._question(text) and not self.state.tries.get("human") and not self.state.tries.get("first") and len(text.split()) <= 12 and not plan.note:
+        if self.replies and not self.fluent and self.state.turn <= 2 and not self.state.trade and not self._question(text) and not self.state.tries.get("human") and not self.state.tries.get("first") and len(text.split()) <= 12 and not plan.note:
             self.state.tries["first"] = 1
             told = self.polish(FIRST)
             self._pending.append(told)
@@ -441,21 +448,23 @@ class FreeConversation(Conversation):
             self._after(told)
             yield self.say(told, "scripted")
             return
-        if told := self._instead(text, last) or ((self._hum(text) or self._after_all(text)) if not plan.note else ""):
+        if not self.fluent and (told := self._instead(text, last) or ((self._hum(text) or self._after_all(text)) if not plan.note else "")):
             told = self._tidy(told, text, last)
             self._pending.append(told)
             self._record(told, "scripted")
             self._after(told)
             yield self.say(told, "scripted")
             return
-        entry["hint"] = plan.note if self._at_home(text) or self._unanswered or _OPINION.search(text) and not self._on_business(text) else ". ".join(x for x in (plan.note, self._hint(text, sig)) if x)
+        entry["hint"] = "" if self.fluent else plan.note if self._at_home(text) or self._unanswered or _OPINION.search(text) and not self._on_business(text) else ". ".join(x for x in (plan.note, self._hint(text, sig)) if x)
         said: list[str] = []
         async with contextlib.aclosing(self._talk(text)) as sentences:
             async for sentence in sentences:
                 self._pending.append(sentence)
                 said.append(sentence)
                 yield self.say(sentence, "llm")
-        step = self._drive(text, " ".join(said), last)
+        step = "" if self.fluent else self._drive(text, " ".join(said), last)
+        if self.fluent:
+            self._after(" ".join(said))                       # המודל שאל איך קוראים לו, או לאיזה מספר לחזור
         if step:
             self._pending.append(step)
             yield self.say(step, "scripted")
@@ -688,13 +697,13 @@ class FreeConversation(Conversation):
         note, said, words, whole = "", 0, 0, 0
         enough = self.state.asks_in_row >= 2                 # כבר שאלנו פעמיים ברצף. עכשיו תורנו לספר משהו
         hinted = bool(self.history[-1].get("hint"))
-        for _ in range(2):
+        for again in range(3 if self.fluent else 2):
             self._raw, dropped, bare = "", "", False
             # מודל שכותב לאט מהדיבור: משפט שנחתך בפסיק נתקע באמצע ומחכה להמשך. עדיף לחכות רגע ולומר אותו שלם
             slow = 0 < getattr(self.llm, "rate", 0) < SLOW
             stream = SentenceStream(fast_first=not slow, hurry=(lambda: False) if slow else self.hurry)
             self.requests["reply"] += 1
-            raw = self.llm.stream(self._ask(note), max_tokens=60 if slow else 110, temperature=0.35 if self.replies else None, stop=["\n", "[", "(", "אדם:"])
+            raw = self.llm.stream(self._ask(note), max_tokens=60 if slow else 110, temperature=0.4 + 0.25 * again if self.fluent else 0.35 if self.replies else None, stop=["\n", "[", "(", "אדם:"])
             sentences = self._sentences(self._keep(raw), stream)
             try:
                 async for piece in sentences:
@@ -704,7 +713,7 @@ class FreeConversation(Conversation):
                         bare = bare or cut != sentence
                         sentence = _LINK_WORD.sub("", cut) if bare else cut
                     asks = _asks(sentence, customer) and sentence.count('"') % 2 == 0
-                    if not re.search(r"[א-ת]", sentence) or _NOTHING.match(sentence) or self._repeats(sentence, recent) or not hinted and self._misplaced(sentence, customer) or asks and enough and said and not _WANTS.search(sentence):
+                    if not re.search(r"[א-ת]", sentence) or _NOTHING.match(sentence) or self._repeats(sentence, recent) or not hinted and self._misplaced(sentence, customer) or not self.fluent and asks and enough and said and not _WANTS.search(sentence):
                         continue
                     if len(re.sub(r"\D", "", spoken_digits(sentence))) >= 6 or _UNTRUE.search(sentence) or _TEAM.search(sentence) and (_OPINION.search(customer) or self._at_home(customer) or not (_PRODUCT.search(customer) or _SERVICE.search(customer))):
                         log.info("נחסם: מספר, נתון שהומצא או הצוות בפטפוט: %s", sentence)
@@ -732,6 +741,10 @@ class FreeConversation(Conversation):
                     whole += sentence[-1] in ".!?"
                     yield sentence
                     # שני משפטים, ודי. שאלה קצרצרה בהתחלה ("תמנון?") היא רק פתיחה
+                    if self.fluent:
+                        if words >= 26 and sentence[-1] in ".!?":
+                            return
+                        continue
                     if asks and words >= 4 or self._at_home(customer) and words >= 3 and sentence[-1] in ".!?" or whole >= (1 if slow else 2) and words >= 9 or words >= 36 and sentence[-1] in ".!?":
                         return
             except LLMError as e:
@@ -800,6 +813,43 @@ class FreeConversation(Conversation):
 
     def _find(self, text: str, last: str = "", skip: str = "") -> tuple[Reply, float] | None:
         return self.replies.find(text, last, skip, self._fits(self.director.said[-1] if self.director.said else text))
+
+    def _plain(self, text: str, sig: set[str], masked: bool, last: str) -> Plan | None:
+        """מה שלא משאירים למודל: שם ומספר טלפון, סכנה, בקשה לא להתקשר, והעובדות על דניאל. כל השאר הוא שיחה, והיא שלו."""
+        s, d = self.state, self.director
+        self._catch_name(text)
+        s.gender = s.gender or name_gender(s.name if not s.tries.get("them") else None)
+        if masked:
+            return Plan(scripted=d.line("card_details"))
+        if not s.trade and not _OTHERS.search(text) and (_BUSINESS.search(text) or _OWNER.search(text) or _ASKED_SHOP.search(last)) and (trade := self.ideas.trade(_TAKEN_BACK.sub("", text))):
+            s.trade = trade.name
+        if s.waiting or find_phone(text) or self._half or partial_digits(text) >= 6 or _MY_NUMBER.search(text) or _GAVE.search(text):
+            words = len(text.split())
+            asks = "?" in text or bool(_ASKS.search(text)) or _REFUSES.search(text)
+            if find_phone(text) or self._half or s.waiting == "phone_ok" or not asks and words <= 8 or partial_digits(text) >= 6 or _MY_NUMBER.search(text) or _GAVE.search(text):
+                if plan := self._decide(text, sig, masked):
+                    return plan
+        if plan := self._harm(text):
+            return plan
+        if len(text.split()) <= 14 and not (NOT_ME.search(text) and harm(text)) and (danger := d._danger(text, sig)):
+            return danger
+        if "opt_out" in sig and _QUOTED.search(text) and not _LEAVE_ME.search(text):
+            sig.discard("opt_out")
+        if "voicemail" in sig and s.turn <= 1 and _MACHINE.search(text) or "opt_out" in sig or "wrong_number" in sig and s.turn <= 3:
+            return d._must(text, sig & {"voicemail", "opt_out", "wrong_number"} - (set() if s.turn <= 1 and _MACHINE.search(text) else {"voicemail"}))
+        if _LEAVE_ME.search(text):
+            return d._opt_out()
+        if "hold" in sig:
+            return Plan(scripted=d.line("hold"), wait=45.0)
+        if s.phone and s.phone_confirmed and _NOTED.search(text) and len(text.split()) <= 8 or _DEAL.search(text) and len(text.split()) <= 7 and not s.phone:
+            return self._decide(text, sig, masked)
+        r, sure = self._topic or (None, 0)
+        if r and (r.do != "chat" and sure >= (0.6 if r.do == "ready" else FACT)) and not s.tries.get(r.used) and (plan := self._heart(text, last)):
+            return plan                                      # מחיר, הקלטה, מי עומד מאחוריו: עובדות, ולא שיחה
+        if self._close and self._close[1] >= EXACT and not s.tries.get("wrote") and (plan := self._written(text, sig)):
+            s.tries["wrote"] = s.turn
+            return plan
+        return None
 
     def _shop_now(self, text: str) -> Plan | None:
         """"אבא אוהב אותה. טוב, יש לי עסק להגברה ובמות": סיפר על הבית, ועכשיו אמר מה הוא עושה. זה גובר על הכול, ועל זה עונים."""
@@ -2070,9 +2120,11 @@ def _aloud(phone: str) -> str:
     return ", ".join(spell_digits(g) for g in groups)
 
 
-def talk_prompt(b: Business) -> str:
-    """ההנחיות הקבועות, מתוך talk.txt של העסק."""
+def talk_prompt(b: Business, trained: bool = False) -> str:
+    """ההנחיות הקבועות, מתוך talk.txt של העסק. מודל שאומן על השיחות של הסוכן צריך רק שורה אחת, זו שראה באימון."""
     folder = Path(b.path or ".")
+    if trained:
+        return (folder / "voice.txt").read_text(encoding="utf-8").strip()
     shown = folder / "examples.txt"
     text = (folder / "talk.txt").read_text(encoding="utf-8").strip()
     if shown.exists():

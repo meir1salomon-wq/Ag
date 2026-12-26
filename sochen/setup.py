@@ -28,7 +28,7 @@ import httpx
 from . import cores
 from .brain import meaning, wiki
 from .config import Config
-from .engine import tune
+from .engine import tune, voice_of
 from .machine import Choice, Machine, choose, detect
 from .shrink import shrink
 
@@ -378,7 +378,7 @@ async def measure(llm: Any, stt: Any, mouth: Any, business: Any) -> Speed:
         await mouth.say(f"בדקתי, וזה מסתדר. מתחילים ב-{time.localtime().tm_min + 61} שקלים.", mouth.engine.voices()[0])
         out.speak = round(time.perf_counter() - t, 2)
     if llm:
-        system = talk_prompt(business) if business.free else system_prompt(business)
+        system = talk_prompt(business, bool(getattr(llm, "voice", None))) if business.free else system_prompt(business)
         await llm.read(system)
         talk = [{"role": "system", "content": system}, {"role": "user", "content": _TEST}]
         await llm.warm(talk)
@@ -602,7 +602,7 @@ class Setup:
         await self._tune(step)
         self.speed = await check()
         small = self.cfg.llm.kind == "builtin" and BRAINS["e2b"].proof in self.cfg.llm.model
-        if small and self.choice.bigger and not self.model and self.speed.rate >= FAST and self.machine.free > BRAINS["e4b"].size + 3:
+        if small and self.choice.bigger and not self.model and not voice_of(self.cfg.path(self.cfg.llm.model), self.cfg.businesses) and self.speed.rate >= FAST and self.machine.free > BRAINS["e4b"].size + 3:
             step.note = "המחשב מהיר, אז מוריד גם את המודל החכם יותר"
             self.tell()
             before, was = self.cfg.llm.model, self.speed
