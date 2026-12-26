@@ -88,6 +88,7 @@ class Reply:
     after: re.Pattern | None = None        # רק אם זה מה שדניאל שאל עכשיו
     about: re.Pattern | None = None        # תשובה על דבר מסוים: "תל אביב" ו"ברצלונה" קרובות במשמעות, והתשובה לא
     used: str = field(default="")
+    do: str = ""                           # core.txt: מה עושים חוץ מלענות
 
 
 def _about(words: str) -> re.Pattern:
@@ -104,11 +105,13 @@ def read(file: Path) -> list[Reply]:
                 r.asks += [x.strip() for x in line[1:].split("/") if x.strip()]
             elif line[0] == "@":
                 r.after = re.compile(line[1:].strip())
+            elif line[0] == "=":
+                r.do = line[1:].strip()
             elif line[0] == "!":
                 r.about = _about(line[1:].strip())
             elif line[0] != "#":
                 r.say.append(line)
-        if r.asks and r.say:
+        if r.asks and (r.say or r.do):
             r.used = f"reply:{r.asks[0][:40]}"
             out.append(r)
     return out
@@ -138,14 +141,21 @@ SAID_IT = 0.05
 class Replies:
     """מאגר התשובות של עסק אחד."""
 
-    def __init__(self, replies: list[Reply], meaning: Meaning, saved: Path | None = None):
+    def __init__(self, replies: list[Reply], meaning: Meaning, saved: Path | None = None, core: Sequence[Reply] = ()):
         """``saved``: הנקודות של המשפטים במאגר. מחשבים אותן פעם אחת, כי במחשב חלש זה לוקח דקה."""
         self.replies, self.meaning = replies, meaning
         self._which = np.repeat(np.arange(len(replies)), [len(r.asks) for r in replies])
-        points = _saved([a for r in replies for a in r.asks], meaning, saved)
+        self.core = list(core)                               # מה שכולם שואלים על הסוכן עצמו. הרבה ניסוחים לכל נושא
+        self._topic = np.repeat(np.arange(len(self.core)), [len(r.asks) for r in self.core])
+        points = _saved([a for r in (*replies, *self.core) for a in r.asks], meaning, saved)
+        points, heart = points[:len(self._which)], points[len(self._which):]
+        self._seen: dict[str, np.ndarray] = {}
         self._whom = np.array([_whom(a) for r in replies for a in r.asks])
         self._middle = points.mean(0)                        # מה שמשותף לכל המשפטים לא אומר כלום, אז מורידים אותו
         self._points = self._center(points)
+        self._heart = self._center(heart) if len(heart) else heart
+        for r in self.core:
+            r.used = f"core:{r.asks[0][:40]}"
 
     def _center(self, v: np.ndarray) -> np.ndarray:
         v = v - self._middle
@@ -153,13 +163,43 @@ class Replies:
 
     def vectors(self, texts: list[str]) -> np.ndarray:
         """משפטים כנקודות באותו מרחב של המאגר. מכפלה של שתיים היא כמה הן קרובות."""
-        return self._center(self.meaning(texts))
+        if len(self._seen) > 200:
+            self._seen = {}
+        seen = self._seen
+        for t in texts:
+            if t not in seen:
+                seen[t] = self.meaning([t])[0]
+        return self._center(np.array([seen[t] for t in texts]))
+
+    def topic(self, text: str, weak: bool = False) -> tuple[Reply, float] | None:
+        """הנושא שהוא שאל עליו, אם זה אחד מאלה שכולם שואלים. כל נושא נמדד לפי שלושת הניסוחים הקרובים ולא לפי אחד,
+        ורק נושא שבולט מעל כל האחרים נבחר: משפט אחד דומה במקרה, שלושה לא. ``weak``: עדיף על "אני לא יודע"."""
+        text = re.sub(r",? או שאני [א-ת]+[.!]*$", "", text)      # "תגיד לי מי החברה או שאני מנתקת"
+        parts = [p for p in re.split(r"(?<=[.?!,])\s+", text) if len(p.split()) >= 2]
+        asked = [text, *(parts if len(parts) > 1 else ())]
+        if not self.core or not text.strip():
+            return None
+        near = self.vectors(asked) @ self._heart.T
+        score = np.empty((len(asked), len(self.core)))
+        for k in range(len(self.core)):
+            best = np.sort(near[:, self._topic == k], axis=1)[:, ::-1]
+            score[:, k] = (best[:, 0] + best[:, :3].mean(1)) / 2
+        asks = any("?" in p for p in parts)
+        for i, p in enumerate(asked):
+            score[i] -= 0.03 * bool(i) + 0.1 * bool(i and asks and "?" not in p)      # "אתה בחור טוב. יש לך אבא ואמא?": עונים על השאלה
+        flat = score.max(0)
+        if score.shape[1] < 2:
+            return None
+        first, second = np.argsort(-flat)[:2]
+        sure, clear = float(flat[first]), float(flat[first] - flat[second])
+        clear += 0.07 * (self.core[first].do == self.core[second].do == "chat")      # שני נושאים קרובים של פטפוט: שניהם בסדר
+        return (self.core[first], sure) if sure >= 0.62 and clear >= 0.07 or sure >= 0.54 and clear >= 0.13 or weak and sure >= 0.44 and clear >= 0.04 else None
 
     def find(self, text: str, last: str = "", skip: str = "") -> tuple[Reply, float] | None:
         """התשובה הקרובה ביותר, וכמה היא קרובה. באמירה ארוכה בודקים גם כל חלק ממנה, כי השאלה היא בדרך כלל בסוף."""
         parts = [p for p in _PARTS.split(text) if len(p.split()) >= 3]
         asked = [text, *(parts if len(parts) > 1 else ())]
-        near = self._center(self.meaning(asked)) @ self._points.T
+        near = self.vectors(asked) @ self._points.T
         near[1:] -= 0.04                                     # חלק של משפט פחות בטוח מהמשפט כולו
         if len(parts) > 1 and "?" in parts[-1]:              # השאלה היא מה שמחכה לתשובה, ומה שלפניה הוא רק הרקע
             near[[i for i, p in enumerate(asked) if i and "?" not in p]] -= 0.06
@@ -181,4 +221,4 @@ class Replies:
 def replies(folder: Path, meaning: Meaning) -> Replies | None:
     """מאגר התשובות של עסק, אם יש לו כזה."""
     found = read(folder / "replies.txt")
-    return Replies(found, meaning, folder / "replies.npz") if found else None
+    return Replies(found, meaning, folder / "replies.npz", read(folder / "core.txt")) if found else None

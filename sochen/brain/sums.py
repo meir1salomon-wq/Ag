@@ -69,6 +69,9 @@ def _clients(n: int) -> str:
     return f"{n} לקוחות" if n > 1 else "לקוח אחד"
 
 
+_NOT_CALLS = rx(r"מגיל|גיל|נכדים|ילדים|בנים|בנות|מילים|(?:עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים) שנ(?:ה|ים)|נשוי|נשואה|בגיל")
+
+
 def reckon(text: str, last: str, s: State) -> str:
     """המשפט הבא בחשבון, או ריק אם לא נאמר עכשיו מספר ששייך אליו. ``last`` הוא מה שהסוכן אמר לפני כן."""
     text = re.sub(r"^[^?]{0,25}\?\s+(?=\S)", "", text) if _LOST_ASKED.search(last) or _WORTH_ASKED.search(last) else text      # "לפני חג? עשרים"
@@ -78,6 +81,8 @@ def reckon(text: str, last: str, s: State) -> str:
         s.tries["lost_at"] = s.turn
     if ASKS_TOTAL.search(text) and (total := s.tries.get("total")):
         return f"בערך {total:,} ₪ בחודש. ובשנה זה כבר {total * 12:,}. זה מה שהולך לאיבוד, לפי המספרים שלך. {_next(s)}"
+    if _LOST_ASKED.search(last) and _NOT_CALLS.search(text):      # "אני אוהד מגיל שש", "יש לי שישה נכדים"
+        return ""
     if _UNSURE.search(text):                                 # "אני לא יודע אם אני מפסיד": אין כאן מספר, ולא עושים ממנו חשבון
         return ""
     if s.trade and "total" not in s.tries and "?" not in text and _MONEY.search(text) and (big := next((n for n in reversed(number_words(text)) if BIG <= n <= 1_000_000), 0)) and not find_phone(text) and (HEDGED.search(text) or _LOST_ASKED.search(last)):

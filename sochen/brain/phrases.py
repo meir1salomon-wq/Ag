@@ -110,7 +110,7 @@ def ready_lines(b: Business) -> list[Phrase]:
                 if "$notice" in x:                           # משפט קצר מתחבר לשכנו בהקראה, אז מקליטים אותם גם יחד
                     yield from ((x.replace("$notice", n), 1) for n in LINES[k.replace("greeting", "notice")])
         yield from ((x, 1) for x in (*STAGE_LINES, *FREE_LINES))
-        yield from ((x, 1) for r in read(Path(b.path or ".") / "replies.txt") for x in r.say)
+        yield from ((x, 1) for name in ("replies.txt", "core.txt") for r in read(Path(b.path or ".") / name) for x in r.say)
         yield from ((x, 1) for x in Ideas.load(Path(b.path or ".") / "hints.yaml").lines())
     return _phrases(b, lines(), said_to=lambda t, who: gender.adapt(colloquial(t), who or MASC))
 
