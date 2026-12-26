@@ -32,7 +32,7 @@ from .business import Business, fill
 from .conversation import _CARD, _LABEL, _SUMMARY, Conversation, Say, _asks
 from .ideas import _THERE, Ideas
 from .llm import LLMError
-from .meaning import SURE, Replies, Reply
+from .meaning import REMEMBER, SURE, Replies, Reply
 from .harm import CALMED, CASES, HARM_LINES, NOT_ME, harm
 from .plan import Plan
 from .mirror import MIRROR_LINES, STRONG, facts, mirror
@@ -123,6 +123,7 @@ _MACHINE = rx(r"הגעתם|השאירו|השאר|(?:ה)?(?:צליל|צפצוף|�
 _WHAT_SAID = rx(r"מה (?:אתה |את )?(?:אמרת|אמרת לי)(?=[ .!?]*$|[.,!?])|(?:תחזור|תחזרי)(?: על זה)?(?=[ .!?]*$)|תגידי? (?:את זה )?שוב(?=[ .!?]*$)")
 _AFRESH = rx(r"(?:תנסה|תנסי|ננסה|נתחיל|תתחיל|בוא ננסה)(?: את זה)? (?:עוד פעם|שוב|מהתחלה|מחדש)")
 _BE_THE_SHOP = rx(r"ת(?:היה|היי) (?:אתה|את) ה?[א-ת]+(?: שלי)?")
+_REMEMBER = rx(r"(?:אתה |את )?(?:זוכרת?|זכרת) (?:מה|על מה|את מה|ש)[^?]{0,12}(?:אמרתי|סיפרתי|דיברנו)|מה (?:אמרתי|סיפרתי) לך (?:קודם|בהתחלה|על)")
 _SAY_MY_PRICE = rx(r"(?:להגיד|לומר|תגידי?|תאמרי?|אומרת?) (?:ל(?:הם|ו|ה|לקוחות|לקוח|אנשים))(?: [א-ת]+)? (?:כמה (?:זה )?עול(?:ה|ים)|(?:את )?המחיר(?:ים)?)")
 _CANT_ANSWER = rx(r"ו?(?:אני )?לא (?:עונה|מספיקה? לענות|יכולה? לענות)")
 _HEAVY = rx(r"קשה לי|עזבו|מדאיג|עצוב|לבד|חולה|נפטר(?:ה)?|פוטרתי|בוכה")
@@ -783,6 +784,8 @@ class FreeConversation(Conversation):
             return plan
         elif len(text.split()) <= 14 and not (NOT_ME.search(text) and harm(text)) and not (_CALL_ME.search(text) and any(k.startswith("harm:") for k in s.tries)) and (danger := d._danger(text, sig)):
             return danger
+        if told := self._follow(text, sig, said):
+            return Plan(scripted=told)
         if (lesson := self._their_words(text, said)):
             return lesson
         if plan := self._heart(text, said):
@@ -895,7 +898,7 @@ class FreeConversation(Conversation):
             return None
         if s.waiting == "name" and not s.name and (first := re.split(r"[.,!?]", text)[0].strip()) and first in KNOWN - _ALSO_THINGS - {"יפה"} and r.do != "ready":
             s.name, s.waiting = first, "phone"               # "מיכל. אבל רגע, כמה זה עולה?"
-        if r.do != "ready" and self._close and self._close[1] >= max(SAME, sure + 0.06):      # יש תשובה שנכתבה בדיוק על זה
+        if r.do != "ready" and self._close and self._close[1] >= max(SAME, sure + (0.15 if r.more else 0.06)):      # יש תשובה שנכתבה בדיוק על זה
             return self._written(text, set())
         if _HURT.search(text) or _LATE.search(text) or _DIED.search(text) or _GRAVE.search(text) and r.do == "chat":
             return None
@@ -916,6 +919,8 @@ class FreeConversation(Conversation):
         while r.do == "chat" and n < len(r.say) and any(self.polish(r.say[n]) in m["content"] for m in self.history if m["role"] == "assistant"):
             n += 1                                           # אותה בדיחה כבר סופרה, גם אם ממקום אחר
         s.tries[r.used] = n + 1
+        if r.more:
+            s.tries[f"in:{r.used}"] = s.turn                 # מכאן השיחה היא על זה, עד שהוא עובר לדבר אחר
         told = r.say[min(n, len(r.say) - 1)]
         if r.do == "chat":
             s.tries["human"] = s.turn
@@ -930,6 +935,53 @@ class FreeConversation(Conversation):
             told = f"{' '.join(asks[:-1] if asks[-1].endswith('?') and len(asks) > 1 else asks)} {'ואיך קוראים לך?' if s.waiting == 'name' else 'ולאיזה מספר לחזור אליך?'}"
         self._after(told)
         return Plan(scripted=self.polish(told))
+
+    def _talked(self) -> list[Reply]:
+        """הנושאים שדיברנו עליהם, מהאחרון לראשון."""
+        t = self.state.tries
+        return sorted((r for r in (self.replies.core if self.replies else ()) if f"in:{r.used}" in t), key=lambda r: -t[f"in:{r.used}"])
+
+    def _follow(self, text: str, sig: set[str], said: str) -> str:
+        """ממשיכים את הנושא שהתחלנו. "נועה קוראים לה" אחרי שסיפר שהקטנה לא נותנת לישון זה עדיין אותה שיחה,
+        ו"היא טובה, שמונה שנים איתי" אחרי "יש לי מזכירה" זו עדיין אותה התנגדות."""
+        s, talked = self.state, self._talked()
+        if _REMEMBER.search(text) and (facts := [r.fact for r in talked if r.fact][:2]):
+            return self.polish(f"בטח. {' '.join(map(REMEMBER.format, facts))}")
+        if not talked or s.waiting or self._half or find_phone(text) or sig & {"ask_bot", "opt_out", "hold", "wrong_number"} or _HURT.search(text) or _LATE.search(text) or _DIED.search(text) or _WHAT_SAID.search(text) or _CALL_ME.search(text):
+            return ""
+        r, topic = talked[0], self._topic
+        if s.tries[f"in:{r.used}"] < s.turn - 2 or number_words(text) and (_LOST_ASKED.search(said) or _WORTH_ASKED.search(said)):
+            return ""
+        other = topic and topic[0] is not r and topic[1] >= (0.72 if topic[0].do == "chat" else 0.62)
+        if other or self._close and self._close[1] >= 0.8 and "?" in text:
+            return ""
+        told = ""
+        for i, (rule, line) in enumerate(r.more):
+            if rule.search(text) and not s.tries.get(f"+{i}:{r.used}"):
+                s.tries[f"+{i}:{r.used}"], told = 1, line
+                break
+        if not told:
+            shop = _BUSINESS.search(text) or _OWNER.search(text) or not s.trade and self.ideas.trade(text)
+            if topic or shop or "?" in text or len(text.split()) > 16 or _ASKS.search(text) or _NOT_THAT.search(text) or _REFUSES.search(text) or _TO_HIM.search(text) or self._close and self._close[1] >= 0.62:
+                return ""
+            n = s.tries.get(f"on:{r.used}", 0)
+            if r.back and not s.phone and s.tries.get(f"deep:{r.used}", 0) >= 2 and s.tries.get("back", -9) < s.turn - 5:
+                s.tries["back"], told = s.turn, r.back
+                s.tries.pop(f"in:{r.used}")                  # חזרנו לעסק. מה שהוא עונה עכשיו הוא על העסק
+                s.tries[f"in:{r.used}"] = s.turn - 9
+            elif n < len(r.on):
+                s.tries[f"on:{r.used}"], told = n + 1, r.on[n]
+        if not told:
+            return ""
+        if told != r.back:
+            s.tries[f"in:{r.used}"], s.tries[f"deep:{r.used}"] = s.turn, s.tries.get(f"deep:{r.used}", 0) + 1
+        if r.do == "chat":
+            s.tries["human"] = s.turn
+        self._after(told)
+        return self.polish(told)
+
+    def _wish(self) -> str:
+        return next((r.wish for r in self._talked() if r.wish), "")
 
     def _their_words(self, text: str, said: str) -> Plan | None:
         """הוא אמר מה הוא עונה ללקוחות. זה החלק הכי חשוב בשיחה, אז מראים ששמענו ושככה זה ייענה."""
@@ -1279,11 +1331,13 @@ class FreeConversation(Conversation):
         if s.waiting == "phone_ok":                          # "נכון. ביי"
             s.phone_confirmed, s.callback_ok, s.waiting = True, True, None
         if s.phone:
-            return self.polish(f"תודה{f', {self._you()}' if self._you() else ''}. הכול רשום, והצוות חוזר אליך. {'לילה' if 'לילה טוב' in last else 'יום'} טוב!")
+            return self.polish(f"תודה{f', {self._you()}' if self._you() else ''}. הכול רשום, והצוות חוזר אליך. {self._wish()} {'לילה' if 'לילה טוב' in last else 'יום'} טוב!")
         if "לילה טוב" in last and not s.phone:
             return self.polish("לילה טוב, ותודה על השיחה.")
         if self._sad(last):                                  # לא נפרדים ממי שסיפר על מוות במשפט מכירה
             return self.polish(CALM_BYE)
+        if wish := self._wish():
+            return self.polish(f"היה נעים לדבר איתך. {wish} יום טוב!")
         return self.polish(FAREWELL[0] if s.trade or s.turn <= 3 else FAREWELL[1])
 
     def _drive(self, text: str, said: str, last: str) -> str:

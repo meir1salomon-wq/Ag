@@ -81,6 +81,9 @@ def _bare(text: str) -> str:
     return re.sub(r"[?!.,]+\s*$", "", " ".join(text.split()))
 
 
+REMEMBER = "סיפרת לי ש{}."
+
+
 @dataclass
 class Reply:
     asks: list[str]
@@ -89,11 +92,26 @@ class Reply:
     about: re.Pattern | None = None        # תשובה על דבר מסוים: "תל אביב" ו"ברצלונה" קרובות במשמעות, והתשובה לא
     used: str = field(default="")
     do: str = ""                           # core.txt: מה עושים חוץ מלענות
+    more: list[tuple[re.Pattern, str]] = field(default_factory=list)      # core.txt: "+ מה הוא עונה : מה אומרים". השיחה נמשכת על אותו נושא
+    on: list[str] = field(default_factory=list)       # "*": המשך שמתאים כמעט לכל תשובה
+    back: str = ""                         # "~": חזרה לעסק דרך מה שהוא סיפר
+    fact: str = ""                         # "<": מה זוכרים ממנו
+    wish: str = ""                         # "&": מה מאחלים לו בפרידה
+
+    @property
+    def lines(self) -> list[str]:
+        """כל מה שהוא עשוי לומר מכאן, לפי משפטים שמוקלטים מראש."""
+        return [*self.say, *(x for _, x in self.more), *self.on, *filter(None, (self.back, self.wish, self.fact and REMEMBER.format(self.fact)))]
 
 
 def _about(words: str) -> re.Pattern:
     """המילה חייבת להתחיל בתחילת מילה, אולי אחרי אות שימוש או אות של פועל: ``מת`` לא נמצאת בתוך "התעלמת"."""
     return re.compile(words if words.startswith("^") else rf"(?<![א-ת])[ובלכמהשתינא]{{0,3}}(?:{words})")
+
+
+def _answer(words: str) -> re.Pattern:
+    """מה הוא עונה באמצע נושא: מילים שלמות, עם אות שימוש לפניהן או סיומת של נקבה ורבים. "לא מפחד" זה לא "מפחד"."""
+    return re.compile(rf"(?<![א-ת])(?<!לא )(?<!בלי )[ובלכמהש]{{0,2}}(?:{words})(?:ת|ה|ים|ות|י)?(?![א-ת])")
 
 
 def read(file: Path) -> list[Reply]:
@@ -109,6 +127,13 @@ def read(file: Path) -> list[Reply]:
                 r.do = line[1:].strip()
             elif line[0] == "!":
                 r.about = _about(line[1:].strip())
+            elif line[0] == "+":
+                rule, told = line[1:].split(" : ", 1)
+                r.more.append((_answer(rule.strip()), told.strip()))
+            elif line[0] == "*":
+                r.on.append(line[1:].strip())
+            elif line[0] in "~<&":
+                setattr(r, {"~": "back", "<": "fact", "&": "wish"}[line[0]], line[1:].strip())
             elif line[0] != "#":
                 r.say.append(line)
         if r.asks and (r.say or r.do):
