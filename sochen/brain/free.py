@@ -243,7 +243,7 @@ class FreeConversation(Conversation):
     @property
     def fluent(self) -> bool:
         """המודל למד לדבר כמו דניאל, והמחשב מספיק מהיר. אז הוא מנהל את השיחה, ומהכתוב מראש נשאר רק מה שחייב להיות מדויק."""
-        return bool(self.replies and getattr(self.llm, "voice", None) and not 0 < getattr(self.llm, "rate", 0) < CRAWL)
+        return bool(self.replies and getattr(self.llm, "voice", None) and self.b.path and (Path(self.b.path) / "voice.txt").is_file() and not 0 < getattr(self.llm, "rate", 0) < CRAWL)
 
     def _messages(self, note: str = "") -> list[dict]:
         # רק מה שנאמר עכשיו ומשפט אחד לפניו. מודל קטן לא מרוויח משיחה ארוכה, ובמחשב חלש כל תור ישן עולה בהמתנה
@@ -705,7 +705,7 @@ class FreeConversation(Conversation):
             slow = 0 < getattr(self.llm, "rate", 0) < SLOW
             stream = SentenceStream(fast_first=not slow, hurry=(lambda: False) if slow else self.hurry)
             self.requests["reply"] += 1
-            raw = self.llm.stream(self._ask(note), max_tokens=60 if slow else 110, temperature=0.4 + 0.25 * again if self.fluent else 0.35 if self.replies else None, stop=["\n", "[", "(", "אדם:"])
+            raw = self.llm.stream(self._ask(note), max_tokens=60 if slow else 110, temperature=0.15 + 0.35 * again if self.fluent else 0.35 if self.replies else None, stop=["\n", "[", "(", "אדם:"])
             sentences = self._sentences(self._keep(raw), stream)
             try:
                 async for piece in sentences:
@@ -2127,7 +2127,7 @@ def _aloud(phone: str) -> str:
 def talk_prompt(b: Business, trained: bool = False) -> str:
     """ההנחיות הקבועות, מתוך talk.txt של העסק. מודל שאומן על השיחות של הסוכן צריך רק שורה אחת, זו שראה באימון."""
     folder = Path(b.path or ".")
-    if trained:
+    if trained and (folder / "voice.txt").is_file():
         return (folder / "voice.txt").read_text(encoding="utf-8").strip()
     shown = folder / "examples.txt"
     text = (folder / "talk.txt").read_text(encoding="utf-8").strip()

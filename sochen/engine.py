@@ -27,6 +27,10 @@ _HEBREW = r"root ::= [^\u00C0-\u024F\u0370-\u052F\u0600-\u06FF\u0900-\u0E7F\u304
 log = logging.getLogger("sochen.engine")
 
 
+# כמה מהתוספת מפעילים. במלוא העוצמה הוא שנון ומאבד את החוט. בשישים אחוז הוא גם נשמע כמו דניאל וגם עונה לעניין
+HIS_SHARE = 0.6
+
+
 def voice_of(model: Path, businesses: Path) -> Path | None:
     """התוספת של העסק שמדבר חופשי, אם היא נעשתה על המודל הזה. על מודל אחר היא סתם רעש."""
     if "e2b" not in model.name.lower():
@@ -126,13 +130,14 @@ class LocalLLM(LLM):
         super().__init__("http://127.0.0.1", engine.model.stem, "openai", temperature, engine.context, economy=economy)
         self.engine = engine
         self.voice = engine.voice
+        self._as_him = (self.voice.with_suffix(".txt").read_text(encoding="utf-8").strip() if self.voice else "")
 
     def _body(self, *a) -> tuple[str, dict]:
         path, body = super()._body(*a)
         if "response_format" not in body:                    # מודל קטן מחליק לפעמים באמצע מילה לערבית או לרוסית. כאן זה פשוט לא אפשרי
             body["grammar"] = _HEBREW
-        if self.voice and (a[3] or not a[5]):               # סיכום ושליפת פרטים הם עבודה של המודל הרגיל, בלי האופי
-            body["lora"] = [{"id": 0, "scale": 0.0}]
+        if self.voice:                                      # האופי הוא רק שלו. סיכומים, שליפת פרטים ועסקים אחרים מקבלים את המודל הרגיל
+            body["lora"] = [{"id": 0, "scale": HIS_SHARE if a[0][0]["content"] == self._as_him else 0.0}]
         return path, body
 
     async def start(self) -> bool:
@@ -194,7 +199,7 @@ def serve(settings: dict) -> None:
     p.cpuparams.poll = p.cpuparams_batch.poll = 0            # לא שורפים מעבד בזמן שהאדם מדבר
     p.swa_full, p.cache_ram_mib, p.enable_reasoning = True, 384, 0
     if settings.get("voice"):                                # התוספת שמלמדת את המודל לדבר כמו הסוכן. בלי אימון הוא כללי וקר
-        p.lora_adapters = [x.CommonAdapterLoraInfo(settings["voice"], 1.0)]
+        p.lora_adapters = [x.CommonAdapterLoraInfo(settings["voice"], HIS_SHARE)]
     p.slot_save_path = str(Path(settings["model"]).parent) + os.sep
     server = x.Server(p)
     print("ready", server.listening_address, flush=True)

@@ -145,3 +145,14 @@ def test_the_addition_is_only_for_the_model_it_was_made_on(tmp_path):
     (tmp_path / "daniel" / "voice.gguf").write_bytes(b"x")
     assert voice_of(Path("gemma-4-E2B-it.gguf"), tmp_path) == tmp_path / "daniel" / "voice.gguf"
     assert voice_of(Path("gemma-4-E4B-it.gguf"), tmp_path) is None
+
+
+def test_his_character_stays_with_him(tmp_path):
+    from sochen.engine import HIS_SHARE, Engine, LocalLLM
+    (tmp_path / "voice.gguf").write_bytes(b"x")
+    (tmp_path / "voice.txt").write_text("אתה דניאל.", "utf-8")
+    llm = LocalLLM(Engine(tmp_path / "gemma-E2B.gguf", voice=tmp_path / "voice.gguf"))
+
+    def share(system, schema=None):
+        return llm._body([{"role": "system", "content": system}, {"role": "user", "content": "היי"}], 50, 0.2, schema, None, True)[1]["lora"][0]["scale"]
+    assert share("אתה דניאל.") == HIS_SHARE and share("לסכם את השיחה") == share("עסק אחר") == 0
