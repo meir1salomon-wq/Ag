@@ -49,6 +49,7 @@ _TOO_MUCH = rx(r"חי(?:ה)? בסרט|הגזמת|מופרך|דמיוני|לא ה
 
 # "חמש שש, אבל רובם סתם שואלים אם מוכן": אלה לא לקוחות שאבדו, וחשבון של כסף כאן רק מרגיז
 HEDGED = rx(r"אבל (?!גם)|רובם|רובן|חלקם|חצי (?:זה|מהם|מהן|ספקים)|לא כל(?:ם|ן)?|אי אפשר|סתם שואלים|קבועים|קבועות|כבר לקוחות|ספקים|בוכה|בוכים|בלי לראות")
+_UNSURE = rx(r"לא (?:יודעת?|בטוחה?) (?:אם|ש[א-ת]+)|מי אמר(?: ש[א-ת]+)?|אין לי מושג")
 CORRECTS = re.compile(f"{_REDO.pattern}|{_TOO_MUCH.pattern}")
 _TAIL = re.compile(r"^[^?]{0,40}\? *(?=\S)")
 _MINUS = re.compile(r"[,. ]*לא (?:ביום|בחודש|בשבוע|שקל)|^[^?]*\? *")
@@ -57,7 +58,7 @@ _MINUS = re.compile(r"[,. ]*לא (?:ביום|בחודש|בשבוע|שקל)|^[^?]
 def _count(text: str, low: float, high: float) -> float | None:
     if find_phone(text) or _NOT_COUNT.search(text) or "%" in text:
         return None
-    return next((n for n in number_words(_CLOCK.sub(" ", _NO_SUM.sub(" ", re.sub(r"(?<![א-ת])(?:אף|כל) אח[דת]", " ", text)))) if low <= n <= high), None)
+    return next((n for n in number_words(_CLOCK.sub(" ", _NO_SUM.sub(" ", re.sub(r"(?<![א-ת])[ובלמ]?(?:אף|כל) אח[דת]", " ", text)))) if low <= n <= high), None)
 
 
 def _every(text: str) -> tuple[int, str]:
@@ -70,10 +71,19 @@ def _clients(n: int) -> str:
 
 def reckon(text: str, last: str, s: State) -> str:
     """המשפט הבא בחשבון, או ריק אם לא נאמר עכשיו מספר ששייך אליו. ``last`` הוא מה שהסוכן אמר לפני כן."""
+    text = re.sub(r"^[^?]{0,25}\?\s+(?=\S)", "", text) if _LOST_ASKED.search(last) or _WORTH_ASKED.search(last) else text      # "לפני חג? עשרים"
+    if _LOST_ASKED.search(last) and (m := re.search(r"(?:ביום|בשבוע) רגיל,? ([^,.]+)", text)) and _count(m[1], 1, 400):
+        text = f"{m[1]} ביום"                                # "לפני חג עשרים, ביום רגיל שתיים"
     if _LOST_ASKED.search(last):
         s.tries["lost_at"] = s.turn
     if ASKS_TOTAL.search(text) and (total := s.tries.get("total")):
         return f"בערך {total:,} ₪ בחודש. ובשנה זה כבר {total * 12:,}. זה מה שהולך לאיבוד, לפי המספרים שלך. {_next(s)}"
+    if _UNSURE.search(text):                                 # "אני לא יודע אם אני מפסיד": אין כאן מספר, ולא עושים ממנו חשבון
+        return ""
+    if s.trade and "total" not in s.tries and "?" not in text and _MONEY.search(text) and (big := next((n for n in reversed(number_words(text)) if BIG <= n <= 1_000_000), 0)) and not find_phone(text) and (HEDGED.search(text) or _LOST_ASKED.search(last)):
+        return _half(int(big), s)                            # "אולי שתיים, אבל אם זה בר מצווה זה עשרים אלף"
+    if HEDGED.search(text) and "worth" not in s.tries and "?" not in text and (_WORTH_ASKED.search(last) or _WORTH_SAID.search(text)) and _MONEY.search(text) and (worth := _count(text, 50, 1_000_000)):
+        s.tries["worth"] = int(worth)                        # "אלפיים, אבל אם זה אירוע אז יותר": את הסכום שמענו, ולא שואלים אותו שוב
     if HEDGED.search(text) and not CORRECTS.search(text) and not _LOST.search(text) and not _GONE.search(text):
         return ""
     if _LESS.search(text) and (total := s.tries.get("total")) and total >= 20:
@@ -108,7 +118,7 @@ def reckon(text: str, last: str, s: State) -> str:
         if not _LOST_ASKED.search(last) or not (worth := _count(text, 10, 1_000_000)):
             return ""
         return _half(int(worth), s)
-    if not (n := _count(text, 1, 400) or (2 if re.search(r"(?<![א-ת])פעמיים ב", text) else 0)):
+    if not (n := _count(text, 1, 400) or _count(re.split(r"[.,]", text)[0], 1, 400) or (2 if re.search(r"(?<![א-ת])פעמיים ב", text) else 0)):
         return ""
     times, word = _every(text) if _PER.search(text) and not re.fullmatch(r"[^א-ת]*(?:[א-ת]+ ){0,3}שיחות[^א-ת]*", text) else _every(re.split(r"[.!] ", last)[-1])
     month = int(n * times)
@@ -170,6 +180,8 @@ def _priced(text: str) -> bool:
 
 def _half(worth: int, s: State) -> str:
     s.tries["worth"] = worth
+    if worth >= BIG:
+        return _one(worth, s)
     return f"אז לקוח אחד שווה אצלך {worth:,} ₪, וזה כבר חצי מהחשבון. וכמה שיחות ביום נשארות בלי מענה, בערך?"
 
 
@@ -211,9 +223,20 @@ def _next(s: State) -> str:
     return "רוצה שנמשיך מפה?" if s.phone else "על איזה שם לרשום, כדי שהצוות יחזור אליך?" if not s.name else "לאיזה מספר לחזור אליך?"
 
 
+BIG = 8000
+
+
+def _one(worth: int, s: State) -> str:
+    """צילום חתונה, מכירת דירה: כל עסקה גדולה ונדירה. כפל בשיחות יוציא מספר מגוחך, ושיחה אחת מספיקה."""
+    s.tries.update(won=1, each=worth, total=worth)
+    return f"אז אצלך לא סופרים שיחות. לקוח אחד זה {worth:,} ₪, ומספיק אחד כזה שצלצל, לא נענה, והתקשר לבא בתור. {_next(s)}"
+
+
 def _bottom(won: int, worth: float, s: State) -> str:
     ask = _next(s)
     s.tries["each"] = int(worth)
+    if worth >= BIG:
+        return _one(int(worth), s)
     if won * worth > 40_000 and won > 4:                    # סכום שנשמע דמיוני לא משכנע. לוקחים ממנו רק את מה שקל להאמין לו
         s.tries["won"], s.tries["total"] = 4, int(4 * worth)
         return (f"על הנייר יוצא {int(won * worth):,} ₪ בחודש, וזה נשמע דמיוני גם לי. אז ניקח רק לקוח אחד בשבוע: זה {int(4 * worth):,} ₪ בחודש. "

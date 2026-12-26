@@ -165,7 +165,7 @@ def adapt(text: str, gender: str | None) -> str:
         w = m.group(3)
         return m.group(1) + m.group(2) + present.get(w, second.get(w, w))
     text = re.sub(rf"((?<![א-ת])ו?{pron} )(זה ש)([א-ת]+)", after_pronoun, text)
-    skip = r"(?:(?:לא|גם|עדיין|בטח|כבר|ממש|יותר|הכי|באמת|כרגע) )*"
+    skip = r"(?:(?:לא|גם|עדיין|בטח|כבר|ממש|יותר|הכי|באמת|כרגע|עוד|תמיד|רק|היית|הכי הרבה|היום) )*"
     return re.sub(rf"((?<![א-ת])(?:[ושכ]|כש|וכש|וש)?{pron} )({skip})([א-ת]+)", after_pronoun, text)
 
 

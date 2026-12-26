@@ -39,8 +39,8 @@ def test_a_list_of_customers_is_not_a_count_of_calls(text):
 
 
 def test_a_sum_nobody_would_believe_is_cut_down():
-    told = reckon("שמונת אלפים", "כמה כסף משאיר אצלך לקוח אחד, בערך?", State(trade="איטום", tries={"won": 66}))
-    assert "32,000" in told and "דמיוני" in told
+    told = reckon("חמשת אלפים", "כמה כסף משאיר אצלך לקוח אחד, בערך?", State(trade="איטום", tries={"won": 66}))
+    assert "20,000" in told and "דמיוני" in told
 
 
 @pytest.mark.parametrize("text", [

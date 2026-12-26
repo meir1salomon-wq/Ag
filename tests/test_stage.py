@@ -304,10 +304,16 @@ async def test_a_goodbye_is_not_met_with_another_question():
     assert "?" not in await say(c, "תודה, אני אחשוב על העסק. להתראות") and c.ended
 
 
-@pytest.mark.parametrize("text, worth", [("לילה עולה אלף מאתיים", 1200), ("שיפוץ ממוצע אצלי זה שמונים אלף", 80_000), ("לק ג'ל זה מאה עשרים", 120)])
+@pytest.mark.parametrize("text, worth", [("לילה עולה אלף מאתיים", 1200), ("לק ג'ל זה מאה עשרים", 120)])
 def test_a_price_he_mentions_is_half_of_the_sum(text, worth):
     s = State(trade="עסק")
     assert "חצי מהחשבון" in reckon(text, "", s) and s.tries["worth"] == worth
+
+
+def test_a_big_deal_is_not_multiplied():
+    s = State(trade="שיפוצניק")
+    told = reckon("שיפוץ ממוצע אצלי זה שמונים אלף", "", s)
+    assert "80,000" in told and "לא סופרים שיחות" in told and s.tries["total"] == 80_000
 
 
 @pytest.mark.parametrize("text", ["תן לי שתי סיבות טובות נגדך", "כמה זה עולה, מאה שקל?", "הטלפון שלי זה 0501234567"])

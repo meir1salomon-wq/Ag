@@ -90,6 +90,11 @@ class Reply:
     used: str = field(default="")
 
 
+def _about(words: str) -> re.Pattern:
+    """המילה חייבת להתחיל בתחילת מילה, אולי אחרי אות שימוש או אות של פועל: ``מת`` לא נמצאת בתוך "התעלמת"."""
+    return re.compile(words if words.startswith("^") else rf"(?<![א-ת])[ובלכמהשתינא]{{0,3}}(?:{words})")
+
+
 def read(file: Path) -> list[Reply]:
     out = []
     for block in re.split(r"\n\s*\n", file.read_text(encoding="utf-8")) if file.exists() else ():
@@ -100,7 +105,7 @@ def read(file: Path) -> list[Reply]:
             elif line[0] == "@":
                 r.after = re.compile(line[1:].strip())
             elif line[0] == "!":
-                r.about = re.compile(line[1:].strip())
+                r.about = _about(line[1:].strip())
             elif line[0] != "#":
                 r.say.append(line)
         if r.asks and r.say:
@@ -150,23 +155,25 @@ class Replies:
         """משפטים כנקודות באותו מרחב של המאגר. מכפלה של שתיים היא כמה הן קרובות."""
         return self._center(self.meaning(texts))
 
-    def find(self, text: str, last: str = "") -> tuple[Reply, float] | None:
+    def find(self, text: str, last: str = "", skip: str = "") -> tuple[Reply, float] | None:
         """התשובה הקרובה ביותר, וכמה היא קרובה. באמירה ארוכה בודקים גם כל חלק ממנה, כי השאלה היא בדרך כלל בסוף."""
         parts = [p for p in _PARTS.split(text) if len(p.split()) >= 3]
         asked = [text, *(parts if len(parts) > 1 else ())]
         near = self._center(self.meaning(asked)) @ self._points.T
         near[1:] -= 0.04                                     # חלק של משפט פחות בטוח מהמשפט כולו
+        if len(parts) > 1 and "?" in parts[-1]:              # השאלה היא מה שמחכה לתשובה, ומה שלפניה הוא רק הרקע
+            near[[i for i, p in enumerate(asked) if i and "?" not in p]] -= 0.06
         near = near.max(0)
         if whom := _whom(text):                              # "אני עייף" ו"אתה מתעייף?" קרובים במשמעות, אבל מדברים על מישהו אחר
             near[self._whom == -whom] -= 0.12
         for i, r in enumerate(self.replies):
-            if r.about and not r.about.search(text):
+            if skip and skip in r.say or r.about and not r.about.search(text):
                 near[self._which == i] = -9
             elif r.about and not r.about.pattern.startswith("^(?!"):      # המילה שהתשובה הזאת חייבת באמת נאמרה, אז היא בטוחה יותר
                 near[self._which == i] += SAID_IT
             if r.after:                                      # תשובה לשאלה שלנו: אם לא שאלנו היא לא קיימת, ואם שאלנו היא סבירה יותר
-                fits = bool(last and r.after.search(last)) and len(text.split()) <= 9
-                near[self._which == i] += (0.2 if len(text.split()) <= 4 else 0.1) if fits else -9
+                fits = bool(last and r.after.search(last)) and len(text.split()) <= 14
+                near[self._which == i] += (0.2 if len(text.split()) <= 4 else 0.1 if len(text.split()) <= 9 else 0.05) if fits else -9
         best = int(near.argmax())
         return self.replies[self._which[best]], float(near[best])
 
