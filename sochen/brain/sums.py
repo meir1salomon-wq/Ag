@@ -69,6 +69,7 @@ def _clients(n: int) -> str:
     return f"{n} לקוחות" if n > 1 else "לקוח אחד"
 
 
+_A_JOB = rx(r"(?:ל)?(?:לקוחה?|ביקור|הובלה|תור|טיפול|עבודה|הזמנה|שיעור|תיקון|קנייה|אירוע|התקנה|פגישה|ממוצעת?|עסקה|סט|צילום|תספורת|ניקוי)")
 _NOT_CALLS = rx(r"מגיל|גיל|נכדים|ילדים|בנים|בנות|מילים|(?:עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים) שנ(?:ה|ים)|נשוי|נשואה|בגיל")
 
 
@@ -106,17 +107,21 @@ def reckon(text: str, last: str, s: State) -> str:
         return f"תודה שתיקנת. {told}" if told else ""
     if _ODD.search(text) and "?" not in text and (_DAILY.search(text) or _LOST_ASKED.search(last)) and _count(text, 1, 10_000) and "won" not in s.tries:
         return "זה שבוע חריג, אז לא נכפול אותו בכל השנה. ובשבוע רגיל, כמה שיחות נשארות בלי מענה ביום, בערך?" if not s.tries.get("odd") and not s.tries.update(odd=1) else ""
+    if (every := s.tries.get("all")) and "won" not in s.tries and "?" not in text and re.search(r"(?<![א-ת])(?:ה?חצי|רוב[םן]?|שליש)(?![א-ת])", text) and len(text.split()) <= 8:
+        part, how = (every // 3, "שליש") if "שליש" in text else (every // 2, "חצי")      # "שלושים ביום", ואז "חצי אני לא עונה"
+        if part >= 1 and (told := reckon(f"{part} {'ביום' if s.tries['all_times'] == 22 else 'בשבוע' if s.tries['all_times'] == 4 else 'בחודש'}", "כמה שיחות נשארות אצלך בלי מענה ביום, בערך?", s)):
+            return told
     if told := _left(text, s) or _both(text, last, s) or _gone(text, last, s):
         return told
     if _WORTH_ASKED.search(last) and (won := s.tries.get("won")):
         return _bottom(won, worth, s) if (worth := _count(text, 10, 1_000_000)) else ""
-    said = _WORTH_ASKED.search(last) or _WORTH_SAID.search(text) or s.trade and len(text.split()) <= 9 and _PRICE_SAID.search(text) and not find_phone(text)      # "לילה עולה אלף מאתיים"
+    said = _WORTH_ASKED.search(last) or s.trade and len(text.split()) <= 6 and _A_JOB.search(text) and not _DAILY.search(text) or _WORTH_SAID.search(text) or s.trade and len(text.split()) <= 9 and _PRICE_SAID.search(text) and not find_phone(text)      # "לילה עולה אלף מאתיים"
     if said and "?" not in text and _priced(text) and "total" not in s.tries and "worth" not in s.tries and (worth := _count(text, 50, 1_000_000)):
         return _bottom(s.tries["won"], worth, s) if "won" in s.tries else _half(int(worth), s)
     if "?" in text or _WHAT_IF.match(text) or _TELL_ME.match(text):                  # "ואם נופלות חמש הזמנות ביחד?" זו שאלה, ולא תשובה שלו
         return ""
     lost = _LOST_ASKED.search(last) or _LOST.search(text) and (_CALLS.search(text) or _PER.search(text)) or _UNANSWERED.search(last) and _DAILY.search(text)
-    calls = _CALLS_ASKED.search(last) or _WHO_ANSWERS.search(last) and _PER.search(text) or s.trade and len(text.split()) <= 4 and (_DAILY.search(text) or "שיחות" in text)
+    calls = _CALLS_ASKED.search(last) or _WHO_ANSWERS.search(last) and _PER.search(text) or s.trade and len(text.split()) <= 4 and (_DAILY.search(text) or "שיחות" in text) or s.trade and len(text.split()) <= 9 and _DAILY.search(text) and "שיחות" in text
     if not (lost or calls) or len(text.split()) > 20 or "won" in s.tries:
         return ""
     if _MONEY.search(text):                                  # שאלנו כמה שיחות, והוא ענה כמה כסף. גם זה חצי מהחשבון
@@ -133,6 +138,7 @@ def reckon(text: str, last: str, s: State) -> str:
         return f"רגע, {int(n)} ביום? זה המון. ומתוכן, כמה נשארות בלי מענה?"
     many = f"{int(n)} {word}" if n > 1 else f"אחת {word}"
     if not lost:
+        s.tries["all"], s.tries["all_times"] = int(n), times
         return f"{many} זה כבר {month:,} שיחות בחודש. וכמה מהן נשארות בלי מענה, בערך?" if times > 1 else f"{month:,} שיחות בחודש, יפה. וכמה מהן נשארות בלי מענה, בערך?"
     if re.search(r"(?<![א-ת])הולכ(?:ים|ות) ל(?:מישה|מתחר|אחר)", text):      # אלה כבר הלכו. אין מה להניח שרק אחד מעשר היה סוגר
         s.tries["won"] = month

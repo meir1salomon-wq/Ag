@@ -269,3 +269,54 @@ async def test_what_his_customers_pay_is_not_what_he_pays(real):
     told = await say(c, "יש לי חנות לתיקון אופניים ואני לא מספיק לענות לטלפון.")
     assert "סליחה" not in told                                # "לא מספיק" זה לא "די, מספיק"
     assert "המחירים שלך" in await say(c, "אתה יכול להגיד ללקוחות כמה עולה תיקון.")
+
+
+# ---- שיחה שנמשכת
+
+@pytest.mark.parametrize("r", [r for r in CORE if r.more], ids=lambda r: r.asks[0])
+def test_a_subject_that_goes_on_is_well_formed(r):
+    lines = r.lines
+    assert len(lines) == len(set(lines)) and not any(re.search(r"\d|—|–|(?<![א-ת])ולכן|(?<![א-ת])לכן", x) for x in lines)
+    assert not r.fact.endswith(".") and (not r.wish or r.wish.endswith(".")) and all(sum(x.count(c) for c in "?") <= 2 for x in lines)
+
+
+async def talked(real, *said: str) -> list[str]:
+    c = talk(replies=real)
+    return [await say(c, x) for x in said]
+
+
+async def test_he_stays_with_what_was_told(real):
+    told = await talked(real, "אהלן, מה נשמע", "הילדה הקטנה, בת שנתיים, לא נותנת לישון", "נועה קוראים לה. אבל היא מתוקה", "אתה זוכר מה סיפרתי לך?", "טוב ביי")
+    assert "שם יפה" in told[2] and "לילות" in told[3] and "לישון" in told[4]
+
+
+async def test_an_objection_is_a_conversation(real):
+    told = await talked(real, "יש לי עסק לדלתות", "לא צריך, יש לי מישהי שעונה", "היא טובה, שמונה שנים איתי", "כן, לפעמים היא חולה. אז אני עונה")
+    assert "שתישאר" in told[1] and "תשמור עליה" in told[2] and "ביום כזה" in told[3]
+
+
+async def test_advice_like_a_businessman(real):
+    told = await talked(real, "יש לי עובד שמאחר כל יום, מה לעשות איתו", "דיברתי איתו כבר שלוש פעמים", "הוא עובד טוב, זה הבעיה")
+    assert "בכתב" in told[0] and "מילים נגמרו" in told[1] and "לא מפטרים עובד טוב" in told[2]
+
+
+async def test_thanks_in_a_good_talk_is_not_a_goodbye(real):
+    c = talk(replies=real)
+    for x in ("הגדול בצבא, גולני", "כן מפחיד אותי כל לילה", "תודה אחי. אתה נשמע בסדר"):
+        await say(c, x)
+    assert not c.ended
+
+
+async def test_half_of_the_calls(real):
+    told = await talked(real, "אני טכנאי מזגנים", "בקיץ אני מת, שלושים שיחות ביום", "חצי אני לא עונה")
+    assert "660" in told[1] and "15 ביום" in told[2]
+
+
+async def test_his_name_in_a_greeting_is_not_a_question(real):
+    told = await talked(real, "היי דניאל, אני צלמת אירועים")
+    assert "זה אני. תוכנה" not in told[0]
+
+
+def test_whole_words_only():
+    from sochen.brain.meaning import _answer
+    assert not _answer("כן").search("השעון מוכן") and _answer("לא הבין").search("היא לא הבינה") and not _answer("מפחד").search("אני לא מפחד")

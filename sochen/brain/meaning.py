@@ -109,9 +109,16 @@ def _about(words: str) -> re.Pattern:
     return re.compile(words if words.startswith("^") else rf"(?<![א-ת])[ובלכמהשתינא]{{0,3}}(?:{words})")
 
 
+_OPEN = str.maketrans("ךםןףץ", "כמנפצ")
+
+
 def _answer(words: str) -> re.Pattern:
     """מה הוא עונה באמצע נושא: מילים שלמות, עם אות שימוש לפניהן או סיומת של נקבה ורבים. "לא מפחד" זה לא "מפחד"."""
-    return re.compile(rf"(?<![א-ת])(?<!לא )(?<!בלי )[ובלכמהש]{{0,2}}(?:{words})(?:ת|ה|ים|ות|י)?(?![א-ת])")
+    more = "|".join(rf"{w[:-1]}(?:{w[-1]}|{w[-1].translate(_OPEN)}(?:ה|ת|ים|ות|י|ו))" if w[-1:] in "ךםןףץ" else rf"{w}(?:ת|ה|ים|ות|י|ו)?" for w in words.split("|") if len(w) > 2 and w[0] != "^")
+    short = "|".join(w for w in words.split("|") if w and (len(w) <= 2 or w[0] == "^"))      # "כן" לבד, ולא בתוך "מוכן"
+    if short:
+        more = f"(?<![א-ת])(?:{short})" + (f"|{more}" if more else "")
+    return re.compile(rf"(?<![א-ת])(?<!לא )(?<!בלי )(?:[ובלכמהש]{{1,2}}(?!(?:{short or "^"})(?![א-ת])))?(?:{more})(?![א-ת])")
 
 
 def read(file: Path) -> list[Reply]:
@@ -212,6 +219,9 @@ class Replies:
         asks = any("?" in p for p in parts)
         for i, p in enumerate(asked):
             score[i] -= 0.03 * bool(i) + 0.1 * bool(i and asks and "?" not in p)      # "אתה בחור טוב. יש לך אבא ואמא?": עונים על השאלה
+        for k, r in enumerate(self.core):
+            if r.about and not r.about.search(text):
+                score[:, k] = -9
         flat = score.max(0)
         if score.shape[1] < 2:
             return None
