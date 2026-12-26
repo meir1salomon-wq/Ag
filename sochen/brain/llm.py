@@ -18,6 +18,18 @@ class LLMError(RuntimeError):
     pass
 
 
+SHOTS = "\n===\n"
+
+
+def unfold(messages: list[dict]) -> list[dict]:
+    """דוגמאות שכתובות בסוף ההנחיות נכנסות כתורות אמיתיים בשיחה. מודל קטן מחקה תורות הרבה יותר טוב מאשר תיאור."""
+    if not messages or SHOTS not in messages[0]["content"]:
+        return messages
+    rules, shown = messages[0]["content"].split(SHOTS, 1)
+    pairs = [(line[5:].strip(), "user" if line.startswith("אדם:") else "assistant") for line in shown.splitlines() if line[:5] in ("אדם: ", "אתה: ")]
+    return [{**messages[0], "content": rules}, *({"role": who, "content": said} for said, who in pairs), *messages[1:]]
+
+
 class LLM:
     def __init__(self, base_url: str = "http://127.0.0.1:11434", model: str = "gemma4:12b", kind: str = "ollama",
                  temperature: float = 0.6, context: int = 8192, timeout: float = 60.0, api_key: str = "", economy: bool = True):
@@ -40,7 +52,7 @@ class LLM:
 
     def _body(self, messages: list[dict], max_tokens: int, temperature: float | None, schema: dict | None,
               stop: list[str] | None, stream: bool) -> tuple[str, dict[str, Any]]:
-        t = self.temperature if temperature is None else temperature
+        t, messages = self.temperature if temperature is None else temperature, unfold(messages)
         if self.kind == "ollama":
             body = {"model": self.model, "messages": messages, "stream": stream, "think": False, "keep_alive": "2h",
                     "options": {"num_predict": max_tokens, "temperature": t, "top_p": 0.92, "num_ctx": self.context,

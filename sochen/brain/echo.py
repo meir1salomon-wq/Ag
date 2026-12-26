@@ -11,6 +11,7 @@ import math
 import re
 from collections import Counter
 
+from ..hebrew.names import KNOWN
 from ..hebrew.patterns import rx
 
 _SWAP = {"אני": "אתה", "אנחנו": "אתם", "שלי": "שלך", "שלנו": "שלכם", "לי": "לך", "לנו": "לכם", "אותי": "אותך", "אותנו": "אתכם", "איתי": "איתך",
@@ -33,7 +34,7 @@ def turn(phrase: str) -> str:
         head, bare = (p[1], w[p.end():]) if p and w not in _SWAP and w[p.end():] in _SWAP else ("", w)
         if bare in _SWAP:
             out.append(head + _SWAP[bare])
-        elif _PAST.match(w) and w not in ("אמיתי", "בעייתי", "חברתי", "חוויתי", "ביתי", "מתי", "שתי", "לשתי", "אשתי"):
+        elif _PAST.match(w) and w not in KNOWN and w not in ("רותי", "אסתי", "קטי", "מרתי", "אמתי", "עדתי", "אמיתי", "בעייתי", "חברתי", "חוויתי", "ביתי", "מתי", "שתי", "לשתי", "אשתי"):
             out.append(w[:-1])                               # הלכתי ← הלכת
         elif i and words[i - 1] == "אני" and _FUTURE.match(w) and w[-1] not in "ףםןץך" and w not in ("אוהב", "אוכל", "אומר", "אוהבת", "אופה", "אוסף"):
             return ""                                        # "אני אלך": עתיד, ולא הופכים אותו בלי לטעות
@@ -84,13 +85,7 @@ class Echo:
 
 
 _CHOICE = re.compile(r"(?<![א-ת])(ל[א-ת]{2,}(?: [א-ת\"']+){0,4}?),? או (ל[א-ת]{2,}(?: [א-ת\"']+){0,4}|לא)\s*\?")
-_OPINION = rx(r"מה (?:אתה|את) (?:אומרת?|חושבת?|מציעה?|היית עושה)|מה דעתך|כן או לא|שווה(?: לי)?|כדאי(?: לי)?|רעיון טוב|נראה לך")
 _RISKY = rx(r"תרופ(?:ה|ות)|כדור(?:ים)?|רופאה?|ניתוח|להתגרש|להתאבד|להשקיע|הלוואה|משכנתא|מניות|קריפטו|לתבוע|עורך דין|להפסיק|לעזוב|להתפטר|להרביץ|נשק|לשתות|לנהוג|הריון|עסק|טלפון|לקוח(?:ות)?|מחיר|לקנות אותך|להצביע|ביבי|ממשלה")
-AGREED = (
-    "כן. חשבת על זה עד הסוף, וזה כבר אומר לי שאתה רוצה. לך על זה.",
-    "אני בעד. ואם זה לא ילך, לפחות יהיה לך סיפור.",
-    "הייתי עושה את זה. מה עוד מחזיק אותך?",
-)
 
 
 def choose(text: str, used: dict) -> str:
@@ -102,11 +97,8 @@ def choose(text: str, used: dict) -> str:
         first, second = turn(m[1]), turn(m[2])
         if first and second and not used.get("choose"):
             used["choose"] = 1
-            return f"הייתי מתחיל ב{first}. " + ("ואם זה לא עובד, תמיד אפשר לעצור." if second == "לא" else f"{second}, תמיד אפשר גם אחר כך.")
+            return f"אני אומר {first}. " + ("ואם זה לא עובד, תמיד אפשר לעצור." if second == "לא" else f"{second}, תמיד אפשר גם אחר כך.")
         return ""
-    if (_OPINION.search(tail) or re.search(r"(?:^|[.!?]\s+)ל[א-ת]{3,}\?", text)) and len(text.split()) >= 5 and (n := used.get("agree", 0)) < len(AGREED):
-        used["agree"] = n + 1
-        return AGREED[n]
     return ""
 
 
@@ -164,6 +156,6 @@ def frame(said: str, kind: int, used: dict) -> str:
 FRAMES = (
     ("{}. אוף, זה לא קל.", "{}. ומי יודע מזה חוץ ממני?", "{}. אני שומע אותך.", "{}. וזה חוזר אליך גם בלילה?"),
     ("{}! איזה יופי.", "{}. חחח, אני כבר רואה את זה.", "{}! נו, ומה אמרו מסביב?", "{}. דברים כאלה שווים הכול."),
-    ("{}. נו, ספר לי.", "{}. ומה עבר לך בראש?", "{}. אני רואה את זה מול העיניים.", "{}? ואז מה?", "{}. וואלה, לא הייתי מנחש."),
+    ("{}. אני רואה את זה מול העיניים.", "{}? ואז מה?", "{}. ומה עשית?", "{}. וזה ככה תמיד, או שזה חדש?", "{}. וואלה, לא הייתי מנחש."),
 )
-ECHO_LINES = (*AGREED, *(line for line, _ in SCRIPTS), CALMLY[0])
+ECHO_LINES = (*(line for line, _ in SCRIPTS), CALMLY[0])
