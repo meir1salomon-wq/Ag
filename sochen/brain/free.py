@@ -344,6 +344,8 @@ class FreeConversation(Conversation):
         if not self.state.gender and not self.state.acting and (first := next((p for p in re.split(r"[,.!?]\s*", text) if p.strip() in KNOWN - _ALSO_THINGS), "")) and not _OTHERS.search(text) and self.state.turn <= 3:
             self.state.gender = name_gender(first.strip())   # "יצאתי לפנסיה מהבנק. שולה": כבר עכשיו יודעים איך לפנות
         last = next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), "")
+        if self.replies and self.state.tries.get("no_shop") == self.state.turn and (asks := [p for p in re.split(r"(?<=[.!?])\s+", text) if p.endswith("?") and len(p.split()) >= 2 and not _HAS_NONE.search(p)]):
+            text = asks[-1]                                  # "אין לי עסק. תגיד, חתול או כלב?": את זה שאין לו שמענו, ועונים על השאלה
         whole, text = text, self._gist(text, last) if self.replies and not masked and not self.state.acting else text
         self._sorry = whole != text                          # הוא התלונן ואז חזר על השאלה. מתנצלים בשתי מילים, ועונים על השאלה עצמה
         plain = _YES_OR_NO.sub(" ", _ON_POINT.sub("", text)).strip(" ,")
@@ -446,7 +448,7 @@ class FreeConversation(Conversation):
             self._after(told)
             yield self.say(told, "scripted")
             return
-        entry["hint"] = plan.note if self._at_home(text) or self._unanswered else ". ".join(x for x in (plan.note, self._hint(text, sig)) if x)
+        entry["hint"] = plan.note if self._at_home(text) or self._unanswered or _OPINION.search(text) and not self._on_business(text) else ". ".join(x for x in (plan.note, self._hint(text, sig)) if x)
         said: list[str] = []
         async with contextlib.aclosing(self._talk(text)) as sentences:
             async for sentence in sentences:
@@ -704,9 +706,13 @@ class FreeConversation(Conversation):
                     asks = _asks(sentence, customer) and sentence.count('"') % 2 == 0
                     if not re.search(r"[א-ת]", sentence) or _NOTHING.match(sentence) or self._repeats(sentence, recent) or not hinted and self._misplaced(sentence, customer) or asks and enough and said and not _WANTS.search(sentence):
                         continue
-                    if len(re.sub(r"\D", "", spoken_digits(sentence))) >= 6 or _UNTRUE.search(sentence) or _TEAM.search(sentence) and not (_PRODUCT.search(customer) or _SERVICE.search(customer)):
+                    if len(re.sub(r"\D", "", spoken_digits(sentence))) >= 6 or _UNTRUE.search(sentence) or _TEAM.search(sentence) and (_OPINION.search(customer) or self._at_home(customer) or not (_PRODUCT.search(customer) or _SERVICE.search(customer))):
                         log.info("נחסם: מספר, נתון שהומצא או הצוות בפטפוט: %s", sentence)
                         dropped = dropped or "לענות על מה שהוא סיפר, במשפט אחד פשוט, בלי הצוות ובלי מספרים"
+                        continue
+                    if _OPINION.search(customer) and _DUCKS.search(sentence):
+                        log.info("התחמק: %s", sentence)
+                        dropped = dropped or "לבחור צד אחד ולומר למה, במשפט אחד"
                         continue
                     if (self.state.trade or _SERVICE.search(customer)) and not self._facts and (m := _MADE_UP.search(sentence)) and m[0] not in self._customer_said():
                         log.info("נחסם מספר שהומצא: %s", sentence)
@@ -726,7 +732,7 @@ class FreeConversation(Conversation):
                     whole += sentence[-1] in ".!?"
                     yield sentence
                     # שני משפטים, ודי. שאלה קצרצרה בהתחלה ("תמנון?") היא רק פתיחה
-                    if asks and words >= 4 or self._at_home(customer) and words >= 3 or whole >= (1 if slow else 2) and words >= 9 or words >= 36 and sentence[-1] in ".!?":
+                    if asks and words >= 4 or self._at_home(customer) and words >= 3 and sentence[-1] in ".!?" or whole >= (1 if slow else 2) and words >= 9 or words >= 36 and sentence[-1] in ".!?":
                         return
             except LLMError as e:
                 log.error("מודל השפה נכשל: %s", e)
@@ -1941,7 +1947,8 @@ _WHO_NOW = rx(r"מי (?:עונה|מרים|מקבל)|מה (?:קורה|קרה) (?:
 LAST = ("ומה הדבר בזה שהכי חשוב לך שלא יתפספס?", "אני כותב לעצמי. ומה קורה אחרי זה?", "וזה קורה הרבה, או רק מדי פעם?", "ומי מטפל בזה אצלך היום?", "ואם מישהו היה מוריד את זה ממך, מה היית עושה עם הזמן?")
 _I_SELL = rx(r"(?:יש לי|אני עם|אני מפעילה?) (?:פה |גם )?(?:באגר|משאית|טנדר|מנוף|דוכן|עסק|חנות|סטודיו|סדנה|מפעל|עגלה)|אני (?:מוכרת?|עושה) (?!לך|לו|לה|את זה|חיים|טוב|רע|חלה|עכשיו|כלום|מה)[א-ת]{3,}")
 NOW_SHOP = ("ומה שואלים אותך שם הכי הרבה?", "ומי עונה לטלפון כשהידיים שלך תפוסות?", "ואיך זה הולך עכשיו?")
-_OPINION = rx(r"מה דעתך|לדעתך|מה (?:אתה|את) אומרת?|מה היית|(?:אתה|את) היית|או לא|זה (?:בסדר|נכון|חכם) (?:ש|ל)[א-ת]+")      # מבקשים צד, ולא מידע. על זה לא שולחים לצוות
+_DUCKS = rx(r"(?:אני )?לא יודע|אין לי (?:מושג|דעה)|זה תלוי|תלוי ב[א-ת]+")
+_OPINION = rx(r"מה עדיף|מה יותר [א-ת]+|מה הכי [א-ת]+|כדאי(?: לי)?|(?:אתה|את) (?:חושבת?|ממליצה?|בעד|נגד|מעדיפה?)|מה דעתך|לדעתך|מה (?:אתה|את) אומרת?|מה היית|(?:אתה|את) היית|או לא|זה (?:בסדר|נכון|חכם) (?:ש|ל)[א-ת]+")      # מבקשים צד, ולא מידע. על זה לא שולחים לצוות
 _FACTUAL = rx(r"כמה|מתי|איפה|מאיפה|חוקי?|אחראית?|מותר|אבטחה|מידע|מי (?:עומד|פיתח|הקים|המציא|זה|היה)|מה זה|באיזו|מתחבר|תומך|איזה (?:מחשב|מודל|ספק)")
 LOST_YOU = "אני רוצה לענות לך בדיוק על מה ששאלת. תגיד לי את זה שוב במשפט אחד, ואני עונה ישר."
 HONEST = (
