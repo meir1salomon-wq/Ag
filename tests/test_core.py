@@ -186,3 +186,51 @@ async def test_in_business_talk_the_small_model_does_not_guess(real):
     assert c.state.trade and "?" in told
     await say(c, "הכי הרבה מתקשרים אליי ממסעדות, על כל מיני סוגים שאין לי")
     assert not c.requests["reply"]
+
+
+@pytest.mark.parametrize("trade, asks, right", [
+    ("זגגות. זגג", "תראה לי. שלום, אפשר להחליף לי זגוגית במטבח? נשבר", "רושם מה קרה"),
+    ("וילונות. אני תולה וילונות", "תראה לי, אני לקוחה: כמה זה לתלות וילון בסלון?", "לדוגמה"),
+    ("יש לי חנות צעצועים", "תראה לי. שלום, אפשר לשריין לגו גדול?", "לגו גדול")])
+async def test_the_show_is_his_shop_and_not_one_that_looks_like_it(real, trade, asks, right):
+    c = talk(replies=real)
+    for text in (trade, "מה אתה יודע לעשות?"):
+        await say(c, text)
+    told = await say(c, asks)
+    assert right in told and "₪" not in told and not re.search(r"נגרייה|מכבסה|מזגנים|חולצ", told)
+
+
+async def test_the_wrong_shop_is_admitted_and_started_over(real):
+    c = talk(replies=real)
+    for text in ("יש לי מכבסה", "מה אתה יודע לעשות?", "תראה לי, אני לקוחה: כמה עולה גיהוץ חולצה?"):
+        await say(c, text)
+    assert c.state.acting
+    assert "טעות שלי" in await say(c, "מכבסה? מה פתאום מכבסה, וילונות אמרתי!") and c.state.acting
+    assert "₪" not in await say(c, "כמה עולה וילון לסלון?")
+
+
+@pytest.mark.parametrize("text, right", [
+    ("כן או לא. אתה קובע ביומן?", "כן"), ("200 שקל לחודש? אמרת לדוגמה.. זה המחיר או לא?", "מספר מהמשחק"),
+    ("זהו, אתה כל הזמן מפנה לצוות. אתה יודע משהו בעצמך?", "צודק"), ("לא תודה. ביי", "יום טוב")])
+async def test_a_question_to_him_ends_the_show(real, text, right):
+    c = talk(replies=real)
+    for line in ("יש לי דוכן מיצים", "מה אתה יודע לעשות?", "תראה לי. שלום, אפשר מגש לשישי?"):
+        await say(c, line)
+    assert c.state.acting
+    assert right in await say(c, text) and not c.state.acting
+
+
+@pytest.mark.parametrize("text, right", [
+    ("שלום... אתה הקלטה?", "תוכנה"), ("הנכד, בן שש, לא אוכל כלום, רק שניצל. מה עושים?", "שניצל"),
+    ("אנשים שואלים אם יש משלוח. יש לי משלוח. אתה יודע להגיד את זה?", "כן."), ("זגג. אני על סולם חצי מהיום ולא עונה. מה אתה עושה עם זה?", "במקומך"),
+    ("הלקוחות שלי בוואטסאפ, לא מתקשרים. אז למה לי טלפון", "וואטסאפ")])
+async def test_simple_questions_get_a_straight_answer(real, text, right):
+    c = talk(replies=real)
+    assert right in await say(c, text) and not c.requests["reply"]
+
+
+async def test_what_did_you_say(real):
+    c = talk(replies=real)
+    await say(c, "יש לי מוסך")
+    before = await say(c, "אתה קובע תורים?")
+    assert before.split(".")[0] in await say(c, "מה אמרת?")

@@ -120,14 +120,18 @@ _TAIL_Q = re.compile(r"^[^?]{0,30}\? *(?=\S)")
 _CALL_THEM = rx(r"(?:תוכלו?|יכול(?:ים)?) (?:להתקשר|לדבר) (?:אליו|אליה|איתו|איתה)|(?:אולי )?תדברו? (?:איתו|איתה)|(?:תרש(?:ום|מי)|תיק(?:ח|חי)) את ה?(?:בת|בן|אח|אחות|חבר|חברה) שלי|(?:אשתי|בעלי|הבת שלי|הבן שלי|אח שלי|אחותי|גיסי|חבר שלי)[^?]{0,60}(?:תתקשרו?|תתקשרי|להתקשר|תדברו?|דברו?) (?:אליו|אליה|איתו|איתה)|(?:תתקשרו?|תתקשרי|להתקשר|דברו?|תדברו?|תדברי|לדבר)(?: אתם)? (?:ל|אל|עם )(?:אשתי|בעלי|בת שלי|בן שלי|אחותי|אחי|שותף שלי|שותפה שלי|אמא שלי|אבא שלי|הבת שלי|הבן שלי|השותף(?: שלי)?|השותפה(?: שלי)?|המנהלת?(?: שלי)?|מזכירה שלי|המזכירה(?: שלי)?)")
 _DIED = rx(r"נפטר(?:ה|ו)?|מת(?:ה)? (?:לי|לפני)|הלך לעולמו|הלכה לעולמה|איבדתי את")
 _MACHINE = rx(r"הגעתם|השאירו|השאר|(?:ה)?(?:צליל|צפצוף|ביפ)|המנוי|זמין|להשיג|לשליחת")      # משיבון אמיתי, ולא "אצלי זה הולך לתא קולי"
-_META = rx(r"(?:לא )?אמרת לי (?:ל|ת)[א-ת]+|אמרת (?:לפני|קודם|ש|פה)[א-ת ]*|שאמרת|המצאת|לא הסכמתי|עונה לי על עצמך|אתה הלקוח|אני הלקוח או|איזה צוות")      # מדבר על השיחה, ולא מתוכה: ההדגמה נגמרה
+_WHAT_SAID = rx(r"מה (?:אתה |את )?(?:אמרת|אמרת לי)(?=[ .!?]*$|[.,!?])|(?:תחזור|תחזרי)(?: על זה)?(?=[ .!?]*$)|תגידי? (?:את זה )?שוב(?=[ .!?]*$)")
+_AFRESH = rx(r"(?:תנסה|תנסי|ננסה|נתחיל|תתחיל|בוא ננסה)(?: את זה)? (?:עוד פעם|שוב|מהתחלה|מחדש)")
+_BE_THE_SHOP = rx(r"ת(?:היה|היי) (?:אתה|את) ה?[א-ת]+(?: שלי)?")
+_CANT_ANSWER = rx(r"ו?(?:אני )?לא (?:עונה|מספיקה? לענות|יכולה? לענות)")
+_META = rx(r"לא תודה|אמרת לדוגמה|מחיר (?:ה)?אמיתי|זה המחיר או|לחודש\?|אתה (?:בכלל )?(?:מבולבל|מתבלבל|מקשיב|בסדר)|(?:אתה|את) (?:בכלל |באמת )?יודעת? (?:מה אני עוש|משהו)|(?:אתה|את) כל הזמן|אתה אמור|תן לי סיבה|מה (?:בדיוק |בעצם )?(?:אתה|את) (?:עושה|אומרת?) (?:עם|אם|ל)[א-ת ]+|(?:אתה|את) קובעת? (?:ביומן|תורים|לי|או)|לקבוע לי [א-ת]+ ביומן|ה?צוות|(?:לא )?אמרת לי (?:ל|ת)[א-ת]+|אמרת (?:לפני|קודם|ש|פה)[א-ת ]*|שאמרת|המצאת|לא הסכמתי|עונה לי על עצמך|אתה הלקוח|אני הלקוח או|איזה צוות")      # מדבר על השיחה, ולא מתוכה: ההדגמה נגמרה
 _WANTS_NOTED = rx(r"ו?תגידי? להם|ו?(?:תרש(?:ום|מי)|תכת(?:וב|בי)|תצייני?) (?:להם )?ש[א-ת]+|ו?ש(?:ידעו|ישאלו|יסבירו|יביאו|יכתבו|יבינו)|תכתוב להם|תכתבי להם|שידברו|שלא (?:יתקשרו|יחזרו|יבואו|יחפרו)|ש(?:יתקשרו|יחזרו)(?= (?:רק|אחרי|לפני|ב))|(?:רק|אל) (?:ב(?:ערב|בוקר|צהריים)|אחרי|לפני)")
 _YES_AND = re.compile(r"^(?:כן|נכון|מדויק|בדיוק|בול)(?: נכון)?[.,!]+ (?=\S)")
 _NOT_X = re.compile(r"אני לא [א-ת]{3,},? (?:אני|אלא) (?P<is>[א-ת]{3,})")
 _NOTED = rx(r"רשמת(?: אותי| את זה| הכול)?|(?:אני|זה) (?:רשום|נרשם)|קלטת")
 _WRONG_NUMBER = rx(r"(?:טעות|לא נכון|לא (?:ה)?מספר|מספר (?:לא נכון|אחר|שגוי)|טעית|ספרה|תתקן|תתקני)")
 _NAME_AGAIN = rx(r"אמרתי|קוראים לי|השם שלי|שמי|שאלת איך")
-_GOODBYE = rx(r"^ביי,? (?:אתה|את|זה) [א-ת ]{2,20}[.!]|יש לי (?:פה |עכשיו |בחוץ )?לקוחה?(?: פה| עכשיו)?[.,]? (?:לא צריכה?|ביי)(?=[ .,!]*$)|(?:ביי(?: ביי)?|להתראות|יאללה ביי|אני מנתקת?|אני מסיימת? (?:פה|כאן)|סיימתי|(?:שיהיה )?יום טוב|ביי (?:חמוד|מותק|אחי|נשמה|חבר|גבר|דניאל)|לילה טוב|שבוע טוב|ערב טוב לך|ביי מאמי|אורוואר|נדבר ביי|(?:אני )?(?:אחפש|אלך על|אחשוב על זה)[^?.!]*[.,!]? תודה(?: רבה)?|(?:לא התרשמתי|לא השתכנעתי|לא יצא מזה כלום|אתה לא רציני|נגמרה לי הסבלנות),? ?(?:תודה|ביי|להתראות|שלום|יום טוב)?|(?:אז |זה |כנראה )*לא (?:בשבילי|מתאים לי|יתאים לי)[^?]*תודה[^?]*|שבת שלום|אני הולך|אני הולכת|תרגישי? טוב|תודה,? שלום|ביי,? (?:ו?שיהיה|ו?תודה|ו?בהצלחה)(?: [א-ת]+){0,5})(?: שלום)?(?=[ .,!]*$)")
+_GOODBYE = rx(r"^ביי,? (?:אתה|את|זה) [א-ת ]{2,20}[.!]|יש לי (?:פה |עכשיו |בחוץ )?לקוחה?(?: פה| עכשיו)?[.,]? (?:לא צריכה?|ביי)(?=[ .,!]*$)|(?:ביי(?: ביי)?|להתראות|נתראה|(?:לא )?תודה,? ?(?:נתראה|ביי|להתראות)|יאללה ביי|אני מנתקת?|אני מסיימת? (?:פה|כאן)|סיימתי|(?:שיהיה )?יום טוב|ביי (?:חמוד|מותק|אחי|נשמה|חבר|גבר|דניאל)|לילה טוב|שבוע טוב|ערב טוב לך|ביי מאמי|אורוואר|נדבר ביי|(?:אני )?(?:אחפש|אלך על|אחשוב על זה)[^?.!]*[.,!]? תודה(?: רבה)?|(?:לא התרשמתי|לא השתכנעתי|לא יצא מזה כלום|אתה לא רציני|נגמרה לי הסבלנות),? ?(?:תודה|ביי|להתראות|שלום|יום טוב)?|(?:אז |זה |כנראה )*לא (?:בשבילי|מתאים לי|יתאים לי)[^?]*תודה[^?]*|שבת שלום|אני הולך|אני הולכת|תרגישי? טוב|תודה,? שלום|ביי,? (?:ו?שיהיה|ו?תודה|ו?בהצלחה)(?: [א-ת]+){0,5})(?: שלום)?(?=[ .,!]*$)")
 _THANKS = rx(r"תודה|זהו|הכול טוב|תהי(?:ה|י) בריאה?|נדבר")
 _ONE_BY_ONE = re.compile(r"(?:(?<=\s)|^)(?:[א-ת]+\. ?){3,}")      # "כמה. זה. עולה."
 _NOT_MY_PRICE = rx(r"לא שאלתי (?:כמה|מחיר|על המחיר)|(?:שואלים|שואלות|לקוחות|הם)[^?.]{0,25}כמה|כמה (?:זה )?(?:עולה|עולים) (?!לי|לנו|הסיפור|התוכנה|השירות|דניאל|אתה|הדבר|כל|בחודש|בערך|אצלכם|לעסק|ה?מערכת|ו)[א-ת]{3,}")      # "כמה עולה תספורת לפודל?"
@@ -321,6 +325,8 @@ class FreeConversation(Conversation):
         last = next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), "")
         if self._topic and self.replies and not self.state.acting and _NOT_MY_PRICE.search(text) and not _CALL_ME.search(text) and self._topic[0].asks[0] == "כמה זה עולה" or self.replies and not masked and not self._topic and not self.state.acting and _THEY_WANT_PRICE.search(text):
             self._topic = next(((x, 0.7) for x in self.replies.core if x.asks[0].startswith("שואלים")), None)      # "שואלים כמה עולה תספורת לפודל": זה המחיר שלו
+        if self.replies and not masked and not self._topic and not self.state.acting and _CANT_ANSWER.search(text) and re.search(r"מה (?:אתה|את) (?:עוש|יכול)|אז מה|ואז מה", text):
+            self._topic = next(((x, 0.7) for x in self.replies.core if x.asks[0].startswith("אני על סולם")), None)
         async with contextlib.aclosing(self._perform(text, last, masked)) as show:
             async for part in show:
                 self._pending.append(part.text)
@@ -422,6 +428,19 @@ class FreeConversation(Conversation):
         if s.acting and self.stage and self._topic and self._topic[0].do in ("chat", "owner") and self._topic[1] >= 0.68:
             s.acting = False                                 # "יש לך נכדים?", "איפה אני כותב את המחירים?": זה כבר לא הלקוח
             return
+        if self.stage and (s.acting and not self._any and self._not_mine(text) or _AFRESH.search(text)):
+            s.acting = True
+            self._any, s.waiting = AnyShop(), None           # "נגרייה?? אני זגג": מתנצלים, ומתחילים שוב בלי מוצרים של אחרים
+            self.stage.history.clear()
+            self.stage.state.waiting = None
+            if trade := self.ideas.trade(text) or self.ideas.trade(" ".join(m["content"] for m in self.history if m["role"] == "user")):
+                s.trade = trade.name
+            yield self.say(self.polish(WRONG_SHOP), "scripted")
+            return
+        if s.acting and self.stage and (m := _BE_THE_SHOP.search(text)) and len(text[m.end():].split()) >= 2:
+            async for part in self._play(text[m.end():].strip(" .,:")):      # "לא, תהיה אתה הצימר. יש פנוי?": ההדגמה ממשיכה
+                yield part
+            return
         if s.acting and self.stage:
             real = find_phone(text) and self.stage.state.waiting not in ("phone", "phone_ok") and not self.stage.state.phone      # מספר שההדגמה לא ביקשה הוא המספר שלו
             if _NO_DEAL.search(text) and "?" not in text:    # זה "לא", ולא סוף ההדגמה. לא מבקשים שם אחרי "לא"
@@ -464,8 +483,10 @@ class FreeConversation(Conversation):
             yield self.say(self.polish(WHICH_SHOP), "scripted")
             return
         known = any(t.name == s.trade for t in self.ideas.trades)
-        b = await asyncio.to_thread(stand_in, s.trade if known else "", self.b.agent, Path(self.b.path or ".") / "demos.yaml")
+        if s.trade == "חנות" and not re.search(r"בגד|נעל|אופנה|בוטיק", " ".join(m["content"] for m in self.history if m["role"] == "user")):
+            known = False                                    # חנות צעצועים היא לא חנות בגדים
         self._any = AnyShop() if (s.trade if known else "") not in KINDS and not self._has_shop(s.trade) else None
+        b = await asyncio.to_thread(stand_in, "" if self._any else s.trade, self.b.agent, Path(self.b.path or ".") / "demos.yaml")
         self.stage = stage = Conversation(b, None, Store(), direction="inbound", now=self.now)
         stage.state.gender, stage.state.voice_gender = s.gender, s.voice_gender
         s.acting, s.waiting = True, None
@@ -476,6 +497,11 @@ class FreeConversation(Conversation):
         if need:
             async for part in self._play(need):
                 yield part
+
+    def _not_mine(self, text: str) -> bool:
+        """הדגמנו עסק דומה, והוא תיקן אותנו: "מכבסה? וילונות אמרתי!"."""
+        name = next((w for w in re.findall(r"[א-ת]{3,}", self.stage.b.name)[::-1]), "").removeprefix("ה")[:5]
+        return bool(name) and not _BACK.search(text) and bool(re.search(rf"(?:^|[.,!?] ?)(?:רגע,? |מה,? )?ה?{name}[א-ת]*[?!]|(?:מה פתאום|לא|מה הקשר) ה?{name}[א-ת]*(?=[ .,!?]|$)", text))
 
     def _has_shop(self, trade: str | None) -> bool:
         return bool(trade) and trade in shops(Path(self.b.path or ".") / "demos.yaml")
@@ -703,7 +729,7 @@ class FreeConversation(Conversation):
         first = re.split(r"[,.!?]", text)[0]
         if not s.trade and not s.acting and not masked and asked and re.search(r"איזה עסק", asked[-1]) and len(first.split()) <= 4 and not _OTHERS.search(text) and (trade := self.ideas.trade(first)):
             s.trade = trade.name                             # "אינסטלטור. ומי אמר לך שאני מפספס?"
-        if not s.trade and not s.acting and not masked and s.turn <= 8 and not _OTHERS.search(text) and (trade := next((t for p in re.split(r"[,.!?]", text) if len(p.split()) <= 4 and not re.search(r"(?<![א-ת])(?:לא|גיס|גיסי|שלהם|איזה)(?![א-ת])", p) and (t := self.ideas.trade(p))), None)):
+        if not s.trade and not s.acting and not masked and s.turn <= 8 and (trade := next((t for p in re.split(r"[,.!?]", text) if len(p.split()) <= 4 and not _OTHERS.search(p) and not re.search(r"(?<![א-ת])(?:לא|גיס|גיסי|שלהם|איזה)(?![א-ת])", p) and (t := self.ideas.trade(p))), None)):
             s.trade = trade.name                             # "היי דניאל, גל, הדברה ביתית. תגיד ישר..."
         if s.name and s.name != named and not s.phone and s.waiting not in ("phone", "phone_ok") and "?" not in text and len(text.split()) <= 8 and any(_WANTS_NAME.search(m) for m in asked[-3:]) and s.turn > 2 and not (plan and plan.end):
             s.waiting = "phone"
@@ -728,7 +754,11 @@ class FreeConversation(Conversation):
             if s.waiting == "phone_ok" and s.callback and plan.scripted:
                 plan.scripted = f"{s.callback}, רשמתי. {plan.scripted}"
             return plan                                      # מספר שנאמר נרשם ומוקרא עכשיו, לפני כל דבר אחר
-        if (_MY_NUMBER.search(text) or _GAVE.search(text)) and not re.search(r"(?:א|ל|ת)השאיר|אשאיר|תשאיר|לתת לך|אתן לך", text) and (not s.phone_confirmed or _MY_NUMBER.search(text)):
+        if not s.acting and _WHAT_SAID.search(text) and "לא הבנתי" not in text and len(text.split()) <= 12 and not s.waiting and (before := next((m["content"] for m in reversed(self.history[:-1]) if m["role"] == "assistant"), "")):
+            before = before.removeprefix("אמרתי ככה: ")
+            told = f"אמרתי ככה: {before}" if len(before.split()) <= 34 and len(self.history) > 2 else f"אמרתי שאני {self.b.agent.name}, תוכנה שעונה לטלפון של עסקים כשאין מי שיענה."
+            return Plan(scripted=told)
+        if (_MY_NUMBER.search(text) or _GAVE.search(text)) and not re.search(r"(?:א|ל|ת)השאיר|אשאיר|תשאיר|לתת לך|אתן לך|למה לי|בשביל מה", text) and (not s.phone_confirmed or _MY_NUMBER.search(text)):
             s.waiting = "phone_ok" if s.phone and not s.phone_confirmed else "phone" if not s.phone else s.waiting
             return Plan(scripted=d.line("confirm_phone", digits=_aloud(s.phone)) if s.waiting == "phone_ok" else f"{_aloud(s.phone)}. זה המספר שרשום אצלי." if s.phone else NO_NUMBER)
         if not s.phone and not self._half and s.waiting != "phone" and "?" not in text and 6 <= partial_digits(text) <= 12:
@@ -1041,7 +1071,7 @@ class FreeConversation(Conversation):
         if s.waiting == "phone_ok" or len(words) > 18:
             return None
         call = _CALL_ME.search(text) and not _NOT_ME.search(text)
-        ready = not call and not _NOT_NOW.search(text) and (_READY.search(text) and (s.trade or s.turn > 2 or "להשאיר" in text) and not re.search(r"(?<![א-ת])(?:אם|לקוח(?:ות|ה)?)(?![א-ת])", text) or any(_SIGN.search(p) and not _NOT_YET.search(p) and "?" not in p for p in re.split(r"(?<=[.!?,])\s+", text)))
+        ready = not call and not _NOT_NOW.search(text) and not (len(words) > 7 and re.search(r"מה (?:עושים|עכשיו|הלאה)", text) and not re.search(r"רוצה|לשמוע|להתקדם|איתך", text)) and (_READY.search(text) and (s.trade or s.turn > 2 or "להשאיר" in text) and not re.search(r"(?<![א-ת])(?:אם|לקוח(?:ות|ה)?)(?![א-ת])", text) or any(_SIGN.search(p) and not _NOT_YET.search(p) and "?" not in p for p in re.split(r"(?<=[.!?,])\s+", text)))
         when = when_to_call(text) if call or s.phone and _WHEN.search(text) and len(words) <= 8 and (_CALL_BACK.search(last) or re.search(r"חזרו|תקשרו|לחזור|הערה|תדאגי?|תרש(?:ום|מי)", text)) else None
         if not (call or ready or when):
             return None
@@ -1184,6 +1214,7 @@ class FreeConversation(Conversation):
         s = self.state
         if not self.replies or self._tender(text) or self._sad(text) or _HURT.search(text) or _LONELY.search(text):
             return ""
+        text = re.sub(r"(?<![א-ת])תגידי?(?=[ ,])", "", text)    # "תגיד, אתה אוהב ילדים?": זו לא בקשה לומר משהו ללקוח
         asks = self._question(re.sub(r"^(?:כן|הלו|שלום|מה|היי)[?, ]+", "", text))
         if s.turn <= 4 and not s.tries.get("life") and not asks and re.search(r"איזה עסק|יש לי את הכבוד|מה העסק", last) and (shop := s.trade or _a_shop(text)):
             s.trade, s.tries["life"] = shop, 1               # עסק שלא הכרנו. מה שנכון בכל עסק נכון גם בו
@@ -1455,6 +1486,7 @@ MIXED = (
     "סליחה, התבלבלתי. בפשטות: כשאתה לא יכול לענות לטלפון של העסק, אני עונה במקומך. מה רצית לדעת?",
     "צודק, זה לא היה קשור. תגיד לי שוב מה חשוב לך, ואני עונה רק על זה.",
 )
+WRONG_SHOP = "סליחה, טעות שלי, זה לא העסק שלך. מתחילים מחדש, כמו שצריך: שלום, מדבר דניאל. במה אפשר לעזור?"
 NUDGE = (
     ("הבנתי.", "ומי שמתקשר בדיוק ברגע כזה, מי עונה לו היום?"),
     ("אוקיי, זה עוזר לי להבין.", "מה הדבר שהכי היית רוצה שיורידו ממך?"),
@@ -1549,7 +1581,7 @@ STEPS = ("ואיזה עסק יש לך?", "תגיד, כמה שיחות נשארו
          "על איזה שם לרשום, כדי שהצוות יחזור אליך?", "לאיזה מספר לחזור אליך?")
 DEAL, DEAL_NAME, DEAL_WHO = "מעולה. סגרנו שבן אדם מהצוות חוזר אליך עם מחיר ותנאים, כי עליהם אני לא מחליט.", "על איזה שם לרשום?", "מעולה. ואיך קוראים לך?"
 FAREWELL = "אין בעיה, לא אציק. אם יום אחד הטלפון יצלצל ולא יהיה מי שיענה, אתה כבר מכיר מישהו. יום טוב!", "היה נעים לדבר איתך. יום טוב!"
-FREE_LINES = (*ANY_LINES, *SHOP, *MIXED, *(x for pair in NUDGE for x in pair), *HARM_LINES, *THEY_ASK, *THEIR_WORDS, "נכון, סליחה.", SAME_NUMBER, "ואיך קוראים לך?", "בן אדם, כן.", "חסר לי רק המספר.", "גם את זה רשמתי.", *(f"{CALMED} {line}" for line in HARM_LINES[:2]), *CASE, NO_NUMBER, NOT_ALL, *CHAT, NO_MAIL, *NO_PRICE, *ALWAYS_THERE, *HONEST, *NOTES, NO_MORE, "מעולה, המספר רשום.", REFUSED, LOCKED_NAME, LOCKED_PHONE, "שמעתי, ואני מכבד את זה. תודה על הזמן, ושיהיה לך יום טוב.", "סבבה, לא מפריע יותר. כשיהיה לך רגע, אני כאן. יום טוב!", "סבבה, לא מפריע לך עכשיו.", "לילה טוב, ותודה על השיחה.", "ומה ההמשך?", "אני משתתף בצער. להחזיק הכול לבד אחרי שהייתם שניים, זה לא פשוט. כמה שנים עבדתם ביחד?", "אני משתתף בצער. איך זה עכשיו, ביום יום?", "אז לא עכשיו, הכביש קודם. נדבר כשתעצור. סע בזהירות!", "אני משתתף בצער. אז היום הכול עליך, גם הלקוחות וגם הטלפון.", "אני אומר את זה שוב, בקצרה.", *MIRROR_LINES, *BOT, *SUES, *WITH_YOU, *SORRY, *MISSED, *THEIRS, *SAID_IT, *STORY, *HEARD, ALREADY, READY, READY_DONE, NO_CALL, "צודק, סליחה.", "סליחה, יצא לי מסובך.", SIMPLE, NOT_HUMAN, "בטח, אני רושם עכשיו.", *AGAIN_READY, FIRST, "התשובה נשארת אותה תשובה.", CALM_BYE, *LISTEN, *CURIOUS, *SOBER, *IF_SO, *ASK_BACK, *CAN_YOU, TEACH_ME, *NOT_KNOWN, _WHAT_NUMBER, *STEPS, DEAL, DEAL_NAME, DEAL_WHO, *FAREWELL,
+FREE_LINES = (*ANY_LINES, *SHOP, *MIXED, WRONG_SHOP, *(x for pair in NUDGE for x in pair), *HARM_LINES, *THEY_ASK, *THEIR_WORDS, "נכון, סליחה.", SAME_NUMBER, "ואיך קוראים לך?", "בן אדם, כן.", "חסר לי רק המספר.", "גם את זה רשמתי.", *(f"{CALMED} {line}" for line in HARM_LINES[:2]), *CASE, NO_NUMBER, NOT_ALL, *CHAT, NO_MAIL, *NO_PRICE, *ALWAYS_THERE, *HONEST, *NOTES, NO_MORE, "מעולה, המספר רשום.", REFUSED, LOCKED_NAME, LOCKED_PHONE, "שמעתי, ואני מכבד את זה. תודה על הזמן, ושיהיה לך יום טוב.", "סבבה, לא מפריע יותר. כשיהיה לך רגע, אני כאן. יום טוב!", "סבבה, לא מפריע לך עכשיו.", "לילה טוב, ותודה על השיחה.", "ומה ההמשך?", "אני משתתף בצער. להחזיק הכול לבד אחרי שהייתם שניים, זה לא פשוט. כמה שנים עבדתם ביחד?", "אני משתתף בצער. איך זה עכשיו, ביום יום?", "אז לא עכשיו, הכביש קודם. נדבר כשתעצור. סע בזהירות!", "אני משתתף בצער. אז היום הכול עליך, גם הלקוחות וגם הטלפון.", "אני אומר את זה שוב, בקצרה.", *MIRROR_LINES, *BOT, *SUES, *WITH_YOU, *SORRY, *MISSED, *THEIRS, *SAID_IT, *STORY, *HEARD, ALREADY, READY, READY_DONE, NO_CALL, "צודק, סליחה.", "סליחה, יצא לי מסובך.", SIMPLE, NOT_HUMAN, "בטח, אני רושם עכשיו.", *AGAIN_READY, FIRST, "התשובה נשארת אותה תשובה.", CALM_BYE, *LISTEN, *CURIOUS, *SOBER, *IF_SO, *ASK_BACK, *CAN_YOU, TEACH_ME, *NOT_KNOWN, _WHAT_NUMBER, *STEPS, DEAL, DEAL_NAME, DEAL_WHO, *FAREWELL,
               "הכול רשום, והצוות חוזר אליך. יום טוב!", "מעולה, רשום. ואיך קוראים לך?", "הכול רשום. מישהו מהצוות יחזור אליך, ואתם סוגרים את הפרטים.",
               "יש עוד משהו שמעניין אותך בינתיים?", "ולאיזה מספר לחזור אליך?", "כמה כסף משאיר אצלך לקוח אחד, בערך?", "וכמה מהן נשארות בלי מענה, בערך?",
               "זו לא הבטחה, זה רק חשבון, אבל שווה לבדוק אותו.", "רוצה שנמשיך מפה?")
