@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from ..hebrew.patterns import rx
+from .echo import Echo
 from .pick import Picker, Trees
 
 log = logging.getLogger("sochen.meaning")
@@ -99,7 +100,7 @@ def _bare(text: str) -> str:
 
 _SELLS = re.compile(r"(?<![א-ת])[ושהבלמכ]{0,2}(?:שיחות|לקוח(?:ות|ה|ים)?|מתקשר(?:ים|ת|ות)?|טלפון|הצוות|לרשום|רושם|רשמתי|מחיר|תור|תורים|העסק|לחזור אליך|יחזרו|יחזור|נכנס|מענה|עונה|עונים|יענה|להזמין|מספר מדויק|סוגרים|המוצרים|עובד(?:ים|ות)|רשומה)(?![א-ת])")
 _SELLS_HARD = re.compile(r"(?<![א-ת])ה?שיחות|מי עונה|מתקשרים אליך|לחזור אליך|ללקוחות|(?<![א-ת])לקוח")
-_OF_TRADE = re.compile(r"(?<![א-ת])[ובלכמהש]{0,2}(בלמים|בולמים|בול עץ|עצים|לימון|טרקטורון|מעלי(?:ת|ות)|טכנאי|פודל|צמר|מסרגה|סלק|קובה|כופתאות|שניצל|קילו|חלות|חלה|עוגה|עוגות|אולם|חתונה|ארגזים|קרח|דייגים|דבש|דבורים|בניינים|בניין|מטופל(?:ת|ים)?|הסעות|הסעה|מיניבוס|אורתודונט|תספורת|משקפיים|זר|אבנים|כבאים|חדר בריחה|חדרי בריחה|צימר|סנפלינג|גוף האדם|שמלה|שמלות|פיצה|מגש|סיור)(?![א-ת])")
+_OF_TRADE = re.compile(r"(?<![א-ת])[ובלכמהש]{0,2}(בלמים|בולמים|בול עץ|עצים|לימון|טרקטורון|מעלי(?:ת|ות)|טכנאי|פודל|צמר|מסרגה|סלק|קובה|כופתאות|שניצל|קילו|חלות|חלה|עוגה|עוגות|אולם|חתונה|ארגזים|קרח|דייגים|דבש|דבורים|בניינים|בניין|מטופל(?:ת|ים)?|הסעות|הסעה|מיניבוס|אורתודונט|תספורת|משקפיים|זר|אבנים|כבאים|חדר בריחה|חדרי בריחה|צימר|סנפלינג|גוף האדם|שמלה|שמלות|פיצה|מגש|סיור|מושבים|איזה בד|בדים|ברז|כיור|צמיג|צמיגים|ריססו|מנעולן|דיסק|דונם|מטע|משכנתאות)(?![א-ת])")
 REMEMBER = "סיפרת לי ש{}."
 
 
@@ -123,7 +124,7 @@ class Reply:
         """מילים של ענף אחד שיש בתשובה: "אם כתבת לי מחיר לבלמים". היא נאמרת רק למי שדיבר על זה."""
         if self._trade is None:
             said = set(_OF_TRADE.findall(self.say[0])) if self.say else set()
-            self._trade = frozenset(w[:3] for w in said | set(_OF_TRADE.findall(" ".join(self.asks)))) if said else frozenset()
+            self._trade = frozenset((w if " " in w else w[:4] if len(w) > 5 else w[:3]) for w in said | set(_OF_TRADE.findall(" ".join(self.asks)))) if said else frozenset()
         return self._trade
 
     @property
@@ -215,6 +216,7 @@ class Replies:
         self._middle = points.mean(0)                        # מה שמשותף לכל המשפטים לא אומר כלום, אז מורידים אותו
         points = self._center(points)
         says = says - says.mean(0)
+        self.echo = Echo(texts)
         self.picker = Picker(texts, np.repeat(np.arange(len(both)), [len(r.asks) for r in both]), points, says / np.maximum(1e-6, np.linalg.norm(says, axis=1, keepdims=True)), _whom, Trees())
         for r in self.core:
             r.used = f"core:{r.asks[0][:40]}"

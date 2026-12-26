@@ -262,7 +262,7 @@ def answers() -> list[str]:
 
 def everyday(question: str) -> str:
     """עובדה מהרשימה הכתובה, אם השאלה היא באמת עליה: כל מילות התוכן של אחד הניסוחים, וכמעט בלי מילים אחרות."""
-    asked = {stem(w) for w in question_words(question)}
+    asked = {stem(w) for w in question_words(question) if w not in ("נורא", "הנורא")}      # "זה נורא" הוא לא נורה
     best, answer = 0.0, ""
     for ways, text in _everyday():
         for way in ways:
