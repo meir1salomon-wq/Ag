@@ -408,6 +408,8 @@ class FreeConversation(Conversation):
         if gone and (self._topic and self._topic[0].do == "ready" or _FORGOT_NUMBER.search(text)) and not self.state.phone and not self.state.tries.get("wait"):
             self._topic = next(((x, 0.8) for x in self.replies.core if x.do == "ready"), self._topic) if self.replies else self._topic
             self.state.tries["wait"], gone = 1, False        # "אתה לא לוקח ממני טלפון? ביי": הוא רצה להשאיר, ולא לקחנו
+        if sig & {"recorded", "no_record"} and self._topic and self._topic[0].asks[0] == "אתה הקלטה":
+            self._topic = None                               # "רגע, זה מוקלט?" שואל על השיחה, ולא אם הוא הקלטה
         self.last_plan = plan = Plan(scripted=self._farewell(), end=True) if gone else (self._deal(text, sig) if self.replies and _FORGOT_NUMBER.search(text) and not self.state.phone and not self.state.waiting and not self.state.acting else None) or (self._plain(text, sig, masked, last) if self.fluent and not self.state.acting else (None if masked else self._shop_now(text) or self._company(text, sig, last)) or self._must(text, sig, masked)) or Plan()
         if "bye" in sig and "?" not in text and len(text.split()) <= (9 if not plan.scripted else 3) and not self.transfer:
             plan = self.last_plan = Plan(scripted=self._farewell(), end=True)
@@ -841,7 +843,9 @@ class FreeConversation(Conversation):
             return d._opt_out()
         if "hold" in sig:
             return Plan(scripted=d.line("hold"), wait=45.0)
-        if s.phone and s.phone_confirmed and _NOTED.search(text) and len(text.split()) <= 8 or _DEAL.search(text) and len(text.split()) <= 7 and not s.phone:
+        if sig & {"ask_bot", "recorded", "no_record"} and not self._at_home(text) and (plan := self._must(text, sig, masked)):
+            return plan                                      # "אתה בן אדם?", "אתה מקליט?": תמיד אותה אמת, מילה במילה
+        if s.phone and s.phone_confirmed and _NOTED.search(text) and len(text.split()) <= 8 or not s.phone and (_DEAL.search(text) and len(text.split()) <= 7 or (_READY.search(text) or _SIGN.search(text)) and len(text.split()) <= 14 and not _NO_DEAL.search(text)):
             return self._decide(text, sig, masked)
         r, sure = self._topic or (None, 0)
         if r and (r.do != "chat" and sure >= (0.6 if r.do == "ready" else FACT)) and not s.tries.get(r.used) and (plan := self._heart(text, last)):

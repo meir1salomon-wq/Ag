@@ -136,3 +136,12 @@ def test_a_book_of_knowledge(tmp_path):
     found = wiki.Wiki(tmp_path / "b.db").find("מה זה קפיברה?")
     assert found and "מכרסם" in found.text
     assert not wiki.Wiki(tmp_path / "b.db").find("כמה עולה כרטיס לקולנוע?")
+
+
+def test_the_addition_is_only_for_the_model_it_was_made_on(tmp_path):
+    from sochen.engine import voice_of
+    (tmp_path / "daniel").mkdir()
+    assert voice_of(Path("gemma-4-E2B-it.gguf"), tmp_path) is None
+    (tmp_path / "daniel" / "voice.gguf").write_bytes(b"x")
+    assert voice_of(Path("gemma-4-E2B-it.gguf"), tmp_path) == tmp_path / "daniel" / "voice.gguf"
+    assert voice_of(Path("gemma-4-E4B-it.gguf"), tmp_path) is None

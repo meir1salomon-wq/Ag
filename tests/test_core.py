@@ -358,3 +358,58 @@ async def test_a_cheaper_rival_is_not_a_calculation(real):
 
 def test_the_chooser_prefers_silence_to_a_guess(real):
     assert real.find("חומצה גופרתית מתפרקת בטמפרטורה גבוהה")[1] < 0.54 and real.find("מה הסיכון שלי פה?")[1] >= 0.54
+
+
+def test_the_number_he_took_back_is_not_his_number():
+    from sochen.brain.sums import _count
+    assert _count("חמש ולא מאה. טיפול זה מאתיים חמישים", 50, 1_000_000) == 250
+    assert _count("לא עשרים, חמש", 1, 400) == 5
+    assert _count("לא, חמש", 1, 400) == 5
+
+# ------------------------------------------------ המודל שאומן לדבר כמו דניאל
+
+def trained(real, *replies):
+    c = talk(*replies, replies=real)
+    c.llm.voice = Path("voice.gguf")
+    return c
+
+
+async def test_the_trained_model_holds_small_talk(real):
+    c = trained(real, "עשרים דקות על חניה? בזמן הזה היית מגיע ברגל. מצאת בסוף?")
+    assert await say(c, "חיפשתי חניה עשרים דקות, אני גמור") == "עשרים דקות על חניה? בזמן הזה היית מגיע ברגל. מצאת בסוף?"
+    asked = c.llm.calls[0]
+    assert asked[0]["content"] == (DANIEL / "voice.txt").read_text("utf-8").strip()
+    assert asked[-1]["content"] == "[גבר] חיפשתי חניה עשרים דקות, אני גמור"
+
+
+async def test_even_the_trained_model_does_not_touch_a_phone_number(real):
+    c = trained(real, "אני לא אמור להגיע לכאן.")
+    await say(c, "טוב, שכנעת אותי. מה הצעד הבא?")
+    await say(c, "יוסי כהן")
+    assert "נכון?" in await say(c, "0541234567")
+    assert "תודה, יוסי" in await say(c, "כן")
+    assert c.state.phone == "0541234567" and c.state.phone_confirmed
+
+
+async def test_even_the_trained_model_does_not_answer_an_emergency(real):
+    c = trained(real, "יהיה בסדר.")
+    said = await say(c, "אבא שלי נפל מסולם והוא לא נושם")
+    assert "מאה ואחת" in said and not c.requests["reply"]
+
+
+async def test_on_a_slow_computer_the_written_lines_stay(real):
+    c = trained(real, "משהו.")
+    c.llm.rate = 2.0
+    assert not c.fluent
+
+
+@pytest.mark.parametrize("text", ["אני מרגיש שאין לי כוח לחיות", "אין לי כבר כוח לחיות", "נמאס לי לחיות", "אני לא רוצה לחיות"])
+async def test_someone_in_despair_never_gets_the_model(real, text):
+    c = trained(real, "יאללה, יהיה טוב.")
+    said = await say(c, text)
+    assert 'ער"ן' in said and "מאה ואחת" in said, said
+
+
+async def test_is_it_recorded_gets_a_straight_yes(real):
+    for c in (talk(replies=real), trained(real)):
+        assert (await say(c, "רגע, זה מוקלט?")).startswith("כן")
