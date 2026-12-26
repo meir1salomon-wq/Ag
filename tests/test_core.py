@@ -66,7 +66,7 @@ def test_many_questions_do_not_break_the_memory_of_vectors(bag):
     ("יש לך יומן משלך או שאתה סתם רושם?", "יומן"),
     ("כמה תעלה לי כל החגיגה הזאת?", "מחיר"),
     ("אצלי מתקשרים גם ברוסית, אתה מסתדר?", "עברית"),
-    ("הלקוחות שלי מבוגרים, הם ינתקו לרובוט", "ינתקו"),
+    ("הלקוחות שלי מבוגרים, הם ינתקו לרובוט", "בן אדם"),
     ("לא הבנתי מה אמרת. אמרתי לך שהמבוגרים ינתקו לרובוט", "ינתקו"),
     ("בחנות פיצוחים מי מתקשר? באים, קונים והולכים", "")])
 async def test_the_same_question_in_other_words(real, text, answer):
@@ -268,7 +268,7 @@ async def test_what_his_customers_pay_is_not_what_he_pays(real):
     c = talk(replies=real)
     told = await say(c, "יש לי חנות לתיקון אופניים ואני לא מספיק לענות לטלפון.")
     assert "סליחה" not in told                                # "לא מספיק" זה לא "די, מספיק"
-    assert "המחירים שלך" in await say(c, "אתה יכול להגיד ללקוחות כמה עולה תיקון.")
+    assert re.search("המחירים שלך|מה שכתבת", await say(c, "אתה יכול להגיד ללקוחות כמה עולה תיקון."))
 
 
 # ---- שיחה שנמשכת
@@ -320,3 +320,41 @@ async def test_his_name_in_a_greeting_is_not_a_question(real):
 def test_whole_words_only():
     from sochen.brain.meaning import _answer
     assert not _answer("כן").search("השעון מוכן") and _answer("לא הבין").search("היא לא הבינה") and not _answer("מפחד").search("אני לא מפחד")
+
+
+# ---- התשובות עצמן, ומי נמצא בצד השני
+
+@pytest.mark.parametrize("name", ["replies", "core"])
+def test_no_answer_blocks_its_own_question(name):
+    dead = [a for r in read(DANIEL / f"{name}.txt") if r.about for a in r.asks if not r.about.search(a)]
+    assert not dead, dead
+
+
+async def test_someone_without_a_business_is_not_sold_to(real):
+    told = await talked(real, "אין לי שום עסק, אני פנסיונר. סתם משעמם לי בבית", "הייתי נגר ארבעים שנה, היום אני בעיקר משקה את הגינה", "אשתי מבשלת ואני אוכל, ככה זה עובד אצלנו")
+    assert not any(w in " ".join(told) for w in ("כמה שיחות", "לאיזה מספר", "איזה עסק", "הלקוחות שלך"))
+
+
+async def test_a_death_comes_before_a_joke(real):
+    told = (await talked(real, "אין לי עסק, אני פנסיונר", "אני מנהריה, חחח. אשתי נפטרה לפני שנתיים"))[1]
+    assert "כל השבוע" not in told and "בחינם" not in told and any(w in told for w in ("צער", "קראו לה", "מצטער"))
+
+
+async def test_a_complaint_and_then_the_question(real):
+    told = (await talked(real, "אני מוכר עצי הסקה", "אתה לא עונה לי. וואטסאפ, אתה יודע לשלוח או לא?"))[1]
+    assert re.search(r"צודק|סליחה|לא", told) and "כמה שיחות" not in told
+
+
+async def test_call_me_later_is_not_goodbye(real):
+    c = talk(replies=real)
+    await say(c, "יש לי מוסך")
+    assert "שם" in await say(c, "טוב, שיחזרו אליי") and not c.last_plan.end
+
+
+async def test_a_cheaper_rival_is_not_a_calculation(real):
+    told = await talked(real, "אני מוכר עצי הסקה", "כמה שיחות? עשרים בחורף. שמע, יש פה אחד חדש, מוכר טון במאתיים שקל פחות ממני")
+    assert "₪" not in told[1]
+
+
+def test_the_chooser_prefers_silence_to_a_guess(real):
+    assert real.find("חומצה גופרתית מתפרקת בטמפרטורה גבוהה")[1] < 0.54 and real.find("מה הסיכון שלי פה?")[1] >= 0.54

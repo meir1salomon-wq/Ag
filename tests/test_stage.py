@@ -11,7 +11,7 @@ from test_free import DANIEL, say, talk
 
 from sochen.brain.business import load
 from sochen.brain.ideas import Ideas
-from sochen.brain.meaning import Meaning, Replies, read, replies
+from sochen.brain.meaning import SURE, Meaning, Replies, read, replies
 from sochen.brain.phrases import ready_lines
 from sochen.brain.stage import CURTAIN, KINDS, stand_in
 from sochen.brain.sums import reckon
@@ -128,7 +128,8 @@ async def test_a_written_answer_is_said_at_once_and_only_once(bank):
 def test_an_answer_to_a_question_needs_the_question(bank):
     said = "אשתי עונה"
     assert bank.find(said, "מי עונה אצלך היום?")[0].after
-    assert not bank.find(said, "איזה עסק יש לך?")[0].after
+    found, near = bank.find(said, "איזה עסק יש לך?")
+    assert not found.after or near < SURE                    # מתחת לזה התשובה לא נאמרת
 
 
 def test_the_bank_is_well_formed_and_recorded_ahead():

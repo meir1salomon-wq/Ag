@@ -12,11 +12,14 @@ import json
 import logging
 import re
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from ..hebrew.patterns import rx
+from .pick import Picker, Trees
 
 log = logging.getLogger("sochen.meaning")
 
@@ -69,6 +72,7 @@ class Meaning:
         return np.array(out, np.float32)
 
 
+_REQUEST = rx(r"(?:תספרי?|תגידי?|תני?|תסבירי?|תמכרי?|תמכור|תבחרי?|תעני?|תענה|דברי? איתי)|^ו?(?:מה|איך|למה|כמה|מתי|איפה|מי)(?= )")
 _ME, _YOU = re.compile(r"(?<![א-ת])(?:אני|לי|שלי|אצלי|אותי|אנחנו|לנו|שלנו|עליי)(?![א-ת])"), re.compile(r"(?<![א-ת])ו?(?:אתה|לך|שלך|אצלך|אותך|אתם|לכם|שלכם|עליך|בך)(?![א-ת])")
 
 
@@ -77,10 +81,25 @@ def _whom(text: str) -> int:
     return bool(_ME.search(text)) - bool(_YOU.search(text))
 
 
+def _waits(part: str) -> bool:
+    """החלק הזה מחכה לתשובה: שאלה, או בקשה כמו "תספר לי בדיחה". מה שלפניו הוא רק הרקע."""
+    return "?" in part or bool(_REQUEST.search(part))
+
+
+def pieces(text: str) -> list[tuple[str, float, int]]:
+    """כל מה שנאמר, ואחריו כל משפט לחוד: איזה חלק הוא מהכול, והאם הוא זה שמחכה לתשובה."""
+    parts = [p for p in _PARTS.split(text) if len(p.split()) >= 2]
+    n, waiting = len(text.split()), any(map(_waits, parts))
+    return [(text, 1.0, 0), *((p, len(p.split()) / n, (1 if _waits(p) else -1) if waiting else 0) for p in (parts if len(parts) > 1 else ()))]
+
+
 def _bare(text: str) -> str:
     return re.sub(r"[?!.,]+\s*$", "", " ".join(text.split()))
 
 
+_SELLS = re.compile(r"(?<![א-ת])[ושהבלמכ]{0,2}(?:שיחות|לקוח(?:ות|ה|ים)?|מתקשר(?:ים|ת|ות)?|טלפון|הצוות|לרשום|רושם|רשמתי|מחיר|תור|תורים|העסק|לחזור אליך|יחזרו|יחזור|נכנס|מענה|עונה|עונים|יענה|להזמין|מספר מדויק|סוגרים|המוצרים|עובד(?:ים|ות)|רשומה)(?![א-ת])")
+_SELLS_HARD = re.compile(r"(?<![א-ת])ה?שיחות|מי עונה|מתקשרים אליך|לחזור אליך|ללקוחות|(?<![א-ת])לקוח")
+_OF_TRADE = re.compile(r"(?<![א-ת])[ובלכמהש]{0,2}(בלמים|בולמים|בול עץ|עצים|לימון|טרקטורון|מעלי(?:ת|ות)|טכנאי|פודל|צמר|מסרגה|סלק|קובה|כופתאות|שניצל|קילו|חלות|חלה|עוגה|עוגות|אולם|חתונה|ארגזים|קרח|דייגים|דבש|דבורים|בניינים|בניין|מטופל(?:ת|ים)?|הסעות|הסעה|מיניבוס|אורתודונט|תספורת|משקפיים|זר|אבנים|כבאים|חדר בריחה|חדרי בריחה|צימר|סנפלינג|גוף האדם|שמלה|שמלות|פיצה|מגש|סיור)(?![א-ת])")
 REMEMBER = "סיפרת לי ש{}."
 
 
@@ -96,7 +115,21 @@ class Reply:
     on: list[str] = field(default_factory=list)       # "*": המשך שמתאים כמעט לכל תשובה
     back: str = ""                         # "~": חזרה לעסק דרך מה שהוא סיפר
     fact: str = ""                         # "<": מה זוכרים ממנו
+    _trade: frozenset[str] | None = field(default=None, repr=False)
     wish: str = ""                         # "&": מה מאחלים לו בפרידה
+
+    @property
+    def trade(self) -> frozenset[str]:
+        """מילים של ענף אחד שיש בתשובה: "אם כתבת לי מחיר לבלמים". היא נאמרת רק למי שדיבר על זה."""
+        if self._trade is None:
+            said = set(_OF_TRADE.findall(self.say[0])) if self.say else set()
+            self._trade = frozenset(w[:3] for w in said | set(_OF_TRADE.findall(" ".join(self.asks)))) if said else frozenset()
+        return self._trade
+
+    @property
+    def sells(self) -> bool:
+        """מדברת על הטלפון של העסק או על הלקוחות שלו. למי שאין לו עסק, או למי שמספר על הבית, לא אומרים אותה."""
+        return bool(self.say) and bool((_SELLS_HARD if self.do == "chat" else _SELLS).search(self.say[0]))
 
     @property
     def lines(self) -> list[str]:
@@ -167,25 +200,22 @@ def _saved(texts: list[str], meaning: Meaning, file: Path | None) -> np.ndarray:
     return points
 
 
-SAID_IT = 0.05
-
-
 class Replies:
     """מאגר התשובות של עסק אחד."""
 
     def __init__(self, replies: list[Reply], meaning: Meaning, saved: Path | None = None, core: Sequence[Reply] = ()):
         """``saved``: הנקודות של המשפטים במאגר. מחשבים אותן פעם אחת, כי במחשב חלש זה לוקח דקה."""
         self.replies, self.meaning = replies, meaning
-        self._which = np.repeat(np.arange(len(replies)), [len(r.asks) for r in replies])
         self.core = list(core)                               # מה שכולם שואלים על הסוכן עצמו. הרבה ניסוחים לכל נושא
-        self._topic = np.repeat(np.arange(len(self.core)), [len(r.asks) for r in self.core])
-        points = _saved([a for r in (*replies, *self.core) for a in r.asks], meaning, saved)
-        points, heart = points[:len(self._which)], points[len(self._which):]
+        both = [*replies, *self.core]
+        texts = [a for r in both for a in r.asks]
+        points = _saved([*texts, *(r.say[0] if r.say else r.asks[0] for r in both)], meaning, saved)
+        points, says = points[:len(texts)], points[len(texts):]
         self._seen: dict[str, np.ndarray] = {}
-        self._whom = np.array([_whom(a) for r in replies for a in r.asks])
         self._middle = points.mean(0)                        # מה שמשותף לכל המשפטים לא אומר כלום, אז מורידים אותו
-        self._points = self._center(points)
-        self._heart = self._center(heart) if len(heart) else heart
+        points = self._center(points)
+        says = says - says.mean(0)
+        self.picker = Picker(texts, np.repeat(np.arange(len(both)), [len(r.asks) for r in both]), points, says / np.maximum(1e-6, np.linalg.norm(says, axis=1, keepdims=True)), _whom, Trees())
         for r in self.core:
             r.used = f"core:{r.asks[0][:40]}"
 
@@ -203,54 +233,33 @@ class Replies:
                 seen[t] = self.meaning([t])[0]
         return self._center(np.array([seen[t] for t in texts]))
 
-    def topic(self, text: str, weak: bool = False) -> tuple[Reply, float] | None:
-        """הנושא שהוא שאל עליו, אם זה אחד מאלה שכולם שואלים. כל נושא נמדד לפי שלושת הניסוחים הקרובים ולא לפי אחד,
-        ורק נושא שבולט מעל כל האחרים נבחר: משפט אחד דומה במקרה, שלושה לא. ``weak``: עדיף על "אני לא יודע"."""
+    def _score(self, text: str, last: str = "", skip: str = "", fits: Callable[[Reply], bool] | None = None) -> np.ndarray:
+        """ציון לכל תשובה ולכל נושא. מי שאמר שלושה משפטים ברצף נבדק גם על כל אחד מהם, כי השאלה היא בדרך כלל רק באחד."""
+        both = [*self.replies, *self.core]
+        found = [r.about is None or bool(r.about.search(text)) for r in both]
+        said_it = np.array([bool(r.about) and hit and not r.about.pattern.startswith("^(?!") for r, hit in zip(both, found)], float)
+        may = np.array([hit and not (skip and skip in r.say) and not (r.after and not (last and r.after.search(last))) and not (fits and not fits(r)) for r, hit in zip(both, found)])
+        said = pieces(text)
+        return np.max([self.picker(t, v, may, said_it, share, waits) for (t, share, waits), v in zip(said, self.vectors([t for t, *_ in said]))], axis=0)
+
+    def topic(self, text: str, weak: bool = False, fits: Callable[[Reply], bool] | None = None) -> tuple[Reply, float] | None:
+        """הנושא שהוא שאל עליו, אם זה אחד מאלה שכולם שואלים. ``weak``: עדיף על "אני לא יודע"."""
         text = re.sub(r",? או שאני [א-ת]+[.!]*$", "", text)      # "תגיד לי מי החברה או שאני מנתקת"
-        parts = [p for p in re.split(r"(?<=[.?!,])\s+", text) if len(p.split()) >= 2]
-        asked = [text, *(parts if len(parts) > 1 else ())]
         if not self.core or not text.strip():
             return None
-        near = self.vectors(asked) @ self._heart.T
-        score = np.empty((len(asked), len(self.core)))
-        for k in range(len(self.core)):
-            best = np.sort(near[:, self._topic == k], axis=1)[:, ::-1]
-            score[:, k] = (best[:, 0] + best[:, :3].mean(1)) / 2
-        asks = any("?" in p for p in parts)
-        for i, p in enumerate(asked):
-            score[i] -= 0.03 * bool(i) + 0.1 * bool(i and asks and "?" not in p)      # "אתה בחור טוב. יש לך אבא ואמא?": עונים על השאלה
-        for k, r in enumerate(self.core):
-            if r.about and not r.about.search(text):
-                score[:, k] = -9
-        flat = score.max(0)
-        if score.shape[1] < 2:
-            return None
-        first, second = np.argsort(-flat)[:2]
-        sure, clear = float(flat[first]), float(flat[first] - flat[second])
-        clear += 0.07 * (self.core[first].do == self.core[second].do == "chat")      # שני נושאים קרובים של פטפוט: שניהם בסדר
-        return (self.core[first], sure) if sure >= 0.62 and clear >= 0.07 or sure >= 0.54 and clear >= 0.13 or weak and sure >= 0.44 and clear >= 0.04 else None
+        score = self._score(text, fits=fits)[len(self.replies):]
+        best = int(score.argmax())
+        return (self.core[best], float(score[best])) if score[best] >= (0.38 if weak else SURE) else None
 
-    def find(self, text: str, last: str = "", skip: str = "") -> tuple[Reply, float] | None:
-        """התשובה הקרובה ביותר, וכמה היא קרובה. באמירה ארוכה בודקים גם כל חלק ממנה, כי השאלה היא בדרך כלל בסוף."""
-        parts = [p for p in _PARTS.split(text) if len(p.split()) >= 3]
-        asked = [text, *(parts if len(parts) > 1 else ())]
-        near = self.vectors(asked) @ self._points.T
-        near[1:] -= 0.04                                     # חלק של משפט פחות בטוח מהמשפט כולו
-        if len(parts) > 1 and "?" in parts[-1]:              # השאלה היא מה שמחכה לתשובה, ומה שלפניה הוא רק הרקע
-            near[[i for i, p in enumerate(asked) if i and "?" not in p]] -= 0.06
-        near = near.max(0)
-        if whom := _whom(text):                              # "אני עייף" ו"אתה מתעייף?" קרובים במשמעות, אבל מדברים על מישהו אחר
-            near[self._whom == -whom] -= 0.12
+    def find(self, text: str, last: str = "", skip: str = "", fits: Callable[[Reply], bool] | None = None) -> tuple[Reply, float] | None:
+        """התשובה הקרובה ביותר, וכמה היא קרובה."""
+        score = self._score(text, last, skip, fits)[:len(self.replies)]
+        n = len(text.split())
         for i, r in enumerate(self.replies):
-            if skip and skip in r.say or r.about and not r.about.search(text):
-                near[self._which == i] = -9
-            elif r.about and not r.about.pattern.startswith("^(?!"):      # המילה שהתשובה הזאת חייבת באמת נאמרה, אז היא בטוחה יותר
-                near[self._which == i] += SAID_IT
-            if r.after:                                      # תשובה לשאלה שלנו: אם לא שאלנו היא לא קיימת, ואם שאלנו היא סבירה יותר
-                fits = bool(last and r.after.search(last)) and len(text.split()) <= 14
-                near[self._which == i] += (0.2 if len(text.split()) <= 4 else 0.1 if len(text.split()) <= 9 else 0.05) if fits else -9
-        best = int(near.argmax())
-        return self.replies[self._which[best]], float(near[best])
+            if r.after and score[i] > -5:                    # תשובה לשאלה שלנו: אם שאלנו היא סבירה יותר
+                score[i] += (0.2 if n <= 4 else 0.1 if n <= 9 else 0.05) if n <= 14 else -9
+        best = int(score.argmax())
+        return self.replies[best], float(score[best])
 
 
 def replies(folder: Path, meaning: Meaning) -> Replies | None:
