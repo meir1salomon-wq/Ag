@@ -234,3 +234,31 @@ async def test_what_did_you_say(real):
     await say(c, "יש לי מוסך")
     before = await say(c, "אתה קובע תורים?")
     assert before.split(".")[0] in await say(c, "מה אמרת?")
+
+
+async def test_a_worry_is_heard_and_a_joke_is_not_told_twice(real):
+    c = talk(replies=real)
+    first = await say(c, "אני מורה פרטי. ספר לי בדיחה")
+    told = await say(c, "חחח גרוע. עוד אחת")
+    assert told and told != first
+    told = await say(c, "עוד אחת, ואחר כך אגיד לך משהו, קשה לי לאחרונה, שלושה תלמידים עזבו")
+    assert "מדאיג" in told
+
+
+@pytest.mark.parametrize("text", ["כמה עולה לי שיהיה לי אתה", "מה? אני לא בתפקיד, אני שואלת כמה זה עולה לי"])
+async def test_his_own_price_is_never_the_sample_price(real, text):
+    c = talk(replies=real)
+    for line in ("אני מלמדת ריקוד, יש לי סטודיו", "מה אתה יודע לעשות?", "ננסה. היי, הבת שלי בת חמש, יש מקום בחוג בלט?"):
+        await say(c, line)
+    assert c.state.acting
+    told = await say(c, text)
+    assert "₪" not in told and "מחיר" in told and not c.state.acting
+
+
+@pytest.mark.parametrize("text, right", [
+    ("איך אני יודעת שזה לא עוד הונאה?", "נכון לחשוד"), ("יש לכם מישהו שכבר משתמש בזה?", "חדשים"), ("ומה קורה אצלך כשמישהו צורח תוציאו אותי?", "מעביר"),
+    ("מי בחברה שלכם יכול להיכנס להקלטות?", "נשאר אצלך"), ("אם אתה מבין לא נכון, מי אחראי?", "אחריות")])
+async def test_trust_questions(real, text, right):
+    c = talk(replies=real)
+    await say(c, "יש לי קליניקה")
+    assert right in await say(c, text)
