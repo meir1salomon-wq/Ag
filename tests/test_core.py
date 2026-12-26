@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from test_free import DANIEL, say, talk
 
+from sochen.brain.anyshop import ANY_LINES, AnyShop
+from sochen.brain.free import _a_shop
 from sochen.brain.meaning import Meaning, Replies, read
 from sochen.brain.sums import reckon
 from sochen.brain.state import State
@@ -134,3 +136,53 @@ async def test_the_number_he_gave_in_the_show_is_heard(real):
 def test_not_every_number_is_a_count_of_calls(text):
     s = State()
     assert not reckon(text, "כמה שיחות נשארות אצלך בלי מענה ביום, בערך?", s)
+
+
+async def test_a_business_nobody_prepared_for_can_be_played(real):
+    c = talk(replies=real)
+    await say(c, "אני עושה קובה וממולאים מהבית")
+    c.state.trade = c.state.trade if c.state.trade else "אוכל ביתי"
+    told = await say(c, "תעשה לי הדגמה. אני לקוחה: היי, אפשר שלושים קובה לשישי?")
+    assert "שלושים קובה לשישי" in told and "על איזה שם" in told and "₪" not in told
+    assert "לדוגמה" in await say(c, "כמה זה יוצא?")
+    assert "שם" in await say(c, "כן")
+    assert "שושנה" in await say(c, "שושנה")
+    done = await say(c, "אפס חמש שתיים, שש שש שלוש, ארבע ארבע אחת אפס")
+    assert "רשמתי" in done and not c.state.acting and not c.state.phone and not c.requests["reply"]
+
+
+def test_any_shop_asks_to_be_taught_what_only_the_owner_knows():
+    shop = AnyShop()
+    assert shop.answer("איך מנקים את זה אחרי?") is None
+    assert "אישר" in shop.answer("זה יקר לי, תעשה הנחה")
+    assert "מצטער" in shop.answer("המגש לא הגיע")
+    assert all("₪" not in x for x in ANY_LINES)
+
+
+async def test_groom_in_the_middle_of_a_question(real):
+    c = talk(replies=real)
+    await say(c, "אני מנהל אולם אירועים")
+    await say(c, "מה אתה אומר לזוג?")
+    assert "האירועים" in await say(c, "לא! תדבר איתי כאילו אני החתן. היי, פנוי אצלכם בארבעה ביוני?") and c.state.acting
+
+
+async def test_a_question_about_a_trial_is_not_a_show(real):
+    c = talk(replies=real)
+    await say(c, "יש לי חנות לציוד לבריכות")
+    c.history.append({"role": "assistant", "content": "רוצה לשמוע איך זה נשמע אצלך? דבר איתי כאילו התקשרת לעסק שלך."})
+    assert "ניסיון" in await say(c, "בסדר. ויש ניסיון? או שאני קונה חתול בשק") and not c.state.acting
+
+
+@pytest.mark.parametrize("text, shop", [
+    ("כן? חנות ממתקים. רגע, יש לי ילד פה", "חנות ממתקים"), ("הלו, מעבדה לשעונים עתיקים", "מעבדה לשעונים עתיקים"), ("כן, יש לי רפת", "רפת"),
+    ("לא מעניין אותי", ""), ("יוסי", ""), ("אני באמצע משהו", ""), ("תענה לי", "")])
+def test_a_shop_we_never_heard_of(text, shop):
+    assert _a_shop(text) == shop
+
+
+async def test_in_business_talk_the_small_model_does_not_guess(real):
+    c = talk(replies=real)
+    told = await say(c, "כן, אני מגדל פטריות")
+    assert c.state.trade and "?" in told
+    await say(c, "הכי הרבה מתקשרים אליי ממסעדות, על כל מיני סוגים שאין לי")
+    assert not c.requests["reply"]

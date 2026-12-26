@@ -36,17 +36,18 @@ from .meaning import SURE, Replies, Reply
 from .harm import CALMED, CASES, HARM_LINES, NOT_ME, harm
 from .plan import Plan
 from .mirror import MIRROR_LINES, STRONG, facts, mirror
-from .stage import CURTAIN, CURTAIN_KNOWN, CURTAIN_UP, WHICH_SHOP, stand_in, wanted
+from .anyshop import ANY_LINES, AnyShop
+from .stage import CURTAIN, CURTAIN_KNOWN, CURTAIN_UP, KINDS, WHICH_SHOP, shops, stand_in, wanted
 from .stage import ALLERGY, BODY, CARRY_ON, LEARNED, PROVED, TEACH, WEEP
 from .sums import _LOST_ASKED, _WORTH_ASKED, ASKS_TOTAL, CORRECTS, HEDGED, OFTEN, reckon
 from .wiki import Wiki, everyday, question_words, stem, stems
 
 log = logging.getLogger("sochen.free")
 
-_ACT = rx(r"ה?לקוחה? מתקשרת? ?(?=:)|(?:עכשיו )?אני (?:אמא|אבא|זוג|דייר|תייר|מטופלת?|סטודנטית?|בעל דירה),? (?:ש)?(?:התקשרתי|מתקשרת?)|(?:נגיד |בוא נגיד |תחשוב )?(?:ש)?אני (?:ה)?לקוחה?(?![א-ת])(?: שלך| שמתקשרת?| עכשיו)?(?! (?:ה)?ראשו)(?! של(?:כם|ך) כבר| טובה? של| קבועה? של| של )|ת(?:היה|היי|הי) (?:עכשיו )?(?:ה)?(?:נציגה?|מזכירה?|פקידה?|מוכרת?)|"
-          r"(?:בוא|בואי|אפשר|רוצה|יאללה|טוב|אוקיי|סבבה)?,? ?(?:נעשה |לעשות |עכשיו )*(?:ניסיון|סימולציה|הדגמה|(?:נ?נסה|לנסות|נבדוק|לבדוק) אותך)|תעשה כאילו|תדגים|משחק תפקידים|אני מתקשרת? (?:לעסק|להזמין)")
+_ACT = rx(r"ת(?:היה|היי) (?:אתה|את) ה?[א-ת]+|כאילו (?:ש)?אני (?:ה)?(?:חתן|כלה|זוג|אמא|אבא|דיירת?|מטופלת?|לקוחה?|אורחת?|קונה|תלמידה?)|ה?לקוחה? מתקשרת? ?(?=:)|(?:עכשיו )?אני (?:אמא|אבא|זוג|דייר|תייר|מטופלת?|סטודנטית?|בעל דירה),? (?:ש)?(?:התקשרתי|מתקשרת?)|(?:נגיד |בוא נגיד |תחשוב )?(?:ש)?אני (?:ה)?לקוחה?(?![א-ת])(?: שלך| שמתקשרת?| עכשיו)?(?! (?:ה)?ראשו)(?! של(?:כם|ך) כבר| טובה? של| קבועה? של| של )|ת(?:היה|היי|הי) (?:עכשיו )?(?:ה)?(?:נציגה?|מזכירה?|פקידה?|מוכרת?)|"
+          r"(?:בוא|בואי|אפשר|רוצה|יאללה|טוב|אוקיי|סבבה)?,? ?(?:נעשה |לעשות |עכשיו )*(?:(?<!יש )(?<!תקופת )ניסיון|סימולציה|הדגמה|(?:נ?נסה|לנסות|נבדוק|לבדוק) אותך)|תעשה כאילו|תדגים|משחק תפקידים|אני מתקשרת? (?:לעסק|להזמין)")
 _OFFERED = re.compile(r"שלקוח שלך היה שואל|הכי מסובכת שלך|אתה הלקוח|(?:אתה|את|תהיה|תהיי) הלקוחה?|כמו לקוח|כאילו התקשרת|נגיד: שלום|שבאמת שאלו אותך")          # הצענו הדגמה, ו"יאללה" עכשיו אומר כן
-_STOP = rx(r"(?:די|חלאס|נגמר(?:ה)?|מספיק)(?: כבר)?(?: עם)? (?:ה)?(?:דוגמה|הדגמה)|(?:ה)?(?:דוגמה|הדגמה|משחק) (?:נגמר(?:ה)?|הסתיימ(?:ה)?)|חלאס|לא (?:רוצה|ביקשתי|צריך) (?:ה)?(?:דוגמה|הדגמה)|(?:איתך|אליך),? דניאל|(?:טוב |אוקיי |סבבה )*(?:הבנתי|קיבלתי|ראיתי) (?:את )?(?:ה)?(?:רעיון|פואנטה|עיקרון)|(?:סוף|נגמר|מספיק|די|נעצור|עצור|תעצור|תעצרי|תפסיקי?|נפסיק)(?: עם| את)? (?:ה)?(?:משחק|סימולציה|ניסיון|הדגמה|תרגיל|הצגה)|(?:צא|צאי|תצא|תצאי|נצא) מזה|(?:לא נתתי|לא אמרתי) לך (?:שום |אף )?מחיר|ש(?:יתקשרו|יחזרו) אליי|תחזור לעצמך|"
+_STOP = rx(r"(?:די|חלאס|נגמר(?:ה)?|מספיק)(?: כבר)?(?: עם)? (?:ה)?(?:דוגמה|הדגמה)|(?:ה)?(?:דוגמה|הדגמה|משחק) (?:נגמר(?:ה)?|הסתיימ(?:ה)?)|חלאס|לא (?:רוצה|ביקשתי|צריך) (?:ה)?(?:דוגמה|הדגמה)|(?:איתך|אליך),? דניאל|(?:טוב |אוקיי |סבבה )*(?:הבנתי|קיבלתי|ראיתי) (?:את )?(?:ה)?(?:רעיון|פואנטה|עיקרון)|(?:סוף|נגמר|מספיק|די|נעצור|עצור|תעצור|תעצרי|תפסיקי?|נפסיק)(?: עם| את)? (?:ה)?(?:משחק|סימולציה|(?<!יש )(?<!תקופת )ניסיון|הדגמה|תרגיל|הצגה)|(?:צא|צאי|תצא|תצאי|נצא) מזה|(?:לא נתתי|לא אמרתי) לך (?:שום |אף )?מחיר|ש(?:יתקשרו|יחזרו) אליי|תחזור לעצמך|"
            r"אתה (?:לא רע|טוב|מעולה|אדיר|מדהים)|זה (?:היה|עובד) (?:לא רע|טוב|מעולה|יפה|אדיר)|זרמת|כל הכבוד|ככה זה (?:יהיה|יישמע|יעבוד|נשמע|עובד) אצלי|(?:אוקיי |טוב |בסדר )*(?:מספיק|סטופ|עצור)(?=[ ,.!]*$)|מה (?:עושים )?(?:עכשיו|הלאה)|איך (?:מתקדמים|ממשיכים|מתחילים)|(?:כמה|מה) (?:אתה|השירות) (?:עולה|עושה)|(?:נחזור|חזרה) ל(?:עניין|נושא)|יצאתי מהתפקיד|(?:די|מספיק|עזוב)(?: כבר)? (?:עם )?(?:ה)?הצג(?:ה|ות)|תפסיקי? לשחק|(?:סיימנו|גמרנו|סיימתי|די) לשחק|(?:יצאנו|תצא|צא) מה(?:משחק|תפקיד|הדגמה)|ת?חזור ל(?:היות )?דניאל|(?:אני )?(?:עוצרת?|עצור|עצרי|סטופ)(?=[ ,.!?]*$|[,.!] | דניאל)|(?:ת?חזור|תחזרי) (?:אליי|אלי|להיות)(?: דניאל)?|דניאל,? (?:אני רוצה (?:לדבר|לשאול) אותך|אני רוצה לדבר|דבר איתי|עצור)|כבר לא לקוח|(?:דיברתי|שיחקתי|התקשרתי) כאילו|מהצוות(?: שלכם)?|לא אתה(?=[ ,.!]*$)")
 _GREETS = re.compile(r"(?:^|[.!,] ?|(?:טוב|אוקיי|סבבה|יאללה) )(?:שלום|הלו|היי)[?!., ]+(?!דניאל)[א-ת]+[?!.,]? [א-ת]+")
 _I_NEED = rx(r"אני (?:צריכה?|רוצה|מחפשת?|לקוחה?|אמא של|אבא של)|יש לי|התקלקל|תקוע|למה")
@@ -135,6 +136,20 @@ _TOLD_YOU = rx(r"אמרתי לך ש[א-ת]+ [א-ת]+|שאלתי (?:על |אם )?
 _TOLD_ONLY = re.compile(r"^(?:אמרתי לך ש|שאלתי (?:אותך )?(?:על |אם )?)")
 _THEIR_WORDS = rx(r"^(?:אז |טוב,? |נו,? |אוקיי,? )*(?:אני |הייתי )?אומרת? (?:לו|לה|להם|להן|ללקוחות?|שזה|ש[א-ת]+ [א-ת]+)")
 _ASKED_THEM = rx(r"מה אתה? (?:אומרת?|עונה) (?:בדרך כלל|להם|ללקוח)|מה את (?:אומרת|עונה) (?:בדרך כלל|להם|ללקוח)|לבדוק קודם\?|לבדוק לבד\?|תן לי את הנוסח|מה אתה עונה")
+_TAKEN_BACK = re.compile(r"^.*?(?:[-—,.] *|\.\.+ *)לא,? (?:סתם|מה אני אומרת?|רגע|סליחה),? *")      # "אני ספר, לא, סתם, יש לי דוכן מיצים"
+_CONFUSED = re.compile(r"^(?:(?:מה|רגע|אחי|סליחה)[?!, ]+)*(?:איזה|איזו|אילו) [א-ת' ]{2,25}\?|^מה\?\?|לא הבנתי|מה (?:זה )?קשור|על מה אתה מדבר|אתה שיכור")
+_NOT_SHOP = re.compile(r"(?<![א-ת])(?:לא|אין|מה|מי|למה|אתה|אתם|תגיד|שמע|תשמע|עזוב|באמצע|רגע|בסדר|תודה|נשמע|תענה|תעני|הלכתי|שלי|לך|לי|היה|הייתי|אמרתי|כבר)(?![א-ת])")
+
+
+def _a_shop(text: str) -> str:
+    """"הלו, מעבדה לתכשיטים, צורף מדבר" אחרי "איזה עסק יש לך?". שם של עסק, או כלום."""
+    for part in re.split(r"[.,!?]\s*", re.sub(r"^(?:(?:כן|הלו|שלום|היי|אהלן|אה)[?,.! ]+)+", "", text)):
+        part = re.sub(r"^(?:אני|יש לי|זה|זו|פה|כאן|מדבר(?:ת)?|מ)\s+", "", part.strip())
+        if part and len(part.split()) <= 5 and part not in KNOWN and part.split()[0] not in KNOWN and not _NOT_SHOP.search(part) and len(part) >= 3:
+            return part
+    return ""
+
+
 _RHETORIC = rx(r"(?:אתה|את) (?:יודעת?|מבינה?) איך זה|אתה (?:מבין|יודע)(?=[ ,.!?]*$)|מה ש[א-ת]+(?: לי| לך)?|מה לעשות(?=[ ,.!]*$)|מה יש(?=[ ,.!]*$)")
 _NO_GUESS = rx(r"[ובלכמהש]{0,2}(?:הקלט(?:ה|ות)?|מקליטה?|מוקלטת?|אחריות|אחראי|חוק|חוקי|פרטיות|סודיות|תקוע(?:ה|ים)?|בן אדם|נציג|יומן|בוקינג|פנוי|תפוס|שרת|זיכרון|מעבד)")      # על אלה מודל קטן לא עונה. שם הוא שיקר
 _ABILITY = rx(r"(?:אתה|את|אתם) (?:[א-ת]+ )?(?:עונה|יודעת?|יכולה?|תדעי?|תוכלי?|תענה|מעבירה?|רושמת?|שומרת?|מתחברת?|קובעת?|תגידי?|אחראי(?:ת|ם)?)[^.]*(?:לקוח(?:ות|ה)?|עסק|טלפון|שיחה|שיחות|יומן|מחיר|הקלטה|אחריות|חוזה|מחשב|בלילה|בשבת)|מי אחראי|(?:ה)?(?:חברה|צוות|שירות|תוכנה|מערכת) (?:שלכם|שלך)|אצלכם")
@@ -180,6 +195,7 @@ class FreeConversation(Conversation):
     def __init__(self, business: Business, *args, knowledge: Wiki | None = None, replies: Replies | None = None, **kw):
         super().__init__(business, *args, **kw)
         self.replies, self._close = replies, None            # מאגר התשובות, ומה שהכי קרוב בו למה שנאמר עכשיו
+        self._any: AnyShop | None = None
         self.stage: Conversation | None = None               # ההדגמה: סוכן אמיתי של עסק לדוגמה, מהסוג שלו
         self._on_stage = False
         self.knowledge, self._about, self._facts = knowledge, "", ""     # הספר, הערך האחרון שדיברנו עליו, וכל העובדות שניתנו בשיחה
@@ -216,7 +232,7 @@ class FreeConversation(Conversation):
     def _hint(self, text: str, sig: set[str]) -> str:
         """התזכורת לתור הזה: מי הוא, האם אנחנו באמצע הדגמה, ורעיון אחד לתשובה."""
         s, bits = self.state, []
-        trade = self.ideas.trade(text) if _MINE.search(text) or len(text.split()) <= 4 and not _ASKS.search(text) else None
+        trade = self.ideas.trade(_TAKEN_BACK.sub("", text)) if _MINE.search(text) or len(text.split()) <= 4 and not _ASKS.search(text) else None
         new = None
         if trade and trade.name != s.trade and (not s.trade or _BUSINESS.search(text)):
             new, s.trade = trade, trade.name
@@ -375,6 +391,12 @@ class FreeConversation(Conversation):
             self._after(told)
             yield self.say(told, "scripted")
             return
+        if told := self._instead(text, last):
+            self._pending.append(told)
+            self._record(told, "scripted")
+            self._after(told)
+            yield self.say(told, "scripted")
+            return
         entry["hint"] = ". ".join(x for x in (plan.note, self._hint(text, sig)) if x)
         said: list[str] = []
         async with contextlib.aclosing(self._talk(text)) as sentences:
@@ -414,7 +436,7 @@ class FreeConversation(Conversation):
                 yield part
             return
         waited, s.tries["demo"] = s.tries.get("demo", 0), 0
-        trade = self.ideas.trade(text)
+        trade = self.ideas.trade(_TAKEN_BACK.sub("", text))
         opened = _STARTS.match(text) and s.turn > 2 and any(_OFFERED.search(m["content"]) for m in self.history[-8:] if m["role"] == "assistant") and not _CALL_ME.search(text)      # "בסדר בוא. שלום, זה בית מרקחת?"
         plays = opened or (_OFFERED.search(last) and 2 <= len(text.split()) and (_AS_CUSTOMER.search(text) or _GREETS.search(text)) or s.turn > 2 and _GREETS.search(text) and (_AS_CUSTOMER.search(text) or _I_NEED.search(text))) and not _TO_HIM.search(re.sub(r"ספרי?(?![א-ת])", "", text)) and not _CALL_ME.search(text) and not _DEAL.search(text)
         if _NO_SHOW.search(text) or _CALL_ME.search(text) or _NOT_ACT.search(text) or self._tender(text) and not opened:
@@ -427,7 +449,11 @@ class FreeConversation(Conversation):
         wants = self._topic and self._topic[0].do == "demo" and not self._tender(text)
         if not (plays or wants or _ACT.search(text) or waited and trade or _OFFERED.search(last) and len(text.split()) <= 4 and signals.yes_no(text) and "תודה" not in text and not _DEAL.search(text)):
             return
+        if self._topic and self._topic[0].do in ("", "owner") and self._topic[1] >= 0.62 and self._topic[0].asks[0] != "כמה זה עולה" and not (_ACT.search(text) or _STARTS.match(text) or _GREETS.search(text) or _ARRIVES.search(text) or len(ask.split()) >= 2):
+            return                                           # "ויש ניסיון, או שאני קונה חתול בשק?": שאלה עליי, ולא לקוח
         need = m[1].strip() if (m := _NEEDS.search(text)) else f"אני {m[1].strip()}" if (m := _WHO_NEEDS.search(text)) else re.sub(r"^(?:אוקיי|טוב|סבבה|יאללה|בסדר|נו|אז)[, ]+", "", text) if plays else ""
+        if not need and (m := _ACT.search(text)) and len((rest := re.sub(r"^[^.:!?]*[.:!?] *", "", text[m.end():])).split()) >= 2:
+            need = rest                                      # "תדבר איתי כאילו אני החתן. היי, פנוי אצלכם בארבעה ביוני?"
         need = re.sub(r"^(?:(?:שלום|הלו|היי|זה)[?!., ]*)+[א-ת ]{0,22}\?\s*(?=\S+ \S+)", "", need)      # "הלו מוסך? יש לי רעש": זו ברכה, ולא שאלה
         need = ask if len(ask.split()) >= 2 else need
         if not s.trade and trade:
@@ -439,6 +465,7 @@ class FreeConversation(Conversation):
             return
         known = any(t.name == s.trade for t in self.ideas.trades)
         b = await asyncio.to_thread(stand_in, s.trade if known else "", self.b.agent, Path(self.b.path or ".") / "demos.yaml")
+        self._any = AnyShop() if (s.trade if known else "") not in KINDS and not self._has_shop(s.trade) else None
         self.stage = stage = Conversation(b, None, Store(), direction="inbound", now=self.now)
         stage.state.gender, stage.state.voice_gender = s.gender, s.voice_gender
         s.acting, s.waiting = True, None
@@ -449,6 +476,9 @@ class FreeConversation(Conversation):
         if need:
             async for part in self._play(need):
                 yield part
+
+    def _has_shop(self, trade: str | None) -> bool:
+        return bool(trade) and trade in shops(Path(self.b.path or ".") / "demos.yaml")
 
     async def _play(self, text: str) -> AsyncIterator[Say]:
         if told := await asyncio.to_thread(self._lesson_turn, text):
@@ -463,6 +493,20 @@ class FreeConversation(Conversation):
         if told := self._careful(text):                      # אלרגיה, פריצת דיסק, מישהי שבוכה: לפני מחיר, תור וטלפון
             yield self.say(self.polish(told), "scripted")
             return
+        if self._any:
+            self._on_stage = True
+            if told := self._any.answer(text):
+                self.stage.history += [{"role": "user", "content": text}, {"role": "assistant", "content": told}]
+                self.stage.state.phone, self.stage.state.waiting = self._any.phone or None, self._any.waiting or None
+                yield self.say(self.polish(told), "scripted")
+                if self._any.done:
+                    self.state.acting = False
+                    yield self.say(self._curtain(), "scripted")
+                return
+            if (n := self.state.tries.get("teach", 0)) < len(TEACH):
+                self.state.tries["teach"], self._lesson = n + 1, text
+                yield self.say(self.polish(TEACH[n]), "scripted")
+                return
         if find_phone(text):                                 # "אה, אני עדיין הלקוחה? אפס חמש ארבע...": לסוכן בהצגה הולך רק המספר
             cut = re.sub(r"^[^?]{0,60}\?\s*", "", text)
             text = cut if find_phone(cut) else text
@@ -651,7 +695,7 @@ class FreeConversation(Conversation):
     def _must(self, text: str, sig: set[str], masked: bool) -> Plan | None:
         s, named = self.state, self.state.name
         plan = self._decide(text, sig, masked)
-        if not s.trade and not s.acting and not masked and not _OTHERS.search(text) and (_BUSINESS.search(text) or _OWNER.search(text)) and (trade := self.ideas.trade(text)):
+        if not s.trade and not s.acting and not masked and not _OTHERS.search(text) and (_BUSINESS.search(text) or _OWNER.search(text)) and (trade := self.ideas.trade(_TAKEN_BACK.sub("", text))):
             s.trade = trade.name                             # ענינו לו על משהו אחר, אבל את העסק שמענו ולא נשאל עליו שוב
         elif not s.trade and not s.acting and not masked and not _OTHERS.search(text) and (m := _BUSINESS.search(text)) and s.turn <= 12:
             s.trade = m[1].strip()                           # עסק שאין עליו שורה. לא יודעים עליו כלום, אבל לא שואלים שוב
@@ -728,7 +772,7 @@ class FreeConversation(Conversation):
             return plan
         if "ask_bot" in sig and not s.waiting and len(text.split()) <= 12 and not re.search(r"לקוח|להם|תגיד ש|יודע|יכול|למה|לכבות|אוטומטי", text) and (n := s.tries.get("bot", 0)) < len(BOT):
             s.tries["bot"] = n + 1
-            shop = self.ideas.trade(text) if not s.trade else None
+            shop = self.ideas.trade(_TAKEN_BACK.sub("", text)) if not s.trade else None
             s.trade = shop.name if shop else s.trade
             told = f"{NOT_HUMAN if n == 0 and re.search(r'בן אדם|אנושי|אדם אמיתי', text) and not re.search(r'רובוט|תוכנה|מחשב|בוט|הקלטה|או', text) else BOT[n]} {self._next_ask() if n == 0 and s.turn <= 3 else ''}".strip()
             self._after(told)
@@ -783,7 +827,7 @@ class FreeConversation(Conversation):
         if self._close and self._close[1] >= SAME and (plan := self._written(text, sig)):      # זה כמעט בדיוק מה שהתשובה נכתבה עליו
             return plan
         ask = self._asked_for if _MORE.search(text) and len(text.split()) <= 6 else text
-        shop = next((t for t in self.ideas.trades if t.name == s.trade), None) or (self.ideas.trade(text) if _MINE.search(text) else None)
+        shop = next((t for t in self.ideas.trades if t.name == s.trade), None) or (self.ideas.trade(_TAKEN_BACK.sub("", text)) if _MINE.search(text) else None)
         if told := self.ideas.aloud(ask, s.tries, shop.life if shop and not s.tries.get("life") else "", bool(s.trade or shop)):
             if shop and shop.life in told:
                 s.trade, s.tries["life"] = shop.name, 1
@@ -800,7 +844,7 @@ class FreeConversation(Conversation):
                 return self._written(text, sig) if sure else None                # נפרדים. לא שואלים עוד שאלה
             told = "" if sure else self._sober(text) or self._they_ask(text) or self._mirror(text, weak=True) or self._story(text) or self._listen(text)        # שאלה טובה עדיפה על תשובה שאולי נכתבה על משהו אחר
             return (Plan(scripted=told) if told else None) or self._written(text, sig) or self._nearly(text, said) or (Plan(scripted=told) if (told := self._always(text)) else None) or self._unknown(text) or (Plan(scripted=told) if (told := self._listen(text) or self._carry(text, said) or self._ask_back(text, said)) else None)
-        if (trade := self.ideas.trade(text)) and (len(text.split()) <= 2 or _BUSINESS.search(text) or _OWNER.search(text) or _ASKED_SHOP.search(said)) and len(text.split()) <= 16 and not _OTHERS.search(text):
+        if (trade := self.ideas.trade(_TAKEN_BACK.sub("", text))) and (len(text.split()) <= 2 or _BUSINESS.search(text) or _OWNER.search(text) or _ASKED_SHOP.search(said)) and len(text.split()) <= 16 and not _OTHERS.search(text):
             s.trade, s.tries["life"] = trade.name, 1
             return Plan(scripted=self.polish(self.ideas.meet(trade, s.turn)))
         return self._new_trade(text, said) or self._written(text, sig) or self._nearly(text, said) or (Plan(scripted=told) if (told := self._always(text)) else None) or self._unknown(text)
@@ -864,9 +908,9 @@ class FreeConversation(Conversation):
 
     def _nearly(self, text: str, said: str, least: float = 0) -> Plan | None:
         """כמעט בטוח שזה הנושא. עדיף על תשובה כללית, על "אין לי תשובה", ועל מודל קטן שמנחש."""
-        if not self.replies or self._topic or self.state.waiting or not self._question(text) or self._sad(text):
+        if not self.replies or self._topic or self.state.waiting == "phone_ok" or not self._question(text) or self._sad(text):
             return None
-        if not (found := self.replies.topic(_TOLD_ONLY.sub("", _ON_POINT.sub("", text)), weak=True)) or found[0].do in ("ready", "demo", "chat") or found[1] < least:
+        if not (found := self.replies.topic(_TOLD_ONLY.sub("", _ON_POINT.sub("", text)), weak=True)) or found[0].do in ("ready", "demo", "chat") or found[1] < max(least, 0.5 if self.state.waiting else 0):
             return None
         self._topic = found
         return self._heart(text, said)
@@ -932,7 +976,7 @@ class FreeConversation(Conversation):
         if any(re.search(r"אוהד|של מי\?|קבוצה", m["content"]) for m in self.history[-3:] if m["role"] == "assistant") and not s.tries.get("team"):      # "אמרתי לך סכנין!"
             s.tries["team"] = 1
             return self.polish("נכון, אמרת, סליחה. וכמה שנים אתה כבר סובל איתם?")
-        if not s.tries.get("life") and self.ideas.trade(text) and (shop := next((t for t in self.ideas.trades if t.name == s.trade), None)):      # את העסק שמענו, ועוד לא הראינו שאנחנו מכירים אותו
+        if not s.tries.get("life") and self.ideas.trade(_TAKEN_BACK.sub("", text)) and (shop := next((t for t in self.ideas.trades if t.name == s.trade), None)):      # את העסק שמענו, ועוד לא הראינו שאנחנו מכירים אותו
             s.tries["life"] = 1
             told = f"נכון, סליחה. {self.ideas.meet(shop, s.turn)}"
             self._after(told)
@@ -1135,6 +1179,33 @@ class FreeConversation(Conversation):
         s.tries[f"always:{kind}"] = n + 1
         return self.polish(lines[n])
 
+    def _instead(self, text: str, last: str) -> str:
+        """בשיחה על העסק מודל קטן ממציא ("אני משחק את השלושה"). כאן משפט ישר ושאלה טובה עדיפים. שיחה על החיים נשארת אצלו."""
+        s = self.state
+        if not self.replies or self._tender(text) or self._sad(text) or _HURT.search(text) or _LONELY.search(text):
+            return ""
+        asks = self._question(re.sub(r"^(?:כן|הלו|שלום|מה|היי)[?, ]+", "", text))
+        if s.turn <= 4 and not s.tries.get("life") and not asks and re.search(r"איזה עסק|יש לי את הכבוד|מה העסק", last) and (shop := s.trade or _a_shop(text)):
+            s.trade, s.tries["life"] = shop, 1               # עסק שלא הכרנו. מה שנכון בכל עסק נכון גם בו
+            return self.polish(SHOP[len(text) % len(SHOP)])
+        if not s.trade or any(m.match.search(text) for m in self.ideas.topics) and not _SHOPTALK.search(text):
+            return ""
+        if (_CONFUSED.search(text) or _NOT_THAT.search(text) and not asks or _SAID_ALREADY.search(text) or "שקר" in text) and (n := s.tries.get("mixed", 0)) < len(MIXED):
+            s.tries["mixed"] = n + 1
+            return self.polish(MIXED[n])
+        if asks:
+            if not (_PRODUCT.search(text) or _SERVICE.search(text) or _SHOPTALK.search(text) or _ABILITY.search(text) or re.search(r"לקוח|להם|אצלי", text)):
+                return ""                                    # "אתה אוהב שוקולד?", "מאיפה באים הגרעינים?": שאלה על העולם
+            n = s.tries.get("honest", 0)
+            s.tries["honest"] = n + 1
+            return self.polish(HONEST[n]) if n < len(HONEST) else ""
+        n = s.tries.get("nudge", 0)
+        if n >= len(NUDGE) or s.waiting:
+            return ""
+        s.tries["nudge"] = n + 1
+        step = self._drive(text, "", last)
+        return self.polish(f"{NUDGE[n][0]} {step or NUDGE[n][1]}")
+
     def _ask_back(self, text: str, last: str) -> str:
         """באמצע שיחה על העסק נאמר משהו שאין עליו כלום. מודל קטן זורק כאן משפט יפה וריק, ומוכר טוב שואל."""
         s = self.state
@@ -1284,7 +1355,7 @@ class FreeConversation(Conversation):
                 return Plan(scripted=d.line("ask_phone_missing"))
         if s.name and (waiting == "name" or not named and (waiting == "phone" or len(text.split()) <= 4)):
             s.waiting = None if s.phone else "phone"
-            if len(text.split()) > 6 and not (not s.trade and (self.ideas.trade(text) or _BUSINESS.search(text))):      # אמר עוד משהו חוץ מהשם, ומגיעה לו תשובה גם על זה
+            if len(text.split()) > 6 and not (not s.trade and (self.ideas.trade(_TAKEN_BACK.sub("", text)) or _BUSINESS.search(text))):      # אמר עוד משהו חוץ מהשם, ומגיעה לו תשובה גם על זה
                 return Plan(note=f"קוראים לו {s.name}. " + ("להודות לו בשמו, ולומר שמישהו מהצוות יחזור אליו" if s.phone else "לבקש ממנו את מספר הטלפון"))
             hello = f"נעים מאוד, {_called(s.name)}." if not s.tries.get("them") else f"{_called(s.name)}, רשמתי."
             if told := self._shop(text):
@@ -1300,7 +1371,7 @@ class FreeConversation(Conversation):
         s = self.state
         if s.trade or _OTHERS.search(text):
             return ""
-        trade, m = self.ideas.trade(text), _BUSINESS.search(text)
+        trade, m = self.ideas.trade(_TAKEN_BACK.sub("", text)), _BUSINESS.search(text)
         if not trade and not m:
             return ""
         s.waiting, s.tries["life"] = None, 1
@@ -1376,6 +1447,19 @@ HEARD = ("הבנתי, תודה.", "אוקיי, אני איתך.", "ברור.")
 SAID_IT = ("נכון, אמרת, סליחה.", "כן, זה כבר אצלי. ממשיכים.")
 BOT = ("כן, אני תוכנה, ואני אומר את זה ישר. קוראים לי דניאל, ואני עונה לטלפון של עסקים.", "כן, תוכנה לגמרי. אבל אפשר לדבר איתי רגיל, כמו שאתה מדבר עכשיו.", "תוכנה, מההתחלה ועד הסוף. מה זה משנה לך?")
 NOTES = "רשמתי גם את זה, והצוות רואה את זה לפני שהוא מתקשר.", "גם זה כתוב. יש עוד משהו שחשוב שידעו?", "כתבתי בדיוק כמו שאמרת."
+SHOP = (
+    "נעים מאוד. הטלפון תמיד מצלצל כשהידיים תפוסות, ובדיוק אז אני עונה במקומך. מה קורה היום עם מי שלא הספקת לענות לו?",
+    "יפה. אז כשאתה באמצע עבודה ומישהו מתקשר, אני עונה, מסביר ורושם. מי עונה אצלך היום כשאתה לא יכול?",
+)
+MIXED = (
+    "סליחה, התבלבלתי. בפשטות: כשאתה לא יכול לענות לטלפון של העסק, אני עונה במקומך. מה רצית לדעת?",
+    "צודק, זה לא היה קשור. תגיד לי שוב מה חשוב לך, ואני עונה רק על זה.",
+)
+NUDGE = (
+    ("הבנתי.", "ומי שמתקשר בדיוק ברגע כזה, מי עונה לו היום?"),
+    ("אוקיי, זה עוזר לי להבין.", "מה הדבר שהכי היית רוצה שיורידו ממך?"),
+    ("שומע אותך.", "ואם זה היה נפתר מחר, מה היה משתנה אצלך?"),
+)
 HONEST = (
     "על זה אין לי תשובה טובה, ואני לא אמציא לך. רוצה שבן אדם מהצוות יחזור אליך עם תשובה?",
     "את זה אני לא יודע, ועדיף שתשמע את זה ממני עכשיו. מה עוד חשוב לך לדעת?",
@@ -1465,7 +1549,7 @@ STEPS = ("ואיזה עסק יש לך?", "תגיד, כמה שיחות נשארו
          "על איזה שם לרשום, כדי שהצוות יחזור אליך?", "לאיזה מספר לחזור אליך?")
 DEAL, DEAL_NAME, DEAL_WHO = "מעולה. סגרנו שבן אדם מהצוות חוזר אליך עם מחיר ותנאים, כי עליהם אני לא מחליט.", "על איזה שם לרשום?", "מעולה. ואיך קוראים לך?"
 FAREWELL = "אין בעיה, לא אציק. אם יום אחד הטלפון יצלצל ולא יהיה מי שיענה, אתה כבר מכיר מישהו. יום טוב!", "היה נעים לדבר איתך. יום טוב!"
-FREE_LINES = (*HARM_LINES, *THEY_ASK, *THEIR_WORDS, "נכון, סליחה.", SAME_NUMBER, "ואיך קוראים לך?", "בן אדם, כן.", "חסר לי רק המספר.", "גם את זה רשמתי.", *(f"{CALMED} {line}" for line in HARM_LINES[:2]), *CASE, NO_NUMBER, NOT_ALL, *CHAT, NO_MAIL, *NO_PRICE, *ALWAYS_THERE, *HONEST, *NOTES, NO_MORE, "מעולה, המספר רשום.", REFUSED, LOCKED_NAME, LOCKED_PHONE, "שמעתי, ואני מכבד את זה. תודה על הזמן, ושיהיה לך יום טוב.", "סבבה, לא מפריע יותר. כשיהיה לך רגע, אני כאן. יום טוב!", "סבבה, לא מפריע לך עכשיו.", "לילה טוב, ותודה על השיחה.", "ומה ההמשך?", "אני משתתף בצער. להחזיק הכול לבד אחרי שהייתם שניים, זה לא פשוט. כמה שנים עבדתם ביחד?", "אני משתתף בצער. איך זה עכשיו, ביום יום?", "אז לא עכשיו, הכביש קודם. נדבר כשתעצור. סע בזהירות!", "אני משתתף בצער. אז היום הכול עליך, גם הלקוחות וגם הטלפון.", "אני אומר את זה שוב, בקצרה.", *MIRROR_LINES, *BOT, *SUES, *WITH_YOU, *SORRY, *MISSED, *THEIRS, *SAID_IT, *STORY, *HEARD, ALREADY, READY, READY_DONE, NO_CALL, "צודק, סליחה.", "סליחה, יצא לי מסובך.", SIMPLE, NOT_HUMAN, "בטח, אני רושם עכשיו.", *AGAIN_READY, FIRST, "התשובה נשארת אותה תשובה.", CALM_BYE, *LISTEN, *CURIOUS, *SOBER, *IF_SO, *ASK_BACK, *CAN_YOU, TEACH_ME, *NOT_KNOWN, _WHAT_NUMBER, *STEPS, DEAL, DEAL_NAME, DEAL_WHO, *FAREWELL,
+FREE_LINES = (*ANY_LINES, *SHOP, *MIXED, *(x for pair in NUDGE for x in pair), *HARM_LINES, *THEY_ASK, *THEIR_WORDS, "נכון, סליחה.", SAME_NUMBER, "ואיך קוראים לך?", "בן אדם, כן.", "חסר לי רק המספר.", "גם את זה רשמתי.", *(f"{CALMED} {line}" for line in HARM_LINES[:2]), *CASE, NO_NUMBER, NOT_ALL, *CHAT, NO_MAIL, *NO_PRICE, *ALWAYS_THERE, *HONEST, *NOTES, NO_MORE, "מעולה, המספר רשום.", REFUSED, LOCKED_NAME, LOCKED_PHONE, "שמעתי, ואני מכבד את זה. תודה על הזמן, ושיהיה לך יום טוב.", "סבבה, לא מפריע יותר. כשיהיה לך רגע, אני כאן. יום טוב!", "סבבה, לא מפריע לך עכשיו.", "לילה טוב, ותודה על השיחה.", "ומה ההמשך?", "אני משתתף בצער. להחזיק הכול לבד אחרי שהייתם שניים, זה לא פשוט. כמה שנים עבדתם ביחד?", "אני משתתף בצער. איך זה עכשיו, ביום יום?", "אז לא עכשיו, הכביש קודם. נדבר כשתעצור. סע בזהירות!", "אני משתתף בצער. אז היום הכול עליך, גם הלקוחות וגם הטלפון.", "אני אומר את זה שוב, בקצרה.", *MIRROR_LINES, *BOT, *SUES, *WITH_YOU, *SORRY, *MISSED, *THEIRS, *SAID_IT, *STORY, *HEARD, ALREADY, READY, READY_DONE, NO_CALL, "צודק, סליחה.", "סליחה, יצא לי מסובך.", SIMPLE, NOT_HUMAN, "בטח, אני רושם עכשיו.", *AGAIN_READY, FIRST, "התשובה נשארת אותה תשובה.", CALM_BYE, *LISTEN, *CURIOUS, *SOBER, *IF_SO, *ASK_BACK, *CAN_YOU, TEACH_ME, *NOT_KNOWN, _WHAT_NUMBER, *STEPS, DEAL, DEAL_NAME, DEAL_WHO, *FAREWELL,
               "הכול רשום, והצוות חוזר אליך. יום טוב!", "מעולה, רשום. ואיך קוראים לך?", "הכול רשום. מישהו מהצוות יחזור אליך, ואתם סוגרים את הפרטים.",
               "יש עוד משהו שמעניין אותך בינתיים?", "ולאיזה מספר לחזור אליך?", "כמה כסף משאיר אצלך לקוח אחד, בערך?", "וכמה מהן נשארות בלי מענה, בערך?",
               "זו לא הבטחה, זה רק חשבון, אבל שווה לבדוק אותו.", "רוצה שנמשיך מפה?")
