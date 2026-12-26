@@ -262,3 +262,10 @@ async def test_trust_questions(real, text, right):
     c = talk(replies=real)
     await say(c, "יש לי קליניקה")
     assert right in await say(c, text)
+
+
+async def test_what_his_customers_pay_is_not_what_he_pays(real):
+    c = talk(replies=real)
+    told = await say(c, "יש לי חנות לתיקון אופניים ואני לא מספיק לענות לטלפון.")
+    assert "סליחה" not in told                                # "לא מספיק" זה לא "די, מספיק"
+    assert "המחירים שלך" in await say(c, "אתה יכול להגיד ללקוחות כמה עולה תיקון.")
