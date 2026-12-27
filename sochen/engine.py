@@ -28,7 +28,7 @@ log = logging.getLogger("sochen.engine")
 
 
 # כמה מהתוספת מפעילים. במלוא העוצמה הוא שנון ומאבד את החוט. בשישים אחוז הוא גם נשמע כמו דניאל וגם עונה לעניין
-HIS_SHARE = 0.6
+HIS_SHARE = 0.7
 
 
 def voice_of(model: Path, businesses: Path) -> Path | None:

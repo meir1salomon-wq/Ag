@@ -413,3 +413,27 @@ async def test_someone_in_despair_never_gets_the_model(real, text):
 async def test_is_it_recorded_gets_a_straight_yes(real):
     for c in (talk(replies=real), trained(real)):
         assert (await say(c, "רגע, זה מוקלט?")).startswith("כן")
+
+
+async def test_life_goes_to_the_trained_model_and_facts_stay_written(real):
+    c = trained(real, "תשע, וכבר בוכה על כדורגל. מה אמרת לה?")
+    assert "בוכה על כדורגל" in await say(c, "הבת שלי, בת תשע. היא בכתה אתמול יותר ממני")
+    assert c._life
+    c = trained(real, "לא, בחמש בבוקר אני ישן.")
+    assert (await say(c, "תגיד, אתה עונה גם בחמש בבוקר?")).startswith("כן") and not c.requests["reply"]
+
+
+async def test_the_trained_model_does_not_improvise_about_the_dead(real):
+    c = trained(real, "אז תשאל אותה הערב.")
+    await say(c, "אשתי הייתה צוחקת באמצע הסרט, תמיד ברגע הלא נכון")
+    assert "תשאל אותה" not in await say(c, "היא נפטרה, אמרתי לך. לפני ארבע שנים")
+
+
+async def test_no_sales_question_to_someone_whose_father_fell(real):
+    c = trained(real, "זה המון. איך הוא היום?")
+    said = await say(c, "אני כבר עייף, אבא שלי נפל מסולם לפני חודש, אני רץ בין בית חולים ללקוחות")
+    assert "כמה שיחות" not in said, said
+
+
+def test_the_scene_is_heard_in_the_words(real):
+    assert real.scene("אשתי אצל הבת בקנדה כבר חודש") > real.scene("כמה זה עולה לי לחודש ומה כלול בזה?") + 2

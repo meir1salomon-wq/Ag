@@ -21,6 +21,7 @@ import numpy as np
 from ..hebrew.patterns import rx
 from .echo import Echo
 from .pick import Picker, Trees
+from .scene import Scene
 
 log = logging.getLogger("sochen.meaning")
 
@@ -207,6 +208,7 @@ class Replies:
     def __init__(self, replies: list[Reply], meaning: Meaning, saved: Path | None = None, core: Sequence[Reply] = ()):
         """``saved``: הנקודות של המשפטים במאגר. מחשבים אותן פעם אחת, כי במחשב חלש זה לוקח דקה."""
         self.replies, self.meaning = replies, meaning
+        self._scene = Scene()
         self.core = list(core)                               # מה שכולם שואלים על הסוכן עצמו. הרבה ניסוחים לכל נושא
         both = [*replies, *self.core]
         texts = [a for r in both for a in r.asks]
@@ -224,6 +226,10 @@ class Replies:
     def _center(self, v: np.ndarray) -> np.ndarray:
         v = v - self._middle
         return v / np.maximum(1e-6, np.linalg.norm(v, axis=1, keepdims=True))
+
+    def scene(self, text: str, last: str = "") -> float:
+        """מדברים על החיים (גבוה) או על העסק (נמוך)."""
+        return self._scene(self.meaning([text])[0], self.meaning([last])[0] if last else None)
 
     def vectors(self, texts: list[str]) -> np.ndarray:
         """משפטים כנקודות באותו מרחב של המאגר. מכפלה של שתיים היא כמה הן קרובות."""
