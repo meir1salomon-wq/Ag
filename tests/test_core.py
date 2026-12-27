@@ -443,3 +443,32 @@ def test_the_same_spelling_still_speaks_to_a_man():
     from sochen.hebrew.gender import MASC, adapt
     assert adapt("ממולאים? מה את עושה איתם?", MASC) == "ממולאים? מה אתה עושה איתם?"
     assert adapt("ראית את העושה והנעשה? תקנה את המוצר", MASC) == "ראית את העושה והנעשה? תקנה את המוצר"
+
+
+@pytest.mark.parametrize("text", ["הבת שלי בת ארבע מחכה שאני אגיד לה לילה טוב", "אמרתי לאשתי ביי ויצאתי, ואז נתקעתי בפקק"])
+async def test_a_goodbye_to_someone_else_does_not_hang_up(real, text):
+    c = trained(real, "אוי, אז תתקשר אליה.")
+    await say(c, "אני נהג משאית, תקוע בפקק")
+    await say(c, text)
+    assert not c.ended
+
+
+async def test_a_goodbye_with_his_name_is_a_goodbye(real):
+    c = talk(replies=real)
+    await say(c, "סתם רציתי לדבר עם מישהו")
+    await say(c, "לילה טוב דניאל")
+    assert c.ended
+
+
+async def test_no_deal_with_someone_who_does_not_need_it(real):
+    c = trained(real, "אז לא חסרה לך עבודה.")
+    await say(c, "אני נפח, עושה שערים")
+    assert "סגרנו" not in await say(c, "תשמע אני לא צריך טלפון, מי שרוצה שער מחכה לי חצי שנה")
+
+
+@pytest.mark.parametrize("text", ["אני שואל כמה אתה עולה לי. אתה בורח לי מהשאלה כבר ארבע פעמים", "אז כמה אתה עולה?"])
+async def test_his_price_is_not_the_customers_price(real, text):
+    c = trained(real, "בערך.")
+    await say(c, "אני יועץ משכנתאות, הלקוחות שואלים כמה זה עולה")
+    said = await say(c, text)
+    assert "מחיר" in said and "המחיר שכתבת" not in said, said
