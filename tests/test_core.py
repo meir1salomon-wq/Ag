@@ -437,3 +437,9 @@ async def test_no_sales_question_to_someone_whose_father_fell(real):
 
 def test_the_scene_is_heard_in_the_words(real):
     assert real.scene("אשתי אצל הבת בקנדה כבר חודש") > real.scene("כמה זה עולה לי לחודש ומה כלול בזה?") + 2
+
+
+def test_the_same_spelling_still_speaks_to_a_man():
+    from sochen.hebrew.gender import MASC, adapt
+    assert adapt("ממולאים? מה את עושה איתם?", MASC) == "ממולאים? מה אתה עושה איתם?"
+    assert adapt("ראית את העושה והנעשה? תקנה את המוצר", MASC) == "ראית את העושה והנעשה? תקנה את המוצר"
